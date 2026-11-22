@@ -8,10 +8,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir fastapi "uvicorn[standard]" "sentence-transformers>=3.3,<6" "httpx>=0.28,<1"
+RUN python -m pip install --no-cache-dir fastapi "uvicorn[standard]" "sentence-transformers>=3.3,<6" "httpx>=0.28,<1"
 
 COPY server.py /app/server.py
 
 EXPOSE 8000
 
+ENTRYPOINT []
 CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"]
