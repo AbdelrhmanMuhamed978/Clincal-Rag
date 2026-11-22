@@ -7,7 +7,10 @@ import asyncio, difflib, json, re
 
 VERSION = "3.3"
 
+from app.core.logging import get_logger
 from app.rag import facts as F
+
+log = get_logger(__name__)
 
 DISCLAIMER = ("Decision support only. Not a substitute for clinical judgement. Medication flags come from a "
               "rule table compiled from public sources and are pending clinician review.")
@@ -36,10 +39,11 @@ Sources:
 
 List up to {k} recommendations from the sources that directly address the problem. Stay close to the source wording: keep "suggest" as suggest and "recommend" as recommend, and copy numbers, doses and units exactly.
 Keep every population, severity and condition from the source (for example "severe", "adults", "unless a contraindication exists", "only if"). The QUOTE must contain those words. Keep negations ("not", "against", "no recommendation") exactly.
+If the problem asks for a definition, threshold, cutoff, dose or duration, include the exact statement from the sources even when it appears in a definition, remarks or background section. Quote the number and units exactly.
 Use exactly this format for each item, with a blank line between items:
 SOURCE: S<number>
 RECOMMENDATION: one sentence
-QUOTE: words copied exactly from that source, at most 15 words
+QUOTE: words copied exactly from that source, at most 30 words. For a definition or threshold, quote the entire defining sentence, including the population.
 If the sources do not directly address the problem, output exactly: NOT_FOUND
 
 Format example (invented content, for format only):
@@ -265,10 +269,30 @@ def _grounded(p, text, ids):
     return bool((_stems(prim) - GENERIC) & _stems(text))
 
 
+NEGATION_PREFIX = re.compile(
+    r"\b(?:no|without|denies|denied|absence of|free of|negative for)\b[^.]*$",
+    re.I,
+)
+
+
+def _positive_terms(text: str, pattern: str) -> bool:
+    """Return True only when a term match is not preceded by a negation."""
+    for match in re.finditer(pattern, text, re.I):
+        prefix = text[max(0, match.start() - 90): match.start()]
+        if NEGATION_PREFIX.search(prefix):
+            continue
+        return True
+    return False
+
+
 def rule_problems(text, flags):
     ids, t, P = {f["id"] for f in flags}, text.lower(), []
     low_plt = any(i.startswith("thrombocytopenia") for i in ids)
-    infection = bool(re.search(r"pneumon|consolidation|infiltrat|sepsis|septic|infection|fever", t)) or "fever" in ids or "leukocytosis" in ids
+    infection = (
+        _positive_terms(t, r"pneumon|consolidation|infiltrat|sepsis|septic|infection|fever")
+        or "fever" in ids
+        or "leukocytosis" in ids
+    )
     def add(title, queries, max_items=3, max_chunks=None):
         P.append({"title": title, "query": queries[0], "queries": queries, "max_items": max_items, "max_chunks": max_chunks})
     if "hypotension" in ids or "shock" in t:
@@ -283,7 +307,7 @@ def rule_problems(text, flags):
             "timing of antimicrobial administration in sepsis and septic shock",
             "antimicrobial dose optimisation and renal impairment in sepsis",
             "empiric antibiotic choice sepsis procalcitonin duration of therapy"], max_items=4, max_chunks=8)
-    if re.search(r"pneumonia|consolidation|infiltrat", t):
+    if _positive_terms(t, r"pneumonia|consolidation|infiltrat"):
         add("Pneumonia", ["antibiotic treatment of severe community-acquired pneumonia in ICU adults",
                           "severe community-acquired pneumonia corticosteroids and diagnostic testing"])
     if re.search(r"\bards\b|hypox|desaturat", t) or "hypoxemia" in ids:
@@ -312,18 +336,60 @@ def fallback_plan(text, flags):
     return rule_problems(text, flags) or [{"title": "Case question", "query": text[:300]}]
 
 
+def extract_question(text: str) -> str:
+    """Pick the last question sentence from a case + question prompt."""
+    parts = [part.strip() for part in re.split(r"\n\s*\n", text) if part.strip()]
+    for part in reversed(parts):
+        if "?" in part:
+            sentences = re.split(r"(?<=[?.!])\s+", part)
+            for sentence in reversed(sentences):
+                if "?" in sentence:
+                    return sentence.strip()
+            return part.strip()
+    return text.strip()
+
+
 async def make_plan(text, flags, backend, n, prompts=None):
     ids, llm = {f["id"] for f in flags}, []
     prompts = prompts or {}
+    question = extract_question(text)
+    raw = ""
+    meta: dict = {}
+    plan_error: str | None = None
     try:
         _plan_prompt = prompts.get("plan") or PLAN_PROMPT
         raw = await backend.generate(_plan_prompt.format(n=n, case=text), 500)
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        log.info(
+            "plan_llm_response",
+            chars=len(raw),
+            empty=not raw.strip(),
+            finish_reason=meta.get("finish_reason"),
+            reasoning_tokens=meta.get("reasoning_tokens"),
+            max_tokens=meta.get("max_tokens"),
+        )
         data = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
-        llm = [{"title": str(p["title"])[:80], "query": str(p["query"])[:300]} for p in data["problems"] if p.get("title") and p.get("query")]
-    except BackendError:
-        raise
-    except Exception:
-        pass
+        llm = [
+            {
+                "title": str(p["title"])[:80],
+                "query": str(p["query"])[:300],
+                "max_items": 4,
+            }
+            for p in data["problems"]
+            if p.get("title") and p.get("query")
+        ]
+    except Exception as exc:
+        plan_error = str(exc)
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        log.warning(
+            "plan_llm_failed",
+            error=plan_error,
+            chars=len(raw),
+            empty=not raw.strip(),
+            finish_reason=meta.get("finish_reason"),
+            reasoning_tokens=meta.get("reasoning_tokens"),
+            max_tokens=meta.get("max_tokens"),
+        )
     rules = rule_problems(text, flags)
     rfam = {_family(_primary(p["title"])) for p in rules} - {None}
     ok, seen = [], set()
@@ -334,8 +400,40 @@ async def make_plan(text, flags, backend, n, prompts=None):
         if fam: seen.add(fam)
         ok.append(p)
     ok.sort(key=lambda p: _family(_primary(p["title"])) is None)
-    plan = (rules + ok)[:max(n, len(rules))]
-    return plan or fallback_plan(text, flags), ("llm+rules" if llm else "rules")
+
+    explicit = []
+    if question and "?" in question and question.strip() != text.strip():
+        qp = question_problem(question)
+        if not any(_norm(qp["query"]) == _norm(p["query"]) for p in rules + ok):
+            explicit.append(qp)
+
+    llm_accepted_before_question = len(ok)
+    if explicit:
+        # The explicit question is the user's primary intent. Keep
+        # deterministic rule problems, but do not add LLM-derived duplicates.
+        ok = []
+
+    plan = (explicit + rules + ok)[:max(n, len(explicit) + len(rules))]
+    source_parts = []
+    if explicit:
+        source_parts.append("question")
+    if rules:
+        source_parts.append("rules")
+    if ok:
+        source_parts.append("llm")
+    source = "+".join(source_parts) or "rules"
+    debug = {
+        "question": question,
+        "explicit_question": bool(explicit),
+        "llm_chars": len(raw),
+        "llm_empty": not raw.strip(),
+        "llm_error": plan_error,
+        "llm_count": len(llm),
+        "accepted_count": len(ok),
+        "llm_accepted_before_question": llm_accepted_before_question,
+        "llm_meta": meta,
+    }
+    return plan or fallback_plan(text, flags), source, debug
 
 
 # ---------- one problem ----------
@@ -374,13 +472,25 @@ def on_topic(stems, text):
 async def answer_problem(p, ret, backend, patient, prompts=None):
     sources = ret["sources"]
     res = {"title": p["title"], "queries": ret["queries"], "status": "not_found", "items": [], "unverified": [],
-           "sources": [_cite(s) | {"excerpt": s["text"][:400], "score": s["score"]} for s in sources.values()]}
+           "sources": [_cite(s) | {"excerpt": s["text"][:400], "score": s["score"]} for s in sources.values()],
+           "llm_meta": {}}
     if ret["errored"]: return res | {"status": "error", "detail": "Retrieval returned an error."}
     if not sources: return res
     k = p.get("max_items", 3)
     prompts = prompts or {}
     _ans_prompt = prompts.get("answer") or ANSWER_PROMPT
-    out = await backend.generate(_ans_prompt.format(problem=p["title"], patient=patient, k=k, context=context_text(sources)), 450 + 60 * k)
+    generate = getattr(backend, "generate_low_reasoning", backend.generate)
+    out = await generate(_ans_prompt.format(problem=p["title"], patient=patient, k=k, context=context_text(sources)), 450 + 60 * k)
+    meta = getattr(backend, "last_generation_meta", {}) or {}
+    res["llm_meta"] = meta
+    log.info(
+        "answer_llm_response",
+        problem=p["title"],
+        chars=len(out),
+        finish_reason=meta.get("finish_reason"),
+        reasoning_tokens=meta.get("reasoning_tokens"),
+        max_tokens=meta.get("max_tokens"),
+    )
     stems = p.get("topic") if "topic" in p else topic_stems(p["title"])
     items = parse_items(out)
     for it in items:
@@ -418,18 +528,60 @@ def clean_question(text):
     return re.sub(r"\s+", " ", t).strip(" ?.,") or text.strip()
 
 
+def question_problem(question: str) -> dict:
+    cleaned = clean_question(question)
+    queries = [cleaned]
+    extra = f"{cleaned} recommendations"
+    if _norm(extra) != _norm(cleaned):
+        queries.append(extra)
+    return {
+        "title": question.strip()[:80],
+        "query": cleaned,
+        "queries": queries,
+        "topic": sorted(topic_stems(cleaned, whole=True)),
+        "max_items": 4,
+    }
+
+
 async def question_plan(text, backend, prompts=None):
     cleaned = clean_question(text)
     q = cleaned
     prompts = prompts or {}
     _rw_prompt = prompts.get("rewrite") or REWRITE_PROMPT
+    raw = ""
+    meta: dict = {}
+    rewrite_error: str | None = None
     try:
-        r = (await backend.generate(_rw_prompt.format(q=text[:500]), 60)).strip().splitlines()[0].strip(" \"'")
-        if 2 <= len(r.split()) <= 24 and ":" not in r and "NOT_FOUND" not in r: q = r
-    except BackendError: raise
-    except Exception: pass
+        raw = (await backend.generate(_rw_prompt.format(q=text[:500]), 60)).strip()
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        r = raw.splitlines()[0].strip(" \"'") if raw else ""
+        if 2 <= len(r.split()) <= 24 and ":" not in r and "NOT_FOUND" not in r:
+            q = r
+    except Exception as exc:
+        rewrite_error = str(exc)
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        log.warning(
+            "question_rewrite_failed",
+            error=rewrite_error,
+            chars=len(raw),
+            finish_reason=meta.get("finish_reason"),
+            reasoning_tokens=meta.get("reasoning_tokens"),
+        )
     queries = [q] + ([cleaned] if _norm(cleaned) != _norm(q) else [f"{q} recommendations"])
-    return [{"title": text.strip()[:80], "query": q, "queries": queries, "topic": topic_stems(cleaned, whole=True), "max_items": 4}]
+    problem = {
+        "title": text.strip()[:80],
+        "query": q,
+        "queries": queries,
+        "topic": sorted(topic_stems(cleaned, whole=True)),
+        "max_items": 4,
+    }
+    debug = {
+        "question": text,
+        "llm_chars": len(raw),
+        "llm_error": rewrite_error,
+        "llm_meta": meta,
+    }
+    return [problem], debug
 
 
 async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8, queries_per_problem=2, max_chunks=8, min_score=0.30):
@@ -437,7 +589,7 @@ async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8,
     if is_smalltalk(text):
         return {"plan_source": "chat", "chat": "I'm here. Ask a guideline question (for example \"vasopressors in septic shock\") "
                 "or paste a full case with vitals, labs and medications.", "facts": None, "problems": [], "not_covered": [],
-                "warnings": [], "disclaimer": DISCLAIMER, "version": VERSION}
+                "warnings": [], "disclaimer": DISCLAIMER, "version": VERSION, "plan": [], "plan_debug": {}}
     case_mode = len(text.split()) >= 40
     fx = None
     if case_mode:
@@ -447,10 +599,11 @@ async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8,
     patient = fx["summary"] if fx else "not given"
     if case_mode:
         await emit("Planning the guideline questions")
-        plan, plan_source = await make_plan(text, flags, backend, max_problems, prompts)
+        plan, plan_source, plan_debug = await make_plan(text, flags, backend, max_problems, prompts)
     else:
         await emit("Preparing the search")
-        plan, plan_source = await question_plan(text, backend, prompts), "single_question"
+        plan, plan_debug = await question_plan(text, backend, prompts)
+        plan_source = "single_question"
     await emit(f"Retrieving guideline passages for {len(plan)} problem(s)")
     rets = await asyncio.gather(*[retrieve_problem(p, backend, queries_per_problem, max_chunks, min_score) for p in plan],
                                 return_exceptions=True)
@@ -460,13 +613,21 @@ async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8,
     for i, (p, ret) in enumerate(zip(plan, rets), 1):
         await emit(f"Drafting and checking answer {i} of {len(plan)}: {p['title']}")
         if isinstance(ret, Exception):
-            problems.append({"title": p["title"], "queries": [], "status": "error", "detail": str(ret), "items": [], "unverified": [], "sources": []})
+            problems.append({"title": p["title"], "queries": [], "status": "error", "detail": str(ret), "items": [], "unverified": [], "sources": [], "llm_meta": {}})
             continue
         try:
             problems.append(await answer_problem(p, ret, backend, patient, prompts))
         except BackendError as e:
+            meta = getattr(backend, "last_generation_meta", {}) or {}
+            log.warning(
+                "answer_llm_failed",
+                problem=p["title"],
+                error=str(e),
+                finish_reason=meta.get("finish_reason"),
+                reasoning_tokens=meta.get("reasoning_tokens"),
+            )
             if i == 1: raise
-            problems.append({"title": p["title"], "queries": ret["queries"], "status": "error", "detail": str(e), "items": [], "unverified": [], "sources": []})
+            problems.append({"title": p["title"], "queries": ret["queries"], "status": "error", "detail": str(e), "items": [], "unverified": [], "sources": [], "llm_meta": meta})
     reconcile(problems, fx)
     warnings = []
     if any(it.get("citation", {}).get("draft") for pr in problems for it in pr["items"]):
@@ -483,6 +644,6 @@ async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8,
             warnings.append("A drug name was matched approximately (marked “verify”). Confirm the actual drug.")
         if fx["values"].get("creatinine", 0) > 20:
             warnings.append("Creatinine looks like µmol/L, but mg/dL was assumed. Check the unit.")
-    return {"plan_source": plan_source, "facts": fx, "problems": problems,
+    return {"plan_source": plan_source, "plan": plan, "plan_debug": plan_debug, "facts": fx, "problems": problems,
             "not_covered": [p["title"] for p in problems if p["status"] != "ok"],
             "warnings": warnings, "disclaimer": DISCLAIMER, "version": VERSION}

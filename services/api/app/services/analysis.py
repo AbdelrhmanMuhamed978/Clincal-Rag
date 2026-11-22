@@ -210,11 +210,18 @@ class AnalysisBackend:
         self.inference = inference
         self.provider = provider
         self.model = model
+        self.last_generation_meta: dict[str, Any] = {}
 
     async def retrieve(self, query: str) -> dict[str, Any]:
         return await self.retriever.retrieve(query)
 
-    async def generate(self, prompt: str, max_new_tokens: int = 400) -> str:
+    async def generate(
+        self,
+        prompt: str,
+        max_new_tokens: int = 400,
+        reasoning_effort: str | None = None,
+    ) -> str:
+        self.last_generation_meta = {}
         try:
             return await self.inference.generate(
                 provider=self.provider,
@@ -222,9 +229,20 @@ class AnalysisBackend:
                 max_tokens=max_new_tokens,
                 temperature=0.0,
                 model=self.model,
+                meta=self.last_generation_meta,
+                reasoning_effort=reasoning_effort,
             )
         except InferenceError as exc:
             raise pipeline.BackendError(str(exc)) from exc
+
+    async def generate_low_reasoning(
+        self, prompt: str, max_new_tokens: int = 400
+    ) -> str:
+        return await self.generate(
+            prompt,
+            max_new_tokens,
+            reasoning_effort=get_settings().external_llm_reasoning_effort or "low",
+        )
 
 
 def _rules_for_pipeline(rule_docs: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -55,3 +55,44 @@ def test_single_question_flow_returns_verified_citation():
     assert problem["items"][0]["citation"]["label"].startswith("SCCM 2026")
     assert problem["items"][0]["citation"]["page"] == "3"
     assert result["not_covered"] == []
+
+
+def test_negated_infection_does_not_add_sepsis_rule():
+    text = (
+        "A 28-year-old woman newly diagnosed with HIV presents to an outpatient clinic. "
+        "She feels completely well and has no symptoms or physical signs of opportunistic "
+        "infections (WHO clinical stage 1)."
+    )
+    titles = [p["title"] for p in pipeline.rule_problems(text, [])]
+    assert "Antimicrobial therapy in sepsis" not in titles
+
+
+def test_positive_infection_still_adds_antimicrobial_rule():
+    text = "A 70-year-old man presents with fever, hypotension and sepsis."
+    titles = [p["title"] for p in pipeline.rule_problems(text, [])]
+    assert "Antimicrobial therapy in sepsis" in titles
+
+
+def test_plan_falls_back_to_the_question_when_llm_is_empty():
+    class EmptyBackend:
+        async def generate(self, prompt: str, max_new_tokens: int = 400) -> str:
+            return ""
+
+    text = (
+        "A 28-year-old woman newly diagnosed with HIV presents to an outpatient clinic. "
+        "She feels completely well and has no symptoms or physical signs of opportunistic "
+        "infections (WHO clinical stage 1).\n\n"
+        "According to the 2025 WHO guidelines on the management of advanced HIV disease, "
+        "what is the preferred method to assess whether she has advanced HIV disease, "
+        "and what threshold defines it in adults?"
+    )
+
+    async def run():
+        return await pipeline.make_plan(text, [], EmptyBackend(), 8)
+
+    plan, source, debug = asyncio.run(run())
+    assert source == "question"
+    assert len(plan) == 1
+    assert "advanced hiv" in plan[0]["query"].lower()
+    assert debug["llm_empty"] is True
+    assert debug["llm_chars"] == 0

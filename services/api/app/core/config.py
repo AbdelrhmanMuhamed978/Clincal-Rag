@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     external_llm_model: str = "gpt-4.1-mini"
     external_llm_models: str = "gpt-4.1-mini,gpt-4.1,gpt-4o-mini"
     external_llm_timeout_seconds: float = 90.0
+    external_llm_session: str = ""
+    external_llm_max_tokens: int = 10000
+    external_llm_reasoning_effort: str = "low"
 
     # Retrieval / vector index
     vector_index_name: str = "chunks_vector"

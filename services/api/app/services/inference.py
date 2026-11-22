@@ -7,6 +7,7 @@ embedding/reranker so that one vector index and one dimension are maintained.
 from __future__ import annotations
 
 import math
+import uuid
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -26,7 +27,11 @@ class InferenceError(AppError):
 
 class ModelProvider(Protocol):
     async def generate(
-        self, prompt: str, max_tokens: int, temperature: float = 0.0
+        self,
+        prompt: str,
+        max_tokens: int,
+        temperature: float = 0.0,
+        meta: dict[str, Any] | None = None,
     ) -> str: ...
 
     async def embed(self, texts: list[str]) -> list[list[float]]: ...
@@ -111,7 +116,11 @@ class ColabProvider:
         return scores
 
     async def generate(
-        self, prompt: str, max_tokens: int, temperature: float = 0.0
+        self,
+        prompt: str,
+        max_tokens: int,
+        temperature: float = 0.0,
+        meta: dict[str, Any] | None = None,
     ) -> str:
         data = await self._request(
             "POST",
@@ -124,6 +133,18 @@ class ColabProvider:
             },
         )
         text = (data.get("text") or "").strip()
+        if meta is not None:
+            meta.update(
+                {
+                    "provider": "colab",
+                    "model": None,
+                    "finish_reason": None,
+                    "reasoning_tokens": None,
+                    "max_tokens": max_tokens,
+                    "content_chars": len(text),
+                    "empty": not text,
+                }
+            )
         if not text:
             raise InferenceError("Colab inference returned an empty generation")
         return text
@@ -136,6 +157,10 @@ class ExternalLLMProvider:
         self.api_key = settings.external_llm_api_key
         self.default_model = settings.external_llm_model
         self.timeout = settings.external_llm_timeout_seconds
+        self.max_tokens = settings.external_llm_max_tokens
+        # OpenCode Zen routes requests by session; keep one stable session per
+        # provider instance so repeated calls are not treated as separate chats.
+        self.session = settings.external_llm_session or str(uuid.uuid4())
 
     @property
     def configured(self) -> bool:
@@ -155,21 +180,40 @@ class ExternalLLMProvider:
         max_tokens: int,
         temperature: float = 0.0,
         model: str | None = None,
+        meta: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if not self.configured:
             raise ServiceUnavailable(
                 "External LLM is not configured. Set EXTERNAL_LLM_API_KEY."
             )
+        selected_model = model or self.default_model
+        # Reasoning models can spend thousands of tokens on hidden reasoning
+        # before emitting content. Per-task budgets are hints; external calls
+        # use the configured cap so planning and answers never starve.
+        effective_max = max(1, self.max_tokens)
         payload = {
-            "model": model or self.default_model,
+            "model": selected_model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "max_tokens": effective_max,
         }
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
+        if meta is not None:
+            meta.update(
+                {
+                    "provider": "external",
+                    "model": selected_model,
+                    "max_tokens": effective_max,
+                    "reasoning_effort": reasoning_effort,
+                }
+            )
         url = f"{self.base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            "x-opencode-session": self.session,
         }
         last_error: Exception | None = None
         for attempt in range(2):
@@ -181,7 +225,49 @@ class ExternalLLMProvider:
                             f"External LLM returned HTTP {response.status_code}: {response.text[:300]}"
                         )
                     data = response.json()
-                    return data["choices"][0]["message"]["content"].strip()
+                    choices = data.get("choices") or []
+                    if not choices:
+                        raise InferenceError("External LLM returned no choices")
+                    choice = choices[0]
+                    message = choice.get("message") or {}
+                    content = (message.get("content") or "").strip()
+                    usage = data.get("usage") or {}
+                    details = usage.get("completion_tokens_details") or {}
+                    finish_reason = choice.get("finish_reason")
+                    reasoning_tokens = details.get("reasoning_tokens")
+                    if meta is not None:
+                        meta.update(
+                            {
+                                "finish_reason": finish_reason,
+                                "reasoning_tokens": reasoning_tokens,
+                                "completion_tokens": usage.get("completion_tokens"),
+                                "content_chars": len(content),
+                                "empty": not content,
+                            }
+                        )
+                    if not content:
+                        log.warning(
+                            "external_llm_empty_content",
+                            model=selected_model,
+                            finish_reason=finish_reason,
+                            reasoning_tokens=reasoning_tokens,
+                            max_tokens=effective_max,
+                        )
+                        raise InferenceError(
+                            "External LLM returned empty content "
+                            f"(finish_reason={finish_reason}, "
+                            f"reasoning_tokens={reasoning_tokens}, "
+                            f"max_tokens={effective_max})"
+                        )
+                    if finish_reason == "length":
+                        log.warning(
+                            "external_llm_length",
+                            model=selected_model,
+                            reasoning_tokens=reasoning_tokens,
+                            content_chars=len(content),
+                            max_tokens=effective_max,
+                        )
+                    return content
             except InferenceError:
                 raise
             except Exception as exc:
@@ -230,12 +316,24 @@ class InferenceService:
         max_tokens: int,
         temperature: float = 0.0,
         model: str | None = None,
+        meta: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if provider == "external":
             return await self.external.generate(
-                prompt, max_tokens, temperature=temperature, model=model
+                prompt,
+                max_tokens,
+                temperature=temperature,
+                model=model,
+                meta=meta,
+                reasoning_effort=reasoning_effort,
             )
-        return await self.colab.generate(prompt, max_tokens, temperature=temperature)
+        return await self.colab.generate(
+            prompt,
+            max_tokens,
+            temperature=temperature,
+            meta=meta,
+        )
 
 
 @lru_cache(maxsize=1)
