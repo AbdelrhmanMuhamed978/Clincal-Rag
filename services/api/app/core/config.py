@@ -1,0 +1,119 @@
+"""Application settings loaded from environment / .env."""
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env", "../../.env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "Clinical RAG Platform"
+    version: str = "2.0.0"
+    env: str = "development"
+    log_level: str = "INFO"
+    api_prefix: str = "/api/v1"
+    web_origin: str = "http://localhost:5173"
+
+    # Mongo
+    mongodb_uri: str = "mongodb://root:change-me@localhost:27017/?authSource=admin&directConnection=true"
+    mongodb_db: str = "clinical_rag"
+    mongodb_timeout_ms: int = 5000
+
+    # Redis / ARQ
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Auth
+    jwt_secret: str = "dev-secret-change-me-please"
+    jwt_algorithm: str = "HS256"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 14
+    refresh_cookie_name: str = "refresh_token"
+    cookie_secure: bool = False
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    require_email_verification: bool = False
+    auto_verify_email: bool = False
+    rate_limit_auth: str = "20/minute"
+    rate_limit_analyze: str = "10/minute"
+
+    # Email
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "Clinical RAG <no-reply@clinical-rag.local>"
+    smtp_use_tls: bool = False
+
+    # Files
+    upload_dir: str = "./data/uploads"
+    max_upload_mb: int = 50
+
+    # Inference provider
+    llm_provider: Literal["colab", "external"] = "colab"
+    colab_base_url: str = "http://localhost:8100"
+    colab_token: str = "change-me"
+    colab_timeout_seconds: float = 120.0
+    embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
+    embedding_dim: int = 768
+
+    external_llm_base_url: str = "https://api.openai.com/v1"
+    external_llm_api_key: str = ""
+    external_llm_model: str = "gpt-4.1-mini"
+    external_llm_models: str = "gpt-4.1-mini,gpt-4.1,gpt-4o-mini"
+    external_llm_timeout_seconds: float = 90.0
+
+    # Retrieval / vector index
+    vector_index_name: str = "chunks_vector"
+    text_index_name: str = "chunks_search"
+    auto_create_vector_index: bool = True
+    vector_index_wait_seconds: int = 180
+    hybrid_search_enabled: bool = False
+
+    # RAG defaults (published config can override)
+    min_rerank: float = 0.30
+    top_k: int = 8
+    max_chunks: int = 8
+    queries_per_problem: int = 2
+    max_problems: int = 8
+    include_draft_default: bool = False
+
+    # Chunking
+    chunk_max_tokens: int = 400
+    chunker_llm_enabled: bool = False
+
+    # Evidence / safety
+    verifier_locked: bool = True
+    min_quote_match: float = 0.88
+
+    @property
+    def is_dev(self) -> bool:
+        return self.env.lower() in {"dev", "development", "local", "test"}
+
+    @property
+    def external_models(self) -> list[str]:
+        return [m.strip() for m in self.external_llm_models.split(",") if m.strip()]
+
+    @property
+    def external_configured(self) -> bool:
+        return bool(self.external_llm_api_key and self.external_llm_base_url)
+
+    def validate_runtime(self) -> None:
+        if not self.is_dev:
+            if self.jwt_secret.startswith("dev-") or len(self.jwt_secret) < 32:
+                raise RuntimeError("JWT_SECRET must be a strong secret outside development")
+            if self.cookie_samesite == "none" and not self.cookie_secure:
+                raise RuntimeError("SameSite=None requires COOKIE_SECURE=true")
+        if self.embedding_dim <= 0:
+            raise RuntimeError("EMBEDDING_DIM must be positive")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

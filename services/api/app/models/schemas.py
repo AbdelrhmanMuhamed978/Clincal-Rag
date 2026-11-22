@@ -1,0 +1,371 @@
+"""Pydantic request/response schemas for the v2 API."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+T = TypeVar("T")
+
+
+class APIModel(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+class Page(APIModel, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+# ---------------------------------------------------------------------------
+# Auth / users
+# ---------------------------------------------------------------------------
+class UserOut(APIModel):
+    id: str
+    email: str
+    displayName: str | None = None
+    emailVerified: bool = False
+    createdAt: datetime | None = None
+
+
+class RegisterIn(APIModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=200)
+    displayName: str | None = Field(default=None, max_length=120)
+
+
+class LoginIn(APIModel):
+    email: EmailStr
+    password: str
+
+
+class AuthOut(APIModel):
+    user: UserOut
+    accessToken: str
+    tokenType: str = "bearer"
+    expiresIn: int
+
+
+class MessageOut(APIModel):
+    message: str
+
+
+class VerifyEmailIn(APIModel):
+    token: str
+
+
+class ForgotPasswordIn(APIModel):
+    email: EmailStr
+
+
+class ResetPasswordIn(APIModel):
+    token: str
+    newPassword: str = Field(min_length=8, max_length=200)
+
+
+# ---------------------------------------------------------------------------
+# Workspaces / members
+# ---------------------------------------------------------------------------
+Role = Literal["owner", "editor", "viewer"]
+
+
+class WorkspaceCreate(APIModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class WorkspaceUpdate(APIModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class WorkspaceOut(APIModel):
+    id: str
+    name: str
+    ownerId: str
+    role: Role | None = None
+    createdAt: datetime | None = None
+
+
+class MemberOut(APIModel):
+    userId: str
+    email: str | None = None
+    displayName: str | None = None
+    role: Role
+    joinedAt: datetime | None = None
+
+
+class MemberAdd(APIModel):
+    email: EmailStr
+    role: Role = "viewer"
+
+
+class MemberUpdate(APIModel):
+    role: Role
+
+
+# ---------------------------------------------------------------------------
+# Documents / pages
+# ---------------------------------------------------------------------------
+GuidelineStatus = Literal["final", "draft"]
+
+
+class DocumentOut(APIModel):
+    id: str
+    workspaceId: str
+    fileName: str
+    mimeType: str | None = None
+    size: int | None = None
+    status: str
+    pageCount: int | None = None
+    society: str | None = ""
+    year: int | None = None
+    guidelineStatus: GuidelineStatus = "final"
+    createdAt: datetime | None = None
+    updatedAt: datetime | None = None
+
+
+class DocumentUpdate(APIModel):
+    society: str | None = None
+    year: int | None = Field(default=None, ge=1900, le=2200)
+    guidelineStatus: GuidelineStatus | None = None
+
+
+class PageOut(APIModel):
+    id: str
+    page: int
+    text: str
+
+
+class JobRefOut(APIModel):
+    jobId: str
+    status: str = "queued"
+
+
+# ---------------------------------------------------------------------------
+# Chunks
+# ---------------------------------------------------------------------------
+class ChunkOut(APIModel):
+    id: str
+    workspaceId: str
+    documentId: str
+    page: int
+    section: str | None = None
+    text: str
+    chunkIndex: int
+    status: str
+    strength: str | None = ""
+    population: str | None = ""
+    society: str | None = ""
+    year: int | None = None
+    guidelineStatus: GuidelineStatus = "final"
+    indexStatus: str = "not_indexed"
+    metadata: dict[str, Any] | None = None
+    createdAt: datetime | None = None
+    reviewedAt: datetime | None = None
+
+
+class ChunkUpdate(APIModel):
+    status: Literal["pending", "accepted", "rejected"] | None = None
+    text: str | None = None
+    section: str | None = None
+    strength: str | None = None
+    population: str | None = None
+
+
+class BulkAcceptIn(APIModel):
+    documentId: str | None = None
+
+
+class MergeIn(APIModel):
+    ids: list[str] = Field(min_length=2)
+
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+class ConfigOut(APIModel):
+    id: str
+    workspaceId: str
+    version: int
+    status: str
+    config: dict[str, Any]
+    createdAt: datetime | None = None
+    publishedAt: datetime | None = None
+
+
+class ConfigDraftIn(APIModel):
+    config: dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
+# Rules
+# ---------------------------------------------------------------------------
+class RuleIn(APIModel):
+    ruleId: str | None = None
+    title: str = Field(min_length=1, max_length=200)
+    drugClasses: list[str] = Field(default_factory=list)
+    appliesWhen: dict[str, Any] = Field(default_factory=lambda: {"any": []})
+    level: str = "individual_review"
+    message: str = ""
+    caveat: str = ""
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    linkTerms: str = ""
+    caseLevel: bool = False
+
+
+class RuleUpdate(APIModel):
+    title: str | None = None
+    drugClasses: list[str] | None = None
+    appliesWhen: dict[str, Any] | None = None
+    level: str | None = None
+    message: str | None = None
+    caveat: str | None = None
+    sources: list[dict[str, Any]] | None = None
+    linkTerms: str | None = None
+    caseLevel: bool | None = None
+
+
+class RuleOut(APIModel):
+    id: str
+    workspaceId: str
+    ruleId: str
+    title: str
+    drugClasses: list[str] = Field(default_factory=list)
+    appliesWhen: dict[str, Any] = Field(default_factory=dict)
+    level: str | None = None
+    message: str | None = None
+    caveat: str | None = None
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    linkTerms: str | None = None
+    caseLevel: bool = False
+    reviewedAt: datetime | None = None
+    createdAt: datetime | None = None
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+class TestCaseIn(APIModel):
+    name: str = Field(min_length=1, max_length=160)
+    inputText: str = Field(min_length=1)
+    expected: dict[str, Any] | None = None
+
+
+class TestCaseUpdate(APIModel):
+    name: str | None = None
+    inputText: str | None = None
+    expected: dict[str, Any] | None = None
+
+
+class TestCaseOut(APIModel):
+    id: str
+    workspaceId: str
+    name: str
+    inputText: str
+    expected: dict[str, Any] | None = None
+    lastRun: dict[str, Any] | None = None
+    lastRunAt: datetime | None = None
+    createdAt: datetime | None = None
+
+
+class RunTestsIn(APIModel):
+    testIds: list[str] | None = None
+
+
+class TestRunRef(APIModel):
+    testId: str
+    runId: str
+    jobId: str
+
+
+class RunTestsOut(APIModel):
+    runs: list[TestRunRef]
+
+
+# ---------------------------------------------------------------------------
+# Inference
+# ---------------------------------------------------------------------------
+ProviderName = Literal["colab", "external"]
+
+
+class InferenceSettingsIn(APIModel):
+    provider: ProviderName
+    model: str | None = None
+
+
+class InferenceSettingsOut(APIModel):
+    provider: ProviderName
+    model: str | None = None
+    availableProviders: list[ProviderName]
+    externalConfigured: bool
+    colabConfigured: bool
+    externalModels: list[str]
+
+
+class ProviderHealthOut(APIModel):
+    configured: bool
+    ok: bool
+    model: str | None = None
+    detail: str | None = None
+
+
+class InferenceHealthOut(APIModel):
+    colab: ProviderHealthOut
+    external: ProviderHealthOut
+
+
+# ---------------------------------------------------------------------------
+# Analyze / runs / jobs
+# ---------------------------------------------------------------------------
+class AnalyzeIn(APIModel):
+    message: str = Field(min_length=1)
+    includeDraft: bool | None = None
+    provider: ProviderName | None = None
+    model: str | None = None
+
+
+class AnalyzeStartOut(APIModel):
+    runId: str
+    jobId: str
+
+
+class RunOut(APIModel):
+    id: str
+    workspaceId: str
+    userId: str
+    inputHash: str
+    configVersion: int | None = None
+    provider: str
+    model: str | None = None
+    status: str
+    stage: str | None = None
+    progress: int = 0
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    timings: dict[str, Any] | None = None
+    includeDraft: bool = False
+    createdAt: datetime | None = None
+    updatedAt: datetime | None = None
+
+
+class JobOut(APIModel):
+    id: str
+    workspaceId: str
+    type: str
+    status: str
+    progress: int = 0
+    message: str | None = None
+    error: str | None = None
+    runId: str | None = None
+    documentId: str | None = None
+    createdAt: datetime | None = None
+    updatedAt: datetime | None = None
+
+
+class HealthOut(APIModel):
+    status: str
+    mongo: bool
+    redis: bool
+    version: str

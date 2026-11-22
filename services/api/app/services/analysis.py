@@ -1,0 +1,439 @@
+"""RAG orchestration: Atlas retrieval + model provider + code verification."""
+from __future__ import annotations
+
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.logging import get_logger
+from app.core.security import sha256_hex
+from app.rag import pipeline
+from app.repositories import content
+from app.repositories import runs as runs_repo
+from app.repositories import workspaces as workspaces_repo
+from app.services.inference import InferenceError, InferenceService
+from app.services.workspaces import default_config
+
+log = get_logger(__name__)
+Emit = Callable[[str], Awaitable[None]]
+
+
+class AtlasRetriever:
+    """Workspace-scoped Atlas Vector Search, optional Atlas Search and reranking."""
+
+    def __init__(
+        self,
+        *,
+        db: AsyncDatabase,
+        inference: InferenceService,
+        workspace_id: str,
+        include_draft: bool,
+        min_score: float,
+        top_k: int,
+    ) -> None:
+        self.db = db
+        self.inference = inference
+        self.workspace_id = workspace_id
+        self.include_draft = include_draft
+        self.min_score = min_score
+        self.top_k = max(1, min(top_k, 20))
+
+    def _filter(self) -> dict[str, Any]:
+        status = {"$in": ["final", "draft"]} if self.include_draft else "final"
+        return {
+            "workspaceId": self.workspace_id,
+            "indexStatus": "indexed",
+            "guidelineStatus": status,
+        }
+
+    async def _vector_search(self, query_vector: list[float]) -> list[dict[str, Any]]:
+        settings = get_settings()
+        stage = {
+            "$vectorSearch": {
+                "index": settings.vector_index_name,
+                "path": "embedding",
+                "queryVector": query_vector,
+                "numCandidates": 200,
+                "limit": 50,
+                "filter": self._filter(),
+            }
+        }
+        project = {
+            "$project": {
+                "_id": 1,
+                "documentId": 1,
+                "page": 1,
+                "section": 1,
+                "text": 1,
+                "strength": 1,
+                "population": 1,
+                "society": 1,
+                "year": 1,
+                "guidelineStatus": 1,
+            }
+        }
+        try:
+            cursor = await self.db.chunks.aggregate([stage, project])
+            return await cursor.to_list(length=50)
+        except Exception as exc:
+            raise pipeline.BackendError(
+                "Vector search failed. Confirm the Atlas Local image is running and "
+                "the chunks_vector index is queryable."
+            ) from exc
+
+    async def _text_search(self, query: str) -> list[dict[str, Any]]:
+        settings = get_settings()
+        if not settings.hybrid_search_enabled:
+            return []
+        filters = [
+            {"equals": {"path": "workspaceId", "value": self.workspace_id}},
+            {"equals": {"path": "indexStatus", "value": "indexed"}},
+        ]
+        if not self.include_draft:
+            filters.append(
+                {"equals": {"path": "guidelineStatus", "value": "final"}}
+            )
+        stage = {
+            "$search": {
+                "index": settings.text_index_name,
+                "compound": {
+                    "must": [
+                        {"text": {"query": query, "path": ["text", "section", "title"]}}
+                    ],
+                    "filter": filters,
+                },
+            }
+        }
+        project = {
+            "$project": {
+                "_id": 1,
+                "documentId": 1,
+                "page": 1,
+                "section": 1,
+                "text": 1,
+                "strength": 1,
+                "population": 1,
+                "society": 1,
+                "year": 1,
+                "guidelineStatus": 1,
+            }
+        }
+        try:
+            cursor = await self.db.chunks.aggregate([stage, project])
+            return await cursor.to_list(length=50)
+        except Exception as exc:
+            log.warning("atlas_text_search_failed", error=str(exc))
+            return []
+
+    async def retrieve(self, query: str) -> dict[str, Any]:
+        try:
+            vectors = await self.inference.embed([query])
+        except InferenceError as exc:
+            raise pipeline.BackendError(str(exc)) from exc
+        if not vectors:
+            raise pipeline.BackendError("Embedding provider returned no vector")
+
+        vector_docs = await self._vector_search(vectors[0])
+        text_docs = await self._text_search(query)
+
+        scores: dict[str, float] = {}
+        docs: dict[str, dict[str, Any]] = {}
+        for rank, doc in enumerate(vector_docs):
+            key = str(doc["_id"])
+            docs.setdefault(key, doc)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank + 1)
+        for rank, doc in enumerate(text_docs):
+            key = str(doc["_id"])
+            docs.setdefault(key, doc)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank + 1)
+
+        if not docs:
+            return {"context": "NOT_FOUND", "chunks": []}
+
+        ordered = sorted(docs.values(), key=lambda d: scores[str(d["_id"])], reverse=True)
+        pairs = [
+            (
+                (doc.get("section") or "")
+                + "\n"
+                + doc.get("text", "")
+            )[:2000]
+            for doc in ordered
+        ]
+        try:
+            rerank_scores = await self.inference.rerank(query, pairs)
+        except InferenceError as exc:
+            raise pipeline.BackendError(str(exc)) from exc
+
+        results: list[dict[str, Any]] = []
+        for doc, score in zip(ordered, rerank_scores, strict=True):
+            if score < self.min_score:
+                continue
+            results.append(
+                {
+                    "chunk_id": str(doc["_id"]),
+                    "society": doc.get("society", ""),
+                    "year": str(doc.get("year") or ""),
+                    "status": "draft"
+                    if doc.get("guidelineStatus") == "draft"
+                    else "final",
+                    "section": doc.get("section") or "General",
+                    "page": str(doc.get("page") or ""),
+                    "strength": doc.get("strength") or "",
+                    "text": doc.get("text", ""),
+                    "rerank_score": float(score),
+                }
+            )
+        results.sort(key=lambda d: d["rerank_score"], reverse=True)
+        results = results[: self.top_k]
+        if not results:
+            return {"context": "NOT_FOUND", "chunks": []}
+        return {
+            "context": "\n\n".join(r["text"] for r in results),
+            "chunks": results,
+        }
+
+
+class AnalysisBackend:
+    def __init__(
+        self,
+        *,
+        retriever: AtlasRetriever,
+        inference: InferenceService,
+        provider: str,
+        model: str | None,
+    ) -> None:
+        self.retriever = retriever
+        self.inference = inference
+        self.provider = provider
+        self.model = model
+
+    async def retrieve(self, query: str) -> dict[str, Any]:
+        return await self.retriever.retrieve(query)
+
+    async def generate(self, prompt: str, max_new_tokens: int = 400) -> str:
+        try:
+            return await self.inference.generate(
+                provider=self.provider,
+                prompt=prompt,
+                max_tokens=max_new_tokens,
+                temperature=0.0,
+                model=self.model,
+            )
+        except InferenceError as exc:
+            raise pipeline.BackendError(str(exc)) from exc
+
+
+def _rules_for_pipeline(rule_docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": rule.get("ruleId", ""),
+            "title": rule.get("title", ""),
+            "drug_classes": rule.get("drugClasses", []),
+            "applies_when": rule.get("appliesWhen", {"any": []}),
+            "level": rule.get("level", "individual_review"),
+            "message": rule.get("message", ""),
+            "caveat": rule.get("caveat", ""),
+            "sources": rule.get("sources", []),
+            "link_terms": rule.get("linkTerms", ""),
+            "case_level": bool(rule.get("caseLevel", False)),
+        }
+        for rule in rule_docs
+    ]
+
+
+async def prepare_run(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    user_id: str,
+    message: str,
+    provider: str | None = None,
+    model: str | None = None,
+    include_draft: bool | None = None,
+    test_case_id: str | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    workspace_settings = await workspaces_repo.get_settings(db, workspace_id)
+    llm = (workspace_settings or {}).get("llm", {})
+    selected_provider = provider or llm.get("provider") or settings.llm_provider
+    if selected_provider not in {"colab", "external"}:
+        raise AppError("Unknown inference provider")
+    selected_model = model or llm.get("model")
+    if selected_provider == "external":
+        if not settings.external_configured:
+            raise AppError(
+                "External LLM is not configured on the server. Configure EXTERNAL_LLM_API_KEY or use Colab."
+            )
+        selected_model = selected_model or settings.external_llm_model
+        if selected_model not in settings.external_models:
+            raise AppError("External model is not allowed by EXTERNAL_LLM_MODELS")
+    else:
+        selected_model = None
+
+    return await runs_repo.create_run(
+        db,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        input_text=message,
+        input_hash=sha256_hex(message),
+        provider=selected_provider,
+        model=selected_model,
+        include_draft=(
+            settings.include_draft_default if include_draft is None else include_draft
+        ),
+        test_case_id=test_case_id,
+    )
+
+
+async def run_analysis(
+    db: AsyncDatabase,
+    *,
+    run_id: str,
+    inference: InferenceService,
+) -> dict[str, Any]:
+    started = time.monotonic()
+    run = await db.runs.find_one({"_id": run_id})
+    if not run:
+        raise AppError("Analysis run not found")
+    workspace_id = run["workspaceId"]
+    provider = run.get("provider") or get_settings().llm_provider
+    model = run.get("model")
+
+    config_doc = await content.get_published_config(db, workspace_id)
+    if not config_doc:
+        config_doc = await content.ensure_default_config(
+            db, workspace_id, default_config(), run["userId"]
+        )
+    config = config_doc.get("config") or {}
+    prompts = config.get("prompts") or {}
+    retrieval = config.get("retrieval") or {}
+    min_score = float(retrieval.get("minRerank", 0.30))
+    top_k = int(retrieval.get("topK", 8))
+    max_chunks = int(retrieval.get("maxChunks", 8))
+    queries_per_problem = int(retrieval.get("queriesPerProblem", 2))
+    max_problems = int(retrieval.get("maxProblems", 8))
+    include_draft = bool(run.get("includeDraft") or retrieval.get("includeDraft", False))
+
+    rules_docs = await content.list_rules(db, workspace_id)
+    rules = _rules_for_pipeline(rules_docs)
+
+    await runs_repo.update_run(
+        db,
+        run_id,
+        {
+            "status": "running",
+            "stage": "starting",
+            "progress": 2,
+            "configVersion": config_doc.get("version"),
+            "provider": provider,
+            "model": model,
+        },
+    )
+
+    progress = 5
+
+    async def emit(message: str) -> None:
+        nonlocal progress
+        progress = min(90, progress + 5)
+        await runs_repo.update_run(
+            db,
+            run_id,
+            {"stage": message, "progress": progress, "status": "running"},
+        )
+
+    retriever = AtlasRetriever(
+        db=db,
+        inference=inference,
+        workspace_id=workspace_id,
+        include_draft=include_draft,
+        min_score=min_score,
+        top_k=top_k,
+    )
+    backend = AnalysisBackend(
+        retriever=retriever,
+        inference=inference,
+        provider=provider,
+        model=model,
+    )
+
+    try:
+        result = await pipeline.analyze(
+            run["inputText"],
+            backend,
+            emit,
+            prompts=prompts,
+            rules=rules,
+            max_problems=max_problems,
+            queries_per_problem=queries_per_problem,
+            max_chunks=max_chunks,
+            min_score=min_score,
+        )
+    except Exception as exc:
+        elapsed = round(time.monotonic() - started, 2)
+        await runs_repo.update_run(
+            db,
+            run_id,
+            {
+                "status": "failed",
+                "stage": "failed",
+                "error": str(exc),
+                "timings": {"seconds": elapsed},
+            },
+        )
+        raise
+
+    elapsed = round(time.monotonic() - started, 2)
+    result = {
+        **result,
+        "runId": run_id,
+        "provider": provider,
+        "model": model,
+        "configVersion": config_doc.get("version"),
+        "timings": {"seconds": elapsed},
+    }
+    await runs_repo.update_run(
+        db,
+        run_id,
+        {
+            "status": "done",
+            "stage": "complete",
+            "progress": 100,
+            "result": result,
+            "timings": {"seconds": elapsed},
+            "error": None,
+        },
+    )
+
+    if run.get("testCaseId"):
+        titles = [p.get("title", "") for p in result.get("problems", [])]
+        expected: dict[str, Any] = {}
+        test_case = await content.get_test_case(
+            db, workspace_id, run["testCaseId"]
+        )
+        if test_case:
+            expected = test_case.get("expected") or {}
+        must = [str(x).lower() for x in expected.get("must_include_problems", [])]
+        forbidden = [str(x).lower() for x in expected.get("must_not_include", [])]
+        passed = all(
+            any(term in title.lower() for title in titles) for term in must
+        ) and not any(
+            term in title.lower() for title in titles for term in forbidden
+        )
+        await content.record_test_run(
+            db,
+            run["testCaseId"],
+            {
+                "runId": run_id,
+                "passed": passed,
+                "provider": provider,
+                "model": model,
+                "titles": titles,
+                "notCovered": result.get("not_covered", []),
+                "seconds": elapsed,
+            },
+        )
+    return result

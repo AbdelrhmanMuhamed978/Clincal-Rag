@@ -1,0 +1,131 @@
+name: clinical-rag
+
+services:
+  mongo:
+    image: mongodb/mongodb-atlas-local:preview
+    hostname: mongo
+    environment:
+      MONGODB_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-root}
+      MONGODB_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change-me}
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo_db:/data/db
+      - mongo_config:/data/configdb
+      - mongo_mongot:/data/mongot
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mongosh --quiet --username $$MONGODB_INITDB_ROOT_USERNAME --password $$MONGODB_INITDB_ROOT_PASSWORD --authenticationDatabase admin --eval 'db.adminCommand({ping:1}).ok' | grep 1",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: ../services/api
+    env_file: ../.env
+    environment:
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME:-root}:${MONGO_ROOT_PASSWORD:-change-me}@mongo:27017/?authSource=admin&directConnection=true
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /data/uploads
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      WEB_ORIGIN: http://localhost:5173
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  worker:
+    build: ../services/api
+    command: ["arq", "app.workers.settings.WorkerSettings"]
+    env_file: ../.env
+    environment:
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME:-root}:${MONGO_ROOT_PASSWORD:-change-me}@mongo:27017/?authSource=admin&directConnection=true
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /data/uploads
+      SMTP_HOST: mailpit
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build: ../apps/web
+    environment:
+      VITE_API_BASE: /api/v1
+      VITE_PROXY_TARGET: http://api:8000
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - api
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  bootstrap:
+    build: ../services/api
+    command: ["python", "-m", "app.bootstrap.indexes"]
+    env_file: ../.env
+    environment:
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME:-root}:${MONGO_ROOT_PASSWORD:-change-me}@mongo:27017/?authSource=admin&directConnection=true
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: "no"
+
+  inference:
+    build: ../services/inference
+    profiles: ["gpu"]
+    gpus: all
+    environment:
+      INFERENCE_TOKEN: ${INFERENCE_TOKEN:-change-me}
+      USE_VLLM: ${USE_VLLM:-true}
+      LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-pritamdeka/S-PubMedBert-MS-MARCO}
+      RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-large}
+      GPU_MEMORY_UTILIZATION: ${GPU_MEMORY_UTILIZATION:-0.60}
+      MAX_MODEL_LEN: ${MAX_MODEL_LEN:-8192}
+    ports:
+      - "127.0.0.1:8100:8000"
+    volumes:
+      - model_cache:/root/.cache/huggingface
+
+volumes:
+  mongo_db:
+  mongo_config:
+  mongo_mongot:
+  redis_data:
+  uploads:
+  model_cache:

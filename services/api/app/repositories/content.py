@@ -1,0 +1,550 @@
+"""Documents, pages, chunks, configs, rules and test-case persistence."""
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.repositories.common import new_id, now
+
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+async def create_document(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    file_name: str,
+    storage_key: str,
+    mime_type: str,
+    size: int,
+    uploaded_by: str,
+    society: str | None = None,
+    year: int | None = None,
+    guideline_status: str = "final",
+) -> dict[str, Any]:
+    document = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "fileName": file_name,
+        "storageKey": storage_key,
+        "mimeType": mime_type,
+        "size": size,
+        "status": "uploaded",
+        "pageCount": None,
+        "society": society or "",
+        "year": year,
+        "guidelineStatus": "draft" if guideline_status == "draft" else "final",
+        "uploadedBy": uploaded_by,
+        "createdAt": now(),
+        "updatedAt": now(),
+    }
+    await db.documents.insert_one(document)
+    return document
+
+
+async def get_document(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> dict[str, Any] | None:
+    return await db.documents.find_one(
+        {"_id": document_id, "workspaceId": workspace_id}
+    )
+
+
+async def list_documents(
+    db: AsyncDatabase, workspace_id: str, *, limit: int = 50, offset: int = 0
+) -> tuple[list[dict[str, Any]], int]:
+    query = {"workspaceId": workspace_id}
+    total = await db.documents.count_documents(query)
+    items = (
+        await db.documents.find(query)
+        .sort("createdAt", -1)
+        .skip(offset)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+    return items, total
+
+
+async def update_document_metadata(
+    db: AsyncDatabase,
+    workspace_id: str,
+    document_id: str,
+    *,
+    society: str | None = None,
+    year: int | None = None,
+    guideline_status: str | None = None,
+) -> None:
+    fields: dict[str, Any] = {"updatedAt": now()}
+    if society is not None:
+        fields["society"] = society
+    if year is not None:
+        fields["year"] = year
+    chunk_fields: dict[str, Any] = {}
+    if society is not None:
+        chunk_fields["society"] = society
+    if year is not None:
+        chunk_fields["year"] = year
+    if guideline_status is not None:
+        fields["guidelineStatus"] = (
+            "draft" if guideline_status == "draft" else "final"
+        )
+        chunk_fields["guidelineStatus"] = fields["guidelineStatus"]
+    if chunk_fields:
+        # Keep citation metadata and vector filters consistent with document metadata.
+        await db.chunks.update_many(
+            {"workspaceId": workspace_id, "documentId": document_id},
+            {"$set": chunk_fields},
+        )
+    await db.documents.update_one(
+        {"_id": document_id, "workspaceId": workspace_id}, {"$set": fields}
+    )
+
+
+async def set_document_status(
+    db: AsyncDatabase,
+    document_id: str,
+    status: str,
+    **extra: Any,
+) -> None:
+    fields = {"status": status, "updatedAt": now(), **extra}
+    await db.documents.update_one({"_id": document_id}, {"$set": fields})
+
+
+async def delete_document(db: AsyncDatabase, workspace_id: str, document_id: str) -> None:
+    await db.chunks.delete_many({"workspaceId": workspace_id, "documentId": document_id})
+    await db.document_pages.delete_many(
+        {"workspaceId": workspace_id, "documentId": document_id}
+    )
+    await db.documents.delete_one({"_id": document_id, "workspaceId": workspace_id})
+
+
+# ---------------------------------------------------------------------------
+# Pages
+# ---------------------------------------------------------------------------
+async def replace_pages(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    document_id: str,
+    pages: list[dict[str, Any]],
+) -> int:
+    await db.document_pages.delete_many(
+        {"workspaceId": workspace_id, "documentId": document_id}
+    )
+    if not pages:
+        return 0
+    docs = [
+        {
+            "_id": new_id(),
+            "workspaceId": workspace_id,
+            "documentId": document_id,
+            "page": int(page["page"]),
+            "text": page["text"],
+        }
+        for page in pages
+    ]
+    await db.document_pages.insert_many(docs)
+    return len(docs)
+
+
+async def list_pages(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> list[dict[str, Any]]:
+    return (
+        await db.document_pages.find(
+            {"workspaceId": workspace_id, "documentId": document_id}
+        )
+        .sort("page", 1)
+        .to_list(length=None)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chunks
+# ---------------------------------------------------------------------------
+async def delete_chunks_for_document(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> None:
+    await db.chunks.delete_many(
+        {"workspaceId": workspace_id, "documentId": document_id}
+    )
+
+
+async def insert_chunks(db: AsyncDatabase, chunks: list[dict[str, Any]]) -> int:
+    if not chunks:
+        return 0
+    await db.chunks.insert_many(chunks)
+    return len(chunks)
+
+
+async def list_chunks(
+    db: AsyncDatabase,
+    workspace_id: str,
+    *,
+    document_id: str | None = None,
+    status: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    query: dict[str, Any] = {"workspaceId": workspace_id}
+    if document_id:
+        query["documentId"] = document_id
+    if status:
+        query["status"] = status
+    total = await db.chunks.count_documents(query)
+    items = (
+        await db.chunks.find(query)
+        .sort([("documentId", 1), ("chunkIndex", 1)])
+        .skip(offset)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+    return items, total
+
+
+async def get_chunk(
+    db: AsyncDatabase, workspace_id: str, chunk_id: str
+) -> dict[str, Any] | None:
+    return await db.chunks.find_one({"_id": chunk_id, "workspaceId": workspace_id})
+
+
+async def update_chunk(
+    db: AsyncDatabase,
+    workspace_id: str,
+    chunk_id: str,
+    fields: dict[str, Any],
+    reviewed_by: str | None = None,
+) -> None:
+    set_fields = {**fields, "reviewedAt": now()}
+    if reviewed_by:
+        set_fields["reviewedBy"] = reviewed_by
+    update: dict[str, Any] = {"$set": set_fields}
+    text = fields.get("text")
+    if text is not None:
+        update["$set"]["contentHash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        update["$set"]["indexStatus"] = "not_indexed"
+        update["$unset"] = {"embedding": "", "indexedAt": ""}
+    await db.chunks.update_one(
+        {"_id": chunk_id, "workspaceId": workspace_id}, update
+    )
+
+
+async def bulk_accept(
+    db: AsyncDatabase,
+    workspace_id: str,
+    *,
+    document_id: str | None = None,
+    reviewed_by: str | None = None,
+) -> int:
+    query: dict[str, Any] = {"workspaceId": workspace_id, "status": "pending"}
+    if document_id:
+        query["documentId"] = document_id
+    result = await db.chunks.update_many(
+        query,
+        {
+            "$set": {
+                "status": "accepted",
+                "reviewedAt": now(),
+                "reviewedBy": reviewed_by,
+            }
+        },
+    )
+    return int(result.modified_count)
+
+
+async def merge_chunks(
+    db: AsyncDatabase, workspace_id: str, chunk_ids: list[str], reviewer_id: str
+) -> dict[str, Any] | None:
+    chunks = (
+        await db.chunks.find({"_id": {"$in": chunk_ids}, "workspaceId": workspace_id})
+        .sort("chunkIndex", 1)
+        .to_list(length=None)
+    )
+    if len(chunks) < 2:
+        return None
+    document_id = chunks[0]["documentId"]
+    if any(c["documentId"] != document_id for c in chunks):
+        return None
+    last = await db.chunks.find({"documentId": document_id}).sort("chunkIndex", -1).limit(1).to_list(length=1)
+    next_index = (last[0]["chunkIndex"] + 1) if last else 0
+    merged = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "documentId": document_id,
+        "page": chunks[0]["page"],
+        "section": chunks[0].get("section"),
+        "text": "\n\n".join(c["text"] for c in chunks),
+        "chunkIndex": next_index,
+        "status": "accepted",
+        "strength": chunks[0].get("strength", ""),
+        "population": chunks[0].get("population", ""),
+        "society": chunks[0].get("society", ""),
+        "year": chunks[0].get("year"),
+        "guidelineStatus": chunks[0].get("guidelineStatus", "final"),
+        "metadata": {"mergedFrom": chunk_ids},
+        "contentHash": hashlib.sha256(
+            "\n\n".join(c["text"] for c in chunks).encode("utf-8")
+        ).hexdigest(),
+        "indexStatus": "not_indexed",
+        "reviewedBy": reviewer_id,
+        "reviewedAt": now(),
+        "createdAt": now(),
+    }
+    await db.chunks.insert_one(merged)
+    await db.chunks.update_many(
+        {"_id": {"$in": [c["_id"] for c in chunks]}},
+        {"$set": {"status": "rejected", "reviewedAt": now(), "reviewedBy": reviewer_id}},
+    )
+    return merged
+
+
+async def accepted_chunks(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> list[dict[str, Any]]:
+    return (
+        await db.chunks.find(
+            {
+                "workspaceId": workspace_id,
+                "documentId": document_id,
+                "status": "accepted",
+            }
+        )
+        .sort("chunkIndex", 1)
+        .to_list(length=None)
+    )
+
+
+async def update_chunk_index(
+    db: AsyncDatabase, chunk_id: str, fields: dict[str, Any]
+) -> None:
+    await db.chunks.update_one({"_id": chunk_id}, {"$set": fields})
+
+
+# ---------------------------------------------------------------------------
+# Config versions
+# ---------------------------------------------------------------------------
+async def get_published_config(db: AsyncDatabase, workspace_id: str) -> dict[str, Any] | None:
+    return await db.configs.find_one(
+        {"workspaceId": workspace_id, "status": "published"},
+        sort=[("version", -1)],
+    )
+
+
+async def list_configs(db: AsyncDatabase, workspace_id: str) -> list[dict[str, Any]]:
+    return (
+        await db.configs.find({"workspaceId": workspace_id})
+        .sort("version", -1)
+        .to_list(length=None)
+    )
+
+
+async def create_config_draft(
+    db: AsyncDatabase,
+    workspace_id: str,
+    config: dict[str, Any],
+    created_by: str,
+) -> dict[str, Any]:
+    last = await db.configs.find({"workspaceId": workspace_id}).sort("version", -1).limit(1).to_list(length=1)
+    version = (last[0]["version"] + 1) if last else 1
+    doc = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "version": version,
+        "status": "draft",
+        "config": config,
+        "createdBy": created_by,
+        "createdAt": now(),
+        "publishedAt": None,
+    }
+    await db.configs.insert_one(doc)
+    return doc
+
+
+async def ensure_default_config(
+    db: AsyncDatabase,
+    workspace_id: str,
+    default_config: dict[str, Any],
+    created_by: str,
+) -> dict[str, Any]:
+    existing = await get_published_config(db, workspace_id)
+    if existing:
+        return existing
+    doc = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "version": 1,
+        "status": "published",
+        "config": default_config,
+        "createdBy": created_by,
+        "createdAt": now(),
+        "publishedAt": now(),
+    }
+    await db.configs.insert_one(doc)
+    return doc
+
+
+async def publish_config(
+    db: AsyncDatabase, workspace_id: str, config_id: str
+) -> dict[str, Any] | None:
+    target = await db.configs.find_one({"_id": config_id, "workspaceId": workspace_id})
+    if not target:
+        return None
+    await db.configs.update_many(
+        {"workspaceId": workspace_id, "status": "published"},
+        {"$set": {"status": "archived"}},
+    )
+    await db.configs.update_one(
+        {"_id": config_id},
+        {"$set": {"status": "published", "publishedAt": now()}},
+    )
+    return await db.configs.find_one({"_id": config_id})
+
+
+# ---------------------------------------------------------------------------
+# Rules
+# ---------------------------------------------------------------------------
+async def list_rules(db: AsyncDatabase, workspace_id: str) -> list[dict[str, Any]]:
+    return await db.rules.find({"workspaceId": workspace_id}).sort("createdAt", 1).to_list(length=None)
+
+
+async def create_rule(
+    db: AsyncDatabase, workspace_id: str, rule: dict[str, Any]
+) -> dict[str, Any]:
+    doc = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "ruleId": rule["ruleId"],
+        "title": rule["title"],
+        "drugClasses": rule.get("drugClasses", []),
+        "appliesWhen": rule.get("appliesWhen", {"any": []}),
+        "level": rule.get("level", "individual_review"),
+        "message": rule.get("message", ""),
+        "caveat": rule.get("caveat", ""),
+        "sources": rule.get("sources", []),
+        "linkTerms": rule.get("linkTerms", ""),
+        "caseLevel": bool(rule.get("caseLevel", False)),
+        "reviewedBy": None,
+        "reviewedAt": None,
+        "createdAt": now(),
+        "updatedAt": now(),
+    }
+    await db.rules.insert_one(doc)
+    return doc
+
+
+async def update_rule(
+    db: AsyncDatabase, workspace_id: str, rule_id: str, fields: dict[str, Any]
+) -> None:
+    allowed = {
+        key: value
+        for key, value in fields.items()
+        if key
+        in {
+            "title",
+            "drugClasses",
+            "appliesWhen",
+            "level",
+            "message",
+            "caveat",
+            "sources",
+            "linkTerms",
+            "caseLevel",
+        }
+    }
+    if not allowed:
+        return
+    allowed["updatedAt"] = now()
+    await db.rules.update_one(
+        {"_id": rule_id, "workspaceId": workspace_id}, {"$set": allowed}
+    )
+
+
+async def delete_rule(db: AsyncDatabase, workspace_id: str, rule_id: str) -> None:
+    await db.rules.delete_one({"_id": rule_id, "workspaceId": workspace_id})
+
+
+async def seed_rules(
+    db: AsyncDatabase, workspace_id: str, rules: list[dict[str, Any]]
+) -> int:
+    if not rules:
+        return 0
+    count = 0
+    for rule in rules:
+        existing = await db.rules.find_one(
+            {"workspaceId": workspace_id, "ruleId": rule["id"]}
+        )
+        if existing:
+            continue
+        await db.rules.insert_one(
+            {
+                "_id": new_id(),
+                "workspaceId": workspace_id,
+                "ruleId": rule["id"],
+                "title": rule["title"],
+                "drugClasses": rule.get("drug_classes", []),
+                "appliesWhen": rule.get("applies_when", {"any": []}),
+                "level": rule.get("level", "individual_review"),
+                "message": rule.get("message", ""),
+                "caveat": rule.get("caveat", ""),
+                "sources": rule.get("sources", []),
+                "linkTerms": rule.get("link_terms", ""),
+                "caseLevel": bool(rule.get("case_level", False)),
+                "reviewedBy": None,
+                "reviewedAt": None,
+                "createdAt": now(),
+                "updatedAt": now(),
+            }
+        )
+        count += 1
+    return count
+
+
+# ---------------------------------------------------------------------------
+# Test cases
+# ---------------------------------------------------------------------------
+async def list_test_cases(db: AsyncDatabase, workspace_id: str) -> list[dict[str, Any]]:
+    return await db.test_cases.find({"workspaceId": workspace_id}).sort("createdAt", 1).to_list(length=None)
+
+
+async def create_test_case(
+    db: AsyncDatabase, workspace_id: str, *, name: str, input_text: str, expected: Any
+) -> dict[str, Any]:
+    doc = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "name": name,
+        "inputText": input_text,
+        "expected": expected,
+        "lastRun": None,
+        "createdAt": now(),
+    }
+    await db.test_cases.insert_one(doc)
+    return doc
+
+
+async def update_test_case(
+    db: AsyncDatabase, workspace_id: str, test_id: str, fields: dict[str, Any]
+) -> None:
+    allowed = {k: v for k, v in fields.items() if k in {"name", "inputText", "expected"}}
+    if allowed:
+        await db.test_cases.update_one(
+            {"_id": test_id, "workspaceId": workspace_id}, {"$set": allowed}
+        )
+
+
+async def get_test_case(
+    db: AsyncDatabase, workspace_id: str, test_id: str
+) -> dict[str, Any] | None:
+    return await db.test_cases.find_one({"_id": test_id, "workspaceId": workspace_id})
+
+
+async def record_test_run(
+    db: AsyncDatabase, test_id: str, result: dict[str, Any]
+) -> None:
+    await db.test_cases.update_one(
+        {"_id": test_id},
+        {"$set": {"lastRun": result, "lastRunAt": now()}},
+    )

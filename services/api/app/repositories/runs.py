@@ -1,0 +1,118 @@
+"""Analysis runs and background job persistence."""
+from __future__ import annotations
+
+from typing import Any
+
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.repositories.common import new_id, now
+
+
+async def create_run(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    user_id: str,
+    input_text: str,
+    input_hash: str,
+    provider: str,
+    model: str | None,
+    include_draft: bool,
+    test_case_id: str | None = None,
+) -> dict[str, Any]:
+    run = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "userId": user_id,
+        "inputText": input_text,
+        "inputHash": input_hash,
+        "configVersion": None,
+        "provider": provider,
+        "model": model,
+        "status": "queued",
+        "stage": "queued",
+        "progress": 0,
+        "result": None,
+        "error": None,
+        "timings": None,
+        "includeDraft": include_draft,
+        "testCaseId": test_case_id,
+        "createdAt": now(),
+        "updatedAt": now(),
+    }
+    await db.runs.insert_one(run)
+    return run
+
+
+async def get_run(
+    db: AsyncDatabase, workspace_id: str, run_id: str
+) -> dict[str, Any] | None:
+    return await db.runs.find_one({"_id": run_id, "workspaceId": workspace_id})
+
+
+async def list_runs(
+    db: AsyncDatabase, workspace_id: str, *, limit: int = 25, offset: int = 0
+) -> tuple[list[dict[str, Any]], int]:
+    query = {"workspaceId": workspace_id}
+    total = await db.runs.count_documents(query)
+    items = (
+        await db.runs.find(query)
+        .sort("createdAt", -1)
+        .skip(offset)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+    return items, total
+
+
+async def update_run(db: AsyncDatabase, run_id: str, fields: dict[str, Any]) -> None:
+    fields = {**fields, "updatedAt": now()}
+    await db.runs.update_one({"_id": run_id}, {"$set": fields})
+
+
+async def create_job(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    job_type: str,
+    payload: dict[str, Any],
+    run_id: str | None = None,
+    document_id: str | None = None,
+) -> dict[str, Any]:
+    job = {
+        "_id": new_id(),
+        "workspaceId": workspace_id,
+        "type": job_type,
+        "status": "queued",
+        "progress": 0,
+        "error": None,
+        "payload": payload,
+        "runId": run_id,
+        "documentId": document_id,
+        "createdAt": now(),
+        "updatedAt": now(),
+    }
+    await db.jobs.insert_one(job)
+    return job
+
+
+async def get_job(
+    db: AsyncDatabase, workspace_id: str, job_id: str
+) -> dict[str, Any] | None:
+    return await db.jobs.find_one({"_id": job_id, "workspaceId": workspace_id})
+
+
+async def list_jobs(
+    db: AsyncDatabase, workspace_id: str, *, limit: int = 50
+) -> list[dict[str, Any]]:
+    return (
+        await db.jobs.find({"workspaceId": workspace_id})
+        .sort("createdAt", -1)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+
+
+async def update_job(db: AsyncDatabase, job_id: str, fields: dict[str, Any]) -> None:
+    fields = {**fields, "updatedAt": now()}
+    await db.jobs.update_one({"_id": job_id}, {"$set": fields})

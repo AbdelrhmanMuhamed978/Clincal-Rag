@@ -1,0 +1,39 @@
+from app.rag import chunker
+
+
+def test_chunks_are_verbatim_and_page_bound():
+    pages = [
+        {
+            "page": 1,
+            "text": "Hemodynamics\nIn adults with septic shock, we recommend norepinephrine.\n"
+            "We suggest a MAP target of 65 mmHg.",
+        },
+        {
+            "page": 2,
+            "text": "Antimicrobials\nWe recommend empirical antibiotics within one hour.",
+        },
+    ]
+    chunks = chunker.chunk_pages(pages, max_tokens=100)
+    assert chunks
+    assert all(chunk["verbatim"] for chunk in chunks)
+    assert {chunk["page"] for chunk in chunks} == {1, 2}
+    assert any(chunk["section"] == "Hemodynamics" for chunk in chunks)
+    assert all(chunk["text"] in pages[chunk["page"] - 1]["text"] for chunk in chunks)
+
+
+def test_max_tokens_splits_long_text():
+    text = " ".join(f"Sentence number {i} in a long guideline paragraph." for i in range(80))
+    chunks = chunker.split_page(f"Section\n{text}", max_tokens=60)
+    assert len(chunks) > 1
+    assert all(chunk["section"] == "Section" for chunk in chunks)
+
+
+def test_no_cross_page_merge():
+    pages = [
+        {"page": 1, "text": "A" * 10 + " first page sentence."},
+        {"page": 2, "text": "A" * 10 + " second page sentence."},
+    ]
+    chunks = chunker.chunk_pages(pages, max_tokens=100)
+    for chunk in chunks:
+        page_text = pages[chunk["page"] - 1]["text"]
+        assert chunker.is_verbatim(chunk["text"], page_text)

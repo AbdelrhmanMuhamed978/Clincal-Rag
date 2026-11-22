@@ -1,0 +1,204 @@
+"""Idempotent MongoDB indexes, validators and Atlas search index bootstrap.
+
+Atlas Vector Search / Search indexes are not ordinary B-tree indexes.  They are
+created with PyMongo's SearchIndexModel + create_search_index (PyMongo >= 4.7)
+or the Atlas Admin API.  `create_index()` is used only for ordinary indexes.
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import time
+from typing import Any
+
+from pymongo.errors import OperationFailure
+from pymongo.operations import SearchIndexModel
+
+from app.core.config import get_settings
+from app.core.logging import get_logger
+
+log = get_logger(__name__)
+
+VECTOR_FIELDS: list[dict[str, Any]] = [
+    {"type": "vector", "path": "embedding", "numDimensions": 768, "similarity": "cosine"},
+    {"type": "filter", "path": "workspaceId"},
+    {"type": "filter", "path": "documentId"},
+    {"type": "filter", "path": "indexStatus"},
+    {"type": "filter", "path": "guidelineStatus"},
+    {"type": "filter", "path": "society"},
+    {"type": "filter", "path": "year"},
+]
+
+TEXT_MAPPINGS = {
+    "dynamic": False,
+    "fields": {
+        "text": {"type": "string"},
+        "section": {"type": "string"},
+        "title": {"type": "string"},
+        "workspaceId": {"type": "string"},
+        "indexStatus": {"type": "string"},
+        "guidelineStatus": {"type": "string"},
+    },
+}
+
+
+async def _maybe_await(value: Any) -> Any:
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+async def ensure_regular_indexes(db) -> None:
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("firebaseUid", unique=True, sparse=True)
+    await db.memberships.create_index([("workspaceId", 1), ("userId", 1)], unique=True)
+    await db.memberships.create_index("userId")
+    await db.refresh_tokens.create_index("tokenHash", unique=True)
+    await db.refresh_tokens.create_index("expiresAt", expireAfterSeconds=0)
+    await db.email_tokens.create_index("tokenHash", unique=True)
+    await db.email_tokens.create_index("expiresAt", expireAfterSeconds=0)
+    await db.documents.create_index([("workspaceId", 1), ("createdAt", -1)])
+    await db.document_pages.create_index([("documentId", 1), ("page", 1)], unique=True)
+    await db.chunks.create_index([("documentId", 1), ("chunkIndex", 1)], unique=True)
+    await db.chunks.create_index([("workspaceId", 1), ("indexStatus", 1)])
+    await db.chunks.create_index([("workspaceId", 1), ("documentId", 1)])
+    await db.configs.create_index([("workspaceId", 1), ("version", 1)], unique=True)
+    await db.rules.create_index([("workspaceId", 1), ("ruleId", 1)], unique=True)
+    await db.test_cases.create_index([("workspaceId", 1), ("createdAt", -1)])
+    await db.runs.create_index([("workspaceId", 1), ("createdAt", -1)])
+    await db.runs.create_index("testCaseId", sparse=True)
+    await db.jobs.create_index([("workspaceId", 1), ("createdAt", -1)])
+    await db.workspace_settings.create_index("workspaceId", unique=True)
+
+    # Non-blocking schema validation (warn-only so prototype data is not rejected).
+    validators = {
+        "users": {
+            "email": {"bsonType": "string"},
+            "passwordHash": {"bsonType": "string"},
+            "emailVerified": {"bsonType": "bool"},
+        },
+        "documents": {
+            "workspaceId": {"bsonType": "string"},
+            "fileName": {"bsonType": "string"},
+            "status": {"bsonType": "string"},
+        },
+        "chunks": {
+            "workspaceId": {"bsonType": "string"},
+            "documentId": {"bsonType": "string"},
+            "text": {"bsonType": "string"},
+            "status": {"bsonType": "string"},
+        },
+    }
+    for name, props in validators.items():
+        try:
+            await db.command(
+                {
+                    "collMod": name,
+                    "validator": {
+                        "$jsonSchema": {
+                            "bsonType": "object",
+                            "required": list(props.keys()),
+                            "properties": props,
+                        }
+                    },
+                    "validationLevel": "moderate",
+                    "validationAction": "warn",
+                }
+            )
+        except OperationFailure as exc:
+            log.debug("validator_not_applied", collection=name, error=str(exc))
+
+
+async def _list_search_indexes(collection) -> list[dict[str, Any]]:
+    result = collection.list_search_indexes()
+    result = await _maybe_await(result)
+    if hasattr(result, "to_list"):
+        result = result.to_list(length=None)
+        result = await _maybe_await(result)
+    return list(result or [])
+
+
+async def _create_search_index(collection, model: SearchIndexModel) -> None:
+    result = collection.create_search_index(model=model)
+    await _maybe_await(result)
+
+
+async def _wait_until_queryable(
+    collection,
+    name: str,
+    wait_seconds: int,
+    *,
+    poll_seconds: float = 3.0,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + wait_seconds
+    last: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        indexes = await _list_search_indexes(collection)
+        for idx in indexes:
+            if idx.get("name") == name:
+                last = idx
+                if idx.get("queryable") or idx.get("status") == "READY":
+                    return idx
+        await asyncio.sleep(poll_seconds)
+    raise RuntimeError(
+        f"Index {name} did not become queryable within {wait_seconds}s"
+        if last is None
+        else f"Index {name} did not become queryable: {last}"
+    )
+
+
+async def ensure_vector_index(db, *, wait_seconds: int | None = None) -> dict[str, Any]:
+    settings = get_settings()
+    name = settings.vector_index_name
+    collection = db.chunks
+    wait = settings.vector_index_wait_seconds if wait_seconds is None else wait_seconds
+
+    existing = await _list_search_indexes(collection)
+    for idx in existing:
+        if idx.get("name") == name:
+            if idx.get("queryable") or idx.get("status") == "READY":
+                return idx
+            return await _wait_until_queryable(collection, name, wait)
+
+    definition = {"fields": [dict(f) for f in VECTOR_FIELDS]}
+    definition["fields"][0]["numDimensions"] = settings.embedding_dim
+    model = SearchIndexModel(name=name, type="vectorSearch", definition=definition)
+    try:
+        await _create_search_index(collection, model)
+        log.info("vector_index_created", index=name)
+    except Exception as exc:
+        # A concurrent creator may have won the race.
+        log.warning("vector_index_create_failed", index=name, error=str(exc))
+    return await _wait_until_queryable(collection, name, wait)
+
+
+async def ensure_text_index(db, *, wait_seconds: int | None = None) -> dict[str, Any] | None:
+    settings = get_settings()
+    if not settings.hybrid_search_enabled:
+        return None
+    name = settings.text_index_name
+    collection = db.chunks
+    wait = settings.vector_index_wait_seconds if wait_seconds is None else wait_seconds
+    existing = await _list_search_indexes(collection)
+    for idx in existing:
+        if idx.get("name") == name:
+            if idx.get("queryable") or idx.get("status") == "READY":
+                return idx
+            return await _wait_until_queryable(collection, name, wait)
+    model = SearchIndexModel(
+        name=name,
+        type="search",
+        definition={"mappings": TEXT_MAPPINGS},
+    )
+    try:
+        await _create_search_index(collection, model)
+        log.info("text_index_created", index=name)
+    except Exception as exc:
+        log.warning("text_index_create_failed", index=name, error=str(exc))
+    return await _wait_until_queryable(collection, name, wait)
+
+
+async def ensure_all_indexes(db) -> None:
+    await ensure_regular_indexes(db)
+    await ensure_vector_index(db)
+    await ensure_text_index(db)

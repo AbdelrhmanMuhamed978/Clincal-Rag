@@ -1,0 +1,134 @@
+"""Analyze endpoint, run retrieval and SSE progress."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.api.v1.serializers import run_out
+from app.core.deps import ensure_verified, get_current_user, require_workspace_access
+from app.core.errors import NotFound
+from app.core.rate_limit import limiter
+from app.db.mongo import get_db
+from app.models.schemas import AnalyzeIn, AnalyzeStartOut, Page, RunOut
+from app.repositories import runs as runs_repo
+from app.services import analysis as analysis_service
+from app.services import jobs
+
+router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["analyze"])
+
+
+@router.post("/analyze", response_model=AnalyzeStartOut, status_code=202)
+@limiter.limit("10/minute")
+async def start_analysis(
+    request: Request,
+    workspace_id: str,
+    body: AnalyzeIn,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> AnalyzeStartOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    run = await analysis_service.prepare_run(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        message=body.message,
+        provider=body.provider,
+        model=body.model,
+        include_draft=body.includeDraft,
+    )
+    try:
+        job = await jobs.enqueue(
+            db,
+            workspace_id=workspace_id,
+            job_type="analyze",
+            function="analyze_run_task",
+            payload={"runId": run["_id"]},
+            run_id=run["_id"],
+        )
+    except Exception as exc:
+        await runs_repo.update_run(
+            db,
+            run["_id"],
+            {"status": "failed", "stage": "failed", "error": str(exc)},
+        )
+        raise
+    return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
+
+
+@router.get("/analyze/{run_id}", response_model=RunOut)
+async def get_run(
+    workspace_id: str,
+    run_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> RunOut:
+    await require_workspace_access(db, workspace_id, user)
+    run = await runs_repo.get_run(db, workspace_id, run_id)
+    if not run:
+        raise NotFound("Analysis run not found")
+    return RunOut(**run_out(run))
+
+
+@router.get("/analyze/{run_id}/events")
+async def stream_run(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> StreamingResponse:
+    await require_workspace_access(db, workspace_id, user)
+    run = await runs_repo.get_run(db, workspace_id, run_id)
+    if not run:
+        raise NotFound("Analysis run not found")
+
+    async def event_stream():
+        last_payload = None
+        for _ in range(900):
+            if await request.is_disconnected():
+                break
+            current = await runs_repo.get_run(db, workspace_id, run_id)
+            if not current:
+                yield "event: error\ndata: {\"detail\":\"run disappeared\"}\n\n"
+                break
+            payload = json.dumps(run_out(current), default=str)
+            if payload != last_payload:
+                yield f"event: update\ndata: {payload}\n\n"
+                last_payload = payload
+            if current.get("status") in {"done", "failed"}:
+                break
+            await asyncio.sleep(1)
+        yield "event: end\ndata: {}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/runs", response_model=Page[RunOut])
+async def list_runs(
+    workspace_id: str,
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> Page[RunOut]:
+    await require_workspace_access(db, workspace_id, user)
+    runs, total = await runs_repo.list_runs(
+        db, workspace_id, limit=limit, offset=offset
+    )
+    return Page[RunOut](
+        items=[RunOut(**run_out(run)) for run in runs],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )

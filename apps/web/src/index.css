@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+:root {
+  --background: oklch(0.985 0.002 200);
+  --foreground: oklch(0.21 0.012 220);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.955 0.006 210);
+  --muted-foreground: oklch(0.52 0.012 220);
+  --border: oklch(0.885 0.008 210);
+  --primary: oklch(0.44 0.1 195);
+  --primary-foreground: oklch(0.99 0 0);
+  --accent: oklch(0.94 0.015 190);
+  --accent-foreground: oklch(0.24 0.02 200);
+  --destructive: oklch(0.56 0.2 25);
+  --warning: oklch(0.72 0.14 75);
+  --success: oklch(0.55 0.13 160);
+}
+
+* {
+  border-color: var(--border);
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer components {
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 0.85rem;
+    box-shadow: 0 1px 2px oklch(0 0 0 / 0.03);
+  }
+  .input {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 0.55rem;
+    background: white;
+    padding: 0.5rem 0.65rem;
+    font-size: 0.875rem;
+    outline: none;
+  }
+  .input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px oklch(0.44 0.1 195 / 0.12);
+  }
+  .label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin-bottom: 0.3rem;
+    color: oklch(0.38 0.012 220);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    padding: 0.12rem 0.5rem;
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    border-radius: 0.55rem;
+    border: 1px solid transparent;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+  .btn-outline {
+    background: white;
+    border-color: var(--border);
+    color: var(--foreground);
+  }
+  .btn-outline:hover:not(:disabled) {
+    background: var(--muted);
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--muted-foreground);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+  .btn-danger {
+    background: oklch(0.96 0.02 25);
+    color: var(--destructive);
+    border-color: oklch(0.88 0.04 25);
+  }
+  .link {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+}
