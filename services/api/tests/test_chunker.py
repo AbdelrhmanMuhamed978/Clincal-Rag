@@ -37,3 +37,35 @@ def test_no_cross_page_merge():
     for chunk in chunks:
         page_text = pages[chunk["page"] - 1]["text"]
         assert chunker.is_verbatim(chunk["text"], page_text)
+
+
+def test_heading_is_attached_to_content_not_emitted_alone():
+    pages = [
+        {
+            "page": 1,
+            "text": "Septic Shock\n"
+            "In adults with septic shock, we recommend norepinephrine as the first-line\n"
+            "vasopressor over dopamine. We recommend a target mean arterial pressure of 65 mmHg.",
+        }
+    ]
+    chunks = chunker.chunk_pages(pages, max_tokens=400)
+    assert len(chunks) == 1
+    assert chunks[0]["section"] == "Septic Shock"
+    assert "In adults" in chunks[0]["text"]
+    assert chunks[0]["text"] != "Septic Shock"
+
+
+def test_long_sentence_like_line_is_not_a_heading():
+    pages = [
+        {
+            "page": 1,
+            "text": "In adults with septic shock, we recommend norepinephrine as the first-line\n"
+            "vasopressor over dopamine. This sentence continues the same paragraph.",
+        }
+    ]
+    assert chunker.is_heading(
+        "In adults with septic shock, we recommend norepinephrine as the first-line"
+    ) is False
+    chunks = chunker.chunk_pages(pages, max_tokens=400)
+    assert len(chunks) == 1
+    assert "vasopressor" in chunks[0]["text"]

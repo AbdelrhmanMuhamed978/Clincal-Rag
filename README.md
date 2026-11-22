@@ -89,7 +89,7 @@ Services:
 | http://localhost:8000/health | API health |
 | http://localhost:8025 | Mailpit (verification/reset emails) |
 | localhost:27017 | MongoDB Atlas Local |
-| localhost:6379 | Redis |
+| localhost:6380 | Redis (container; native Redis may already use 6379) |
 
 The one-shot `bootstrap` service creates ordinary indexes and the `chunks_vector` index. If it fails because `mongot` is not ready yet, run it again:
 
@@ -273,6 +273,17 @@ npm run dev
 The Vite dev server proxies `/api` to `http://localhost:8000`.
 
 ---
+
+## Live test
+
+A full live test guide is in [`docs/LIVE_TEST.md`](docs/LIVE_TEST.md). The repeatable script is:
+
+```powershell
+.\services\api\.venv\Scripts\python.exe scripts\live_test.py
+.\services\api\.venv\Scripts\python.exe scripts\live_test.py --full-case
+```
+
+For GPU-less plumbing tests, `scripts/dev_fake_inference.py` implements the Colab contract deterministically. It is not a clinical model.
 
 ## Tests and checks
 

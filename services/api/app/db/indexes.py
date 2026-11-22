@@ -133,7 +133,13 @@ async def _wait_until_queryable(
     deadline = time.monotonic() + wait_seconds
     last: dict[str, Any] | None = None
     while time.monotonic() < deadline:
-        indexes = await _list_search_indexes(collection)
+        try:
+            indexes = await _list_search_indexes(collection)
+        except Exception as exc:
+            # mongot can briefly cancel gRPC streams while it starts. Retry.
+            log.warning("search_index_poll_retry", index=name, error=str(exc))
+            await asyncio.sleep(poll_seconds)
+            continue
         for idx in indexes:
             if idx.get("name") == name:
                 last = idx
@@ -153,7 +159,11 @@ async def ensure_vector_index(db, *, wait_seconds: int | None = None) -> dict[st
     collection = db.chunks
     wait = settings.vector_index_wait_seconds if wait_seconds is None else wait_seconds
 
-    existing = await _list_search_indexes(collection)
+    try:
+        existing = await _list_search_indexes(collection)
+    except Exception as exc:
+        log.warning("search_index_list_retry", index=name, error=str(exc))
+        existing = []
     for idx in existing:
         if idx.get("name") == name:
             if idx.get("queryable") or idx.get("status") == "READY":
@@ -179,7 +189,11 @@ async def ensure_text_index(db, *, wait_seconds: int | None = None) -> dict[str,
     name = settings.text_index_name
     collection = db.chunks
     wait = settings.vector_index_wait_seconds if wait_seconds is None else wait_seconds
-    existing = await _list_search_indexes(collection)
+    try:
+        existing = await _list_search_indexes(collection)
+    except Exception as exc:
+        log.warning("search_index_list_retry", index=name, error=str(exc))
+        existing = []
     for idx in existing:
         if idx.get("name") == name:
             if idx.get("queryable") or idx.get("status") == "READY":

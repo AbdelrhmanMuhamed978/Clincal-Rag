@@ -12,7 +12,34 @@ from typing import Any
 
 MAX_TOKENS_DEFAULT = 400
 WORDS_PER_TOKEN = 0.75
-HEADING_RE = re.compile(r"^(#{1,6}\s+.+|[A-Z][A-Za-z0-9 ,\-:]{2,79})$")
+def is_heading(line: str) -> bool:
+    """Conservative heading detector.
+
+    A long sentence-like line is not a heading even if it starts with a capital.
+    This prevents heading-only chunks and stops section labels from becoming
+    whole sentences.
+    """
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if stripped.startswith("#"):
+        return True
+    if stripped.endswith((".", ";", ",")):
+        return False
+    if len(stripped) > 80:
+        return False
+    words = stripped.split()
+    if len(words) > 8:
+        return False
+    if stripped.endswith(":"):
+        return True
+    if stripped.isupper():
+        return True
+    if len(words) == 1:
+        return stripped[0].isupper()
+    capitals = sum(1 for word in words if word[:1].isupper())
+    # Title Case headings: almost every word capitalised.
+    return capitals >= max(2, len(words) - 1)
 
 
 def _tok(text: str) -> int:
@@ -43,7 +70,7 @@ def _section_from_line(line: str) -> str:
 
 def _merge_sections(block: str, previous: str | None) -> tuple[str, str | None]:
     first = block.splitlines()[0].strip() if block.splitlines() else ""
-    if HEADING_RE.match(first) and not first.endswith((".", ";", ",")):
+    if is_heading(first):
         section = _section_from_line(first) or previous
         return block, section
     return block, previous
@@ -61,14 +88,7 @@ def split_page(page_text: str, max_tokens: int = MAX_TOKENS_DEFAULT) -> list[dic
     blocks: list[str] = []
     current: list[str] = []
     for line in lines:
-        stripped = line.strip()
-        is_heading = (
-            bool(stripped)
-            and HEADING_RE.match(stripped)
-            and not stripped.endswith((".", ";", ","))
-            and (stripped.startswith("#") or len(stripped) <= 80)
-        )
-        if is_heading and current:
+        if is_heading(line) and current:
             blocks.append("\n".join(current).strip())
             current = [line]
         else:
