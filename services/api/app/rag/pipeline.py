@@ -402,8 +402,14 @@ def reconcile(problems, fx):
     for pr in problems:
         for it in pr["items"]:
             hay = f"{it['recommendation']} {it['quote']}"
-            notes = [{"id": f["id"], "title": f["title"], "level": f["level"], "reasons": f["reasons"]}
-                     for f in flags if re.search(f["link_terms"], hay, re.I)]
+            notes = []
+            for f in flags:
+                try:
+                    matches = bool(re.search(f["link_terms"], hay, re.I))
+                except re.error:
+                    matches = False
+                if matches:
+                    notes.append({"id": f["id"], "title": f["title"], "level": f["level"], "reasons": f["reasons"]})
             if notes: it["patient_notes"] = notes
 
 

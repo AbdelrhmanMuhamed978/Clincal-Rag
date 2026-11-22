@@ -35,6 +35,11 @@ async def index_document(
     if not accepted:
         raise AppError("Accept at least one chunk before indexing")
 
+    if progress:
+        await progress(5, "Checking the vector index")
+    if settings.auto_create_vector_index:
+        await ensure_vector_index(db)
+
     # Skip chunks whose content and embedding are already current.
     chunks = [
         chunk
@@ -49,11 +54,6 @@ async def index_document(
         if progress:
             await progress(95, "All accepted chunks are already indexed")
         return 0
-
-    if progress:
-        await progress(5, "Checking the vector index")
-    if settings.auto_create_vector_index:
-        await ensure_vector_index(db)
 
     total = len(chunks)
     indexed = 0

@@ -114,16 +114,24 @@ def load_rules(): return json.loads(RULES_PATH.read_text(encoding="utf-8"))
 
 
 def _met(cond, ctx):
-    return cond["field"] in ctx and OPS[cond["op"]](ctx[cond["field"]], cond["value"])
+    try:
+        return cond["field"] in ctx and OPS[cond["op"]](ctx[cond["field"]], cond["value"])
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def evaluate_rules(v, d, meds, rules=None):
     ctx = {**v, **d}
     med_flags, case_flags = [], []
     for r in (rules or load_rules())["rules"]:
-        reasons = [f"{c['field']} {ctx[c['field']]:g} {c['op']} {c['value']:g}" for c in r["applies_when"]["any"] if _met(c, ctx)]
+        conditions = (r.get("applies_when") or {}).get("any", [])
+        reasons = [f"{c['field']} {ctx[c['field']]:g} {c['op']} {c['value']:g}" for c in conditions if _met(c, ctx)]
         if not reasons: continue
-        base = {k: r[k] for k in ("id", "title", "level", "message", "caveat", "sources")} | {"reasons": reasons, "link_terms": r.get("link_terms")}
+        base = {k: r.get(k) for k in ("id", "title", "level", "message", "caveat")} | {
+            "sources": r.get("sources", []),
+            "reasons": reasons,
+            "link_terms": r.get("link_terms"),
+        }
         if r.get("case_level"): case_flags.append(base)
         else:
             drugs = [m for m in meds if m["class"] in r["drug_classes"]]
