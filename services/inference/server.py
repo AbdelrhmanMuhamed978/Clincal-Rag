@@ -90,7 +90,7 @@ def _load_vllm():
                 engine_args = AsyncEngineArgs(
                     model=LLM_MODEL,
                     tensor_parallel_size=1,
-                    gpu_memory_utilization=float(os.getenv("GPU_MEMORY_UTILIZATION", "0.60")),
+                    gpu_memory_utilization=float(os.getenv("GPU_MEMORY_UTILIZATION", "0.8")),
                     max_model_len=int(os.getenv("MAX_MODEL_LEN", "8192")),
                     max_num_seqs=8,
                     dtype="half",

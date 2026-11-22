@@ -160,7 +160,7 @@ COLAB_TOKEN=the-same-INFERENCE_TOKEN
 USE_VLLM=true
 ```
 
-Requirements: NVIDIA driver, Docker Desktop WSL2 GPU support, 12–16 GB VRAM recommended. A T4/RTX 3060 may need `GPU_MEMORY_UTILIZATION=0.55` or a smaller reranker.
+Requirements: NVIDIA driver, Docker Desktop WSL2 GPU support, 12–16 GB VRAM recommended. A T4 uses `GPU_MEMORY_UTILIZATION=0.8` in this repo (Qwen3-4B weights + KV cache); on smaller GPUs reduce `MAX_MODEL_LEN` or use a smaller reranker.
 
 ### CPU only (Ollama)
 
