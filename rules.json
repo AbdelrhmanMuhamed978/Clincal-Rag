@@ -1,0 +1,25 @@
+{
+  "version": "2026-11-11",
+  "status": "DRAFT: compiled from public sources by an AI assistant; must be reviewed and approved by a clinician before any use",
+  "rules": [
+    {
+      "id": "acei_arb_hypotension",
+      "title": "ACE inhibitor / ARB during hypotension or possible AKI",
+      "drug_classes": ["acei_arb"],
+      "applies_when": {
+        "any": [
+          {"field": "sbp", "op": "<", "value": 90},
+          {"field": "map", "op": "<", "value": 65},
+          {"field": "creatinine", "op": ">=", "value": 1.5}
+        ]
+      },
+      "level": "consider_withholding",
+      "message": "Nephrology guidance is to suspend ACE inhibitors and ARBs during acute hypotension or AKI and to restart them once haemodynamics and kidney function have recovered.",
+      "caveat": "Based on expert guidance and observational data, not randomised trials.",
+      "sources": [
+        {"title": "Jones M, Tomson C. Acute kidney injury and 'nephrotoxins': mind your language. Clin Med 2018;18(5):384-6", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6334116"}
+      ],
+      "link_terms": "angiotensin|\\bACE\\b|\\bARBs?\\b|renin|\\bRAAS\\b"
+    }
+  ]
+}

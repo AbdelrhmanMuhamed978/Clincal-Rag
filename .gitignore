@@ -1,0 +1,46 @@
+# dependencies / builds
+node_modules/
+.next/
+dist/
+build/
+coverage/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# .NET build output
+bin/
+obj/
+.vs/
+
+# local data / uploads
+uploads/
+data/
+*.db
+*.sqlite
+
+# secrets and local environment
+.env
+.env.local
+.env.*.local
+backend/appsettings.json
+frontend/.env.local
+*.pfx
+*.pem
+*.key
+
+# generated / archives
+*.log
+*.zip
+*.rar
+*.7z
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
