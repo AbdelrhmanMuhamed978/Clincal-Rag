@@ -1,0 +1,55 @@
+{
+  "description": "Gold questions for the loaded malaria and advanced-HIV guidelines. Titles are matched case-insensitively; keep the terms clinical but not overly specific so the set survives problem-title rewording.",
+  "cases": [
+    {
+      "id": "malaria-uncomplicated",
+      "question": "In an adult with uncomplicated Plasmodium falciparum malaria, what is the recommended first-line treatment?",
+      "must_include_problems": ["malaria"],
+      "expect_answer": true,
+      "tags": ["malaria", "treatment"]
+    },
+    {
+      "id": "malaria-severe",
+      "question": "How should severe malaria be managed in adults, including parenteral therapy and monitoring?",
+      "must_include_problems": ["malaria"],
+      "expect_answer": true,
+      "tags": ["malaria", "severe"]
+    },
+    {
+      "id": "malaria-pregnancy",
+      "question": "What is the recommended treatment for malaria in pregnancy?",
+      "must_include_problems": ["malaria"],
+      "expect_answer": true,
+      "tags": ["malaria", "pregnancy"]
+    },
+    {
+      "id": "hiv-art-initiation",
+      "question": "When should antiretroviral therapy be started in a newly diagnosed adult with HIV?",
+      "must_include_problems": ["hiv"],
+      "expect_answer": true,
+      "tags": ["hiv", "art"]
+    },
+    {
+      "id": "hiv-cryptococcal-meningitis",
+      "question": "What is the recommended treatment for cryptococcal meningitis in advanced HIV disease?",
+      "must_include_problems": ["cryptococcal"],
+      "expect_answer": true,
+      "tags": ["hiv", "opportunistic"]
+    },
+    {
+      "id": "hiv-tuberculosis",
+      "question": "How should tuberculosis be treated in people living with HIV?",
+      "must_include_problems": ["tuberculosis"],
+      "expect_answer": true,
+      "tags": ["hiv", "tuberculosis"]
+    },
+    {
+      "id": "not-covered-stroke-aspirin",
+      "question": "What aspirin dose is recommended for secondary prevention after ischemic stroke?",
+      "must_include_problems": [],
+      "must_not_include_problems": ["malaria"],
+      "expect_answer": false,
+      "tags": ["not-covered"]
+    }
+  ]
+}

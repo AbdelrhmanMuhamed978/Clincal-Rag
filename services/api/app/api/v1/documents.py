@@ -27,7 +27,7 @@ from app.models.schemas import (
 from app.repositories import content
 from app.repositories import runs as runs_repo
 from app.repositories.common import new_id
-from app.services import files, jobs
+from app.services import audit, files, jobs
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/documents", tags=["documents"])
 
@@ -102,6 +102,15 @@ async def upload_document(
         year=year,
         guideline_status=guidelineStatus,
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="document.uploaded",
+        entity="document",
+        entity_id=str(document["_id"]),
+        details={"fileName": display_name, "size": size, "guidelineStatus": guidelineStatus},
+    )
     return await _document_response(db, workspace_id, document)
 
 
@@ -162,6 +171,21 @@ async def update_document(
         year=body.year,
         guideline_status=body.guidelineStatus,
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="document.updated",
+        entity="document",
+        entity_id=document_id,
+        details={
+            "fields": [
+                name
+                for name in ("society", "year", "guidelineStatus")
+                if getattr(body, name) is not None
+            ]
+        },
+    )
     updated = await content.get_document(db, workspace_id, document_id)
     assert updated is not None
     return await _document_response(db, workspace_id, updated)
@@ -187,6 +211,15 @@ async def delete_document(
     if document.get("storageKey"):
         files.delete_file(document["storageKey"])
     await content.delete_document(db, workspace_id, document_id)
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="document.deleted",
+        entity="document",
+        entity_id=document_id,
+        details={"fileName": document.get("fileName")},
+    )
     return MessageOut(message="Document deleted")
 
 
@@ -252,6 +285,7 @@ async def profile_document(
         db,
         workspace_id=workspace_id,
         document_id=document_id,
+        user_id=str(user["_id"]),
         job_type="profile",
         function="profile_document_task",
     )
@@ -293,6 +327,15 @@ async def update_chunking_plan(
         plan=body.model_dump(),
         source="manual",
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="document.plan_updated",
+        entity="document",
+        entity_id=document_id,
+        details={"planSource": "manual"},
+    )
     return DocumentProfileOut(**profile)
 
 
@@ -328,6 +371,7 @@ async def run_chunk_qa(
         db,
         workspace_id=workspace_id,
         document_id=document_id,
+        user_id=str(user["_id"]),
         job_type="chunk_qa",
         function="chunk_qa_task",
     )
@@ -388,6 +432,7 @@ async def _enqueue_document_job(
     document_id: str,
     job_type: str,
     function: str,
+    user_id: str | None = None,
 ) -> JobRefOut:
     existing = await runs_repo.find_active_document_job(db, workspace_id, document_id)
     if existing:
@@ -400,6 +445,16 @@ async def _enqueue_document_job(
         payload={"documentId": document_id},
         document_id=document_id,
     )
+    if user_id:
+        await audit.log_event(
+            db,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            action=f"document.{job_type}_queued",
+            entity="document",
+            entity_id=document_id,
+            details={"jobId": str(job["_id"])},
+        )
     return JobRefOut(jobId=str(job["_id"]), status=job["status"])
 
 
@@ -421,6 +476,7 @@ async def parse_document(
         db,
         workspace_id=workspace_id,
         document_id=document_id,
+        user_id=str(user["_id"]),
         job_type="parse",
         function="parse_document_task",
     )
@@ -444,6 +500,7 @@ async def chunk_document(
         db,
         workspace_id=workspace_id,
         document_id=document_id,
+        user_id=str(user["_id"]),
         job_type="chunk",
         function="chunk_document_task",
     )
@@ -467,6 +524,7 @@ async def index_document(
         db,
         workspace_id=workspace_id,
         document_id=document_id,
+        user_id=str(user["_id"]),
         job_type="index",
         function="index_document_task",
     )

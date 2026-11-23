@@ -55,6 +55,17 @@ def test_single_question_flow_returns_verified_citation():
     assert problem["items"][0]["citation"]["label"].startswith("SCCM 2026")
     assert problem["items"][0]["citation"]["page"] == "3"
     assert result["not_covered"] == []
+    assert result["summary"]
+    assert result["summary_source"] == "fallback"
+
+
+def test_short_title_keeps_the_end_of_a_long_question():
+    question = (
+        "When should antiretroviral therapy be started in a newly diagnosed adult with HIV?"
+    )
+    title = pipeline.short_title(question)
+    assert title.endswith("HIV?")
+    assert "HIV" in title
 
 
 def test_negated_infection_does_not_add_sepsis_rule():

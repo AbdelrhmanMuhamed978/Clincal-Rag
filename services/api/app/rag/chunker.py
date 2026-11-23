@@ -131,6 +131,111 @@ def _merge_small_chunks(
     return merged
 
 
+def _inside_table(block_bbox: list[float], table_bboxes: list[list[float]]) -> bool:
+    if len(block_bbox) < 4:
+        return False
+    center_x = (block_bbox[0] + block_bbox[2]) / 2
+    center_y = (block_bbox[1] + block_bbox[3]) / 2
+    return any(
+        bbox[0] - 2 <= center_x <= bbox[2] + 2
+        and bbox[1] - 2 <= center_y <= bbox[3] + 2
+        for bbox in table_bboxes
+        if len(bbox) >= 4
+    )
+
+
+def _table_section(
+    blocks: list[dict[str, Any]], table_bbox: list[float]
+) -> str:
+    candidates: list[str] = []
+    for block in blocks:
+        bbox = block.get("bbox") or []
+        text = str(block.get("text") or "").strip()
+        if len(bbox) < 4 or not text:
+            continue
+        if bbox[3] <= table_bbox[1] + 5 and is_heading(text):
+            candidates.append(text)
+    return candidates[-1] if candidates else "Table"
+
+
+def _table_text(page_number: int, header: list[str], rows: list[list[str]]) -> str:
+    lines = [f"Table (page {page_number})"]
+    if header:
+        lines.append(" | ".join(header))
+    lines.extend(" | ".join(row) for row in rows)
+    return "\n".join(lines)
+
+
+def _table_chunks(
+    *,
+    page_number: int,
+    table: dict[str, Any],
+    max_tokens: int,
+    section: str,
+    strategy: str,
+) -> list[dict[str, Any]]:
+    rows = [
+        [str(cell or "").strip() for cell in row]
+        for row in (table.get("rows") or [])
+    ]
+    if not rows:
+        return []
+    header = rows[0]
+    body = rows[1:]
+    table_bbox = table.get("bbox") or []
+    out: list[dict[str, Any]] = []
+
+    def emit(text: str) -> None:
+        out.append(
+            {
+                "page": page_number,
+                "section": section,
+                "text": text,
+                "verbatim": True,
+                "table": True,
+                "tableBBox": table_bbox,
+                "tableRows": len(rows),
+                "contentHash": content_hash(text),
+                "planStrategy": strategy,
+            }
+        )
+
+    def add(group: list[list[str]]) -> None:
+        text = _table_text(page_number, header, group)
+        if len(group) <= 1 and _tok(text) > max_tokens:
+            # A single extracted row can exceed the embedding limit. Split its
+            # text while repeating a compact table header for context.
+            base = f"Table (page {page_number}) (continued)\n"
+            header_line = " | ".join(header)
+            prefix = base
+            if header_line and _tok(base + header_line + "\n") <= max_tokens // 2:
+                prefix = base + header_line + "\n"
+            budget = max(40, max_tokens - _tok(prefix))
+            row_text = " ".join(group[0]) if group else ""
+            for window in _word_windows(row_text, budget):
+                emit(prefix + window)
+            if not group:
+                emit(text)
+            return
+        emit(text)
+
+    if not body:
+        add([])
+        return out
+
+    group: list[list[str]] = []
+    for row in body:
+        candidate = group + [row]
+        if group and _tok(_table_text(page_number, header, candidate)) > max_tokens:
+            add(group)
+            group = [row]
+        else:
+            group = candidate
+    if group:
+        add(group)
+    return out
+
+
 def split_page(
     page_text: str,
     max_tokens: int = MAX_TOKENS_DEFAULT,
@@ -187,6 +292,7 @@ def chunk_pages(
 ) -> list[dict[str, Any]]:
     """Create chunks from [{page, text}] and validate each against its page."""
     plan = plan or {}
+    max_tokens = max(100, min(int(plan.get("maxTokens") or max_tokens), 500))
     excluded = {
         int(value)
         for value in (plan.get("excludePages") or [])
@@ -196,6 +302,7 @@ def chunk_pages(
     overlap_tokens = int(plan.get("overlapTokens") or 0)
     min_value = plan.get("minTokens", 80)
     min_tokens = int(min_value) if min_value is not None else 80
+    preserve_tables = bool(plan.get("preserveTables", True))
     strategy = str(plan.get("strategy") or "page_bounded")
     chunks: list[dict[str, Any]] = []
     index = 0
@@ -204,8 +311,28 @@ def chunk_pages(
         if page_number in excluded:
             continue
         page_text = page.get("text", "")
+        blocks = page.get("blocks") or []
+        tables = page.get("tables") or []
+        table_bboxes = [
+            table.get("bbox") or []
+            for table in tables
+            if preserve_tables and len(table.get("bbox") or []) >= 4
+        ]
+        normal_text = page_text
+        use_tables = bool(table_bboxes and blocks)
+        if use_tables:
+            normal_text = "\n".join(
+                str(block.get("text") or "")
+                for block in blocks
+                if not _inside_table(block.get("bbox") or [], table_bboxes)
+            ).strip()
+            if not normal_text:
+                # Table-only page: keep the table chunks and skip normal text.
+                normal_text = ""
+                use_tables = bool(table_bboxes)
+
         for part in split_page(
-            page_text,
+            normal_text,
             max_tokens=max_tokens,
             min_tokens=min_tokens,
             detect_headings=detect_headings,
@@ -220,10 +347,27 @@ def chunk_pages(
                     "section": part["section"],
                     "text": text,
                     "chunkIndex": index,
-                    "verbatim": is_verbatim(text, page_text),
+                    "verbatim": is_verbatim(text, normal_text),
                     "contentHash": content_hash(text),
                     "planStrategy": strategy,
                 }
             )
             index += 1
+
+        if use_tables:
+            for table in tables:
+                bbox = table.get("bbox") or []
+                if len(bbox) < 4:
+                    continue
+                section = _table_section(blocks, bbox)
+                for table_chunk in _table_chunks(
+                    page_number=page_number,
+                    table=table,
+                    max_tokens=max_tokens,
+                    section=section,
+                    strategy=strategy,
+                ):
+                    table_chunk["chunkIndex"] = index
+                    chunks.append(table_chunk)
+                    index += 1
     return chunks

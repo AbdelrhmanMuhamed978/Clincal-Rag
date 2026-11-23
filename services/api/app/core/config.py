@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     queries_per_problem: int = 2
     max_problems: int = 8
     include_draft_default: bool = False
+    vector_num_candidates: int = 200
+    vector_candidate_limit: int = 50
+    rrf_k: int = 60
+    rerank_max_chars: int = 2000
 
     # Chunking
     chunk_max_tokens: int = 400
@@ -94,6 +98,7 @@ class Settings(BaseSettings):
     # Evidence / safety
     verifier_locked: bool = True
     min_quote_match: float = 0.88
+    phi_redaction_enabled: bool = True
 
     @property
     def is_dev(self) -> bool:

@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import sha256_hex
-from app.rag import pipeline
+from app.rag import phi, pipeline
 from app.repositories import content
 from app.repositories import runs as runs_repo
 from app.repositories import workspaces as workspaces_repo
@@ -57,8 +57,8 @@ class AtlasRetriever:
                 "index": settings.vector_index_name,
                 "path": "embedding",
                 "queryVector": query_vector,
-                "numCandidates": 200,
-                "limit": 50,
+                "numCandidates": settings.vector_num_candidates,
+                "limit": settings.vector_candidate_limit,
                 "filter": self._filter(),
             }
         }
@@ -78,7 +78,7 @@ class AtlasRetriever:
         }
         try:
             cursor = await self.db.chunks.aggregate([stage, project])
-            return await cursor.to_list(length=50)
+            return await cursor.to_list(length=settings.vector_candidate_limit)
         except Exception as exc:
             raise pipeline.BackendError(
                 "Vector search failed. Confirm the Atlas Local image is running and "
@@ -124,7 +124,7 @@ class AtlasRetriever:
         }
         try:
             cursor = await self.db.chunks.aggregate([stage, project])
-            return await cursor.to_list(length=50)
+            return await cursor.to_list(length=settings.vector_candidate_limit)
         except Exception as exc:
             log.warning("atlas_text_search_failed", error=str(exc))
             return []
@@ -137,6 +137,7 @@ class AtlasRetriever:
         if not vectors:
             raise pipeline.BackendError("Embedding provider returned no vector")
 
+        settings = get_settings()
         vector_docs = await self._vector_search(vectors[0])
         text_docs = await self._text_search(query)
 
@@ -145,11 +146,11 @@ class AtlasRetriever:
         for rank, doc in enumerate(vector_docs):
             key = str(doc["_id"])
             docs.setdefault(key, doc)
-            scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank + 1)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
         for rank, doc in enumerate(text_docs):
             key = str(doc["_id"])
             docs.setdefault(key, doc)
-            scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank + 1)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
 
         if not docs:
             return {"context": "NOT_FOUND", "chunks": []}
@@ -160,7 +161,7 @@ class AtlasRetriever:
                 (doc.get("section") or "")
                 + "\n"
                 + doc.get("text", "")
-            )[:2000]
+            )[: settings.rerank_max_chars]
             for doc in ordered
         ]
         try:
@@ -292,6 +293,11 @@ async def prepare_run(
     else:
         selected_model = None
 
+    llm_text = message
+    redactions: dict[str, int] = {}
+    if settings.phi_redaction_enabled:
+        llm_text, redactions = phi.redact(message)
+
     return await runs_repo.create_run(
         db,
         workspace_id=workspace_id,
@@ -304,6 +310,8 @@ async def prepare_run(
             settings.include_draft_default if include_draft is None else include_draft
         ),
         test_case_id=test_case_id,
+        llm_text=llm_text,
+        phi_redactions=redactions,
     )
 
 
@@ -380,7 +388,7 @@ async def run_analysis(
 
     try:
         result = await pipeline.analyze(
-            run["inputText"],
+            run.get("llmText") or run["inputText"],
             backend,
             emit,
             prompts=prompts,

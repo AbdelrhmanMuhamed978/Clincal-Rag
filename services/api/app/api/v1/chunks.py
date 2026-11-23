@@ -18,7 +18,7 @@ from app.models.schemas import (
     Page,
 )
 from app.repositories import content
-from app.services import files, highlights
+from app.services import audit, files, highlights
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/chunks", tags=["chunks"])
 
@@ -68,11 +68,20 @@ async def chunk_highlight(
     document = await content.get_document(db, workspace_id, chunk["documentId"])
     if not document or not document.get("storageKey"):
         raise NotFound("Document file not found")
-    payload = highlights.highlight_chunk(
-        files.storage_path(document["storageKey"]),
-        int(chunk["page"]),
-        chunk["text"],
-    )
+    path = files.storage_path(document["storageKey"])
+    metadata = chunk.get("metadata") or {}
+    if metadata.get("table") and metadata.get("tableBBox"):
+        payload = highlights.highlight_table(
+            path,
+            int(chunk["page"]),
+            metadata["tableBBox"],
+        )
+    else:
+        payload = highlights.highlight_chunk(
+            path,
+            int(chunk["page"]),
+            chunk["text"],
+        )
     return HighlightOut(**payload)
 
 
@@ -96,6 +105,15 @@ async def review_chunk(
         return ChunkOut(**chunk_out(chunk))
     await content.update_chunk(
         db, workspace_id, chunk_id, fields, reviewed_by=str(user["_id"])
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="chunk.updated",
+        entity="chunk",
+        entity_id=chunk_id,
+        details={"fields": list(fields.keys())},
     )
     updated = await content.get_chunk(db, workspace_id, chunk_id)
     assert updated is not None
@@ -121,6 +139,14 @@ async def delete_chunk(
     )
     if not deleted:
         raise NotFound("Chunk not found")
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="chunk.archived",
+        entity="chunk",
+        entity_id=chunk_id,
+    )
     return MessageOut(message="Chunk archived")
 
 
@@ -141,6 +167,15 @@ async def bulk_accept(
         document_id=body.documentId,
         reviewed_by=str(user["_id"]),
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="chunk.bulk_accepted",
+        entity="document",
+        entity_id=body.documentId,
+        details={"count": count},
+    )
     return MessageOut(message=f"Accepted {count} chunks")
 
 
@@ -160,4 +195,13 @@ async def merge_chunks(
     )
     if not merged:
         raise AppError("Select at least two chunks from the same document")
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="chunk.merged",
+        entity="chunk",
+        entity_id=str(merged["_id"]),
+        details={"sourceIds": body.ids},
+    )
     return ChunkOut(**chunk_out(merged))

@@ -1,0 +1,175 @@
+# Operations
+
+Day-two procedures for the clinical RAG platform: deployment, backups, audit,
+PHI handling, corpus changes and evaluation.
+
+## Deploying code
+
+The stack runs from `infra/docker-compose.yml` in the repository root.
+
+```powershell
+cd clinical-rag-platform
+docker compose -f infra/docker-compose.yml up -d --build api worker web
+docker compose -f infra/docker-compose.yml ps
+```
+
+The API image contains `app`, the worker uses the same image with the ARQ
+command. The web image is a Vite build proxied by Caddy inside the container.
+After changing `.env`, recreate the API and worker:
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d --force-recreate api worker
+```
+
+Mongo and Redis keep named volumes. Do not run `down -v` unless you intend to
+delete the corpus.
+
+## Health checks
+
+| Check | URL / command |
+| --- | --- |
+| API + Mongo | `http://localhost:8000/health` |
+| Inference tunnel | `http://localhost:8100/health` (or the Colab URL in `.env`) |
+| Workspace data health | `GET /api/v1/workspaces/{id}/admin/data-health` |
+| Search index state | the `vectorIndex` / `textIndex` fields from data health |
+| Queue depth | the `redis.queueLength` field from data health |
+
+`data-health` also returns document/chunk counts, index counts and the current
+`hybridSearch` flag. Use the UI's Data health card or curl with an access
+token.
+
+## Backups
+
+`scripts/backup.ps1` dumps MongoDB with `mongodump` and copies the uploads
+volume out of the API container. Each backup gets a SHA-256 manifest and the
+script prunes directories older than `-KeepDays` (default 14).
+
+```powershell
+.\scripts\backup.ps1
+.\scripts\backup.ps1 -OutDir D:\clinical-rag-backups -KeepDays 30
+```
+
+Run it before every corpus change (re-parse, re-chunk, bulk accept, document
+delete).
+
+Restore a backup into the running stack:
+
+```powershell
+$archive = "C:\path\to\clinical-rag-20261123-120000\mongo-20261123-120000.gz"
+docker cp $archive clinical-rag-mongo-1:/tmp/restore.gz
+docker exec clinical-rag-mongo-1 mongorestore `
+  --username root --password <MONGO_ROOT_PASSWORD> `
+  --authenticationDatabase admin --gzip --archive=/tmp/restore.gz --drop
+```
+
+Uploads are inside the backup directory. Copy them back with
+`docker cp .\uploads clinical-rag-api-1:/data/uploads` while the API is
+stopped, or copy into the `clinical-rag_uploads` volume.
+
+Backups contain PHI-bearing case text if users submitted real cases. Store
+them encrypted and apply the same retention policy as the database.
+
+## Audit events
+
+Security-relevant actions append to the `audit_events` collection:
+
+| Action | Entity |
+| --- | --- |
+| `document.uploaded`, `document.updated`, `document.deleted`, `document.plan_updated` | document |
+| `document.parse_queued`, `document.profile_queued`, `document.chunk_queued`, `document.chunk_qa_queued`, `document.index_queued` | document |
+| `chunk.updated`, `chunk.archived`, `chunk.bulk_accepted`, `chunk.merged` | chunk |
+| `config.drafted`, `config.published` | config |
+
+Each event stores `workspaceId`, `userId`, `action`, `entity`, `entityId`,
+`details`, `createdAt`. Query the latest activity in Compass or mongosh:
+
+```javascript
+db.audit_events.find({ workspaceId: "<id>" }).sort({ createdAt: -1 }).limit(50)
+db.audit_events.find({ action: "chunk.bulk_accepted" }).sort({ createdAt: -1 })
+```
+
+The collection is append-only from application code. Do not edit events during
+normal operations; use the database audit trail when investigating changes.
+
+## PHI controls
+
+- Treat the Mongo database, uploads, runs and backups as PHI-bearing.
+- Use de-identified cases unless the deployment has a signed BAA and an
+  approved inference provider. The Ask page shows this notice.
+- Structured identifiers (email, phone, SSN, MRN, URL) are redacted before
+  inference when `PHI_REDACTION_ENABLED=true` (default). Original case text is
+  retained in the run record for audit, so the database remains PHI-bearing.
+- Free-text names and rare identifiers are not detected. Do not rely on the
+  redactor as a de-identification system.
+- External LLM providers receive case text and retrieved guideline text.
+  Prefer the Colab provider or a self-hosted model when PHI cannot leave the
+  environment. Colab is not a production HIPAA service.
+- Logs contain ids, actions and errors, not case text. Keep `LOG_LEVEL=INFO`.
+- Set a retention period for `runs`, `cases` and `audit_events`, and delete
+  old backups on the same schedule.
+
+## Corpus change checklist
+
+1. Run `.\scripts\backup.ps1`.
+2. Deploy the current code (the parser and chunker change behavior).
+3. Re-parse the document so pages contain `blocks` and `tables`.
+4. Review or edit the chunking plan. Manual plans survive re-parses.
+5. Chunk the document. Table chunks carry `metadata.table`, `tableBBox` and
+   `tableRows`.
+6. Run chunk QA and review tiny/oversized chunks.
+7. Accept good chunks and index them. Only accepted chunks are searchable.
+8. Ask a covered question; check that the summary cites verified items and the
+   evidence panel shows the source chunks. Ask a not-covered question and check
+   that no recommendation is invented.
+9. Delete superseded documents only after the replacement is indexed.
+
+## Evaluation and tuning
+
+`docs/gold-set.json` holds the gold questions; `scripts/evaluate.py` runs them
+through the live API and scores problem coverage, forbidden topics, verified
+evidence, citations and the not-covered behavior.
+
+```powershell
+# Baseline with the current published config
+.\.venv\Scripts\python.exe scripts\evaluate.py --output eval-baseline.json
+
+# One tag only
+.\.venv\Scripts\python.exe scripts\evaluate.py --tag malaria
+
+# Compare an external model
+.\.venv\Scripts\python.exe scripts\evaluate.py --provider external --output eval-external.json
+```
+
+To compare hybrid retrieval:
+
+1. Set `HYBRID_SEARCH_ENABLED=false` and recreate the API container.
+2. Run `scripts/evaluate.py --output eval-vector.json`.
+3. Set `HYBRID_SEARCH_ENABLED=true` and recreate the API container.
+4. Run `scripts/evaluate.py --output eval-hybrid.json`.
+5. Compare `passRate` and the per-case failed checks. Keep the better setting
+   in `.env`.
+
+Retrieval knobs live in two places:
+
+- `.env`: `MIN_RERANK`, `TOP_K`, `MAX_CHUNKS`, `QUERIES_PER_PROBLEM`,
+  `MAX_PROBLEMS`, `VECTOR_NUM_CANDIDATES`, `VECTOR_CANDIDATE_LIMIT`, `RRF_K`,
+  `RERANK_MAX_CHARS`. These are defaults.
+- Published workspace config: overrides the retrieval defaults above for that
+  workspace and is versioned (draft → publish). Use the Configuration page.
+
+Tune one change at a time and keep the evaluation output with the config
+version that produced it.
+
+## Incident notes
+
+- **Vector index not queryable**: wait for the Atlas Local `mongot` process;
+  check data health. The API reports a clear error instead of silently
+  returning no chunks.
+- **Text index missing**: hybrid search falls back to vector-only and logs
+  `atlas_text_search_failed`. Check `chunks_search` in data health.
+- **Embedding dimension mismatch**: the Colab embedder and `EMBEDDING_DIM`
+  must agree; re-index after changing embedding models.
+- **Colab tunnel changed**: update `COLAB_BASE_URL`, recreate the API and
+  worker, and re-run a covered question before trusting results.
+- **Stale accepted chunks**: archiving a chunk clears its index fields, so it
+  stops appearing in retrieval even before the background unindex completes.

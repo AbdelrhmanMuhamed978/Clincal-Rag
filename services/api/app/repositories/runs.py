@@ -19,6 +19,8 @@ async def create_run(
     model: str | None,
     include_draft: bool,
     test_case_id: str | None = None,
+    llm_text: str | None = None,
+    phi_redactions: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     run = {
         "_id": new_id(),
@@ -26,6 +28,8 @@ async def create_run(
         "userId": user_id,
         "inputText": input_text,
         "inputHash": input_hash,
+        "llmText": llm_text if llm_text is not None else input_text,
+        "phiRedactions": phi_redactions or {},
         "configVersion": None,
         "provider": provider,
         "model": model,

@@ -23,6 +23,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useChunkActions } from "@/lib/useChunkActions";
 import { cn } from "@/lib/utils";
 
+function isTableChunk(chunk: Chunk): boolean {
+  return Boolean((chunk.metadata as Record<string, unknown> | null)?.table);
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -392,6 +396,7 @@ export function DocumentViewerPage() {
                         <div className="mb-2 flex flex-wrap items-center gap-2">
                           <StatusBadge status={chunk.status} />
                           <StatusBadge status={chunk.indexStatus} />
+                          {isTableChunk(chunk) && <Badge tone="info">TABLE</Badge>}
                           {chunk.section && (
                             <Badge tone="neutral" className="max-w-48 truncate">
                               {chunk.section}

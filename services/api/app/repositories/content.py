@@ -185,6 +185,8 @@ async def replace_pages(
             "documentId": document_id,
             "page": int(page["page"]),
             "text": page["text"],
+            "blocks": page.get("blocks") or [],
+            "tables": page.get("tables") or [],
         }
         for page in pages
     ]

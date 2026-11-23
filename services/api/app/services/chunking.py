@@ -49,6 +49,20 @@ async def chunk_document(
     docs: list[dict[str, Any]] = []
     for index, chunk in enumerate(accepted):
         text = chunk["text"]
+        metadata = {
+            "verbatim": True,
+            "chunker": "deterministic",
+            "planStrategy": plan.get("strategy", "page_bounded"),
+            "planSource": document.get("planSource"),
+        }
+        if chunk.get("table"):
+            metadata.update(
+                {
+                    "table": True,
+                    "tableBBox": chunk.get("tableBBox"),
+                    "tableRows": chunk.get("tableRows"),
+                }
+            )
         docs.append(
             {
                 "workspaceId": document["workspaceId"],
@@ -63,12 +77,7 @@ async def chunk_document(
                 "society": document.get("society", ""),
                 "year": document.get("year"),
                 "guidelineStatus": document.get("guidelineStatus", "final"),
-                "metadata": {
-                    "verbatim": True,
-                    "chunker": "deterministic",
-                    "planStrategy": plan.get("strategy", "page_bounded"),
-                    "planSource": document.get("planSource"),
-                },
+                "metadata": metadata,
                 "contentHash": chunker.content_hash(text),
                 "embeddingModel": None,
                 "embeddingDim": None,

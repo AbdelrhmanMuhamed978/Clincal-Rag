@@ -10,6 +10,7 @@ from app.core.errors import NotFound
 from app.db.mongo import get_db
 from app.models.schemas import ConfigDraftIn, ConfigOut
 from app.repositories import content
+from app.services import audit
 from app.services.workspaces import default_config
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/config", tags=["config"])
@@ -55,6 +56,15 @@ async def create_draft(
     config = await content.create_config_draft(
         db, workspace_id, body.config, str(user["_id"])
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="config.drafted",
+        entity="config",
+        entity_id=str(config["_id"]),
+        details={"version": config.get("version")},
+    )
     return ConfigOut(**config_out(config))
 
 
@@ -72,4 +82,13 @@ async def publish_config(
     published = await content.publish_config(db, workspace_id, config_id)
     if not published:
         raise NotFound("Config version not found")
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="config.published",
+        entity="config",
+        entity_id=config_id,
+        details={"version": published.get("version")},
+    )
     return ConfigOut(**config_out(published))

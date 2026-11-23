@@ -34,6 +34,10 @@ interface JobRef {
 
 const BUSY_STATUSES = new Set(["parsing", "chunking", "indexing"]);
 
+function isTableChunk(chunk: Chunk): boolean {
+  return Boolean((chunk.metadata as Record<string, unknown> | null)?.table);
+}
+
 function isDocumentBusy(document?: DocumentItem): boolean {
   if (!document) return false;
   const job = document.activeJob;
@@ -521,6 +525,7 @@ export function ChunksPage() {
                           </button>
                           <StatusBadge status={chunk.status} />
                           <StatusBadge status={chunk.indexStatus} />
+                          {isTableChunk(chunk) && <Badge tone="info">TABLE</Badge>}
                           {chunk.section && (
                             <Badge tone="neutral" className="max-w-56 truncate">
                               {chunk.section}

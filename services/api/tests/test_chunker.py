@@ -79,6 +79,87 @@ def test_plan_merges_heading_only_chunks_and_excludes_pages():
     assert not any(chunk["text"].strip() == "Contact" for chunk in chunks)
 
 
+def test_table_aware_chunks_keep_table_rows_and_exclude_table_text():
+    page = {
+        "page": 10,
+        "text": "Before table\nHeader A | Header B\nRow 1 | Value 1\nAfter table",
+        "blocks": [
+            {"bbox": [0, 0, 500, 40], "text": "Before table"},
+            {
+                "bbox": [0, 50, 500, 150],
+                "text": "Header A\nHeader B\nRow 1\nValue 1",
+            },
+            {"bbox": [0, 160, 500, 200], "text": "After table"},
+        ],
+        "tables": [
+            {
+                "bbox": [0, 50, 500, 150],
+                "rows": [["Header A", "Header B"], ["Row 1", "Value 1"]],
+                "rowCount": 2,
+                "colCount": 2,
+            }
+        ],
+    }
+    plan = {
+        "preserveTables": True,
+        "minTokens": 0,
+        "maxTokens": 400,
+        "detectHeadings": True,
+        "strategy": "table_aware",
+    }
+    chunks = chunker.chunk_pages([page], plan=plan)
+    tables = [chunk for chunk in chunks if chunk.get("table")]
+    assert len(tables) == 1
+    assert "Header A | Header B" in tables[0]["text"]
+    assert "Row 1 | Value 1" in tables[0]["text"]
+    assert tables[0]["tableBBox"] == [0, 50, 500, 150]
+    normal = [chunk for chunk in chunks if not chunk.get("table")]
+    assert normal
+    assert all("Header A" not in chunk["text"] for chunk in normal)
+
+
+def test_preserve_tables_false_uses_normal_text_chunking():
+    page = {
+        "page": 1,
+        "text": "Header A | Header B\nRow 1 | Value 1",
+        "blocks": [{"bbox": [0, 0, 500, 100], "text": "Header A\nHeader B"}],
+        "tables": [
+            {
+                "bbox": [0, 0, 500, 100],
+                "rows": [["Header A", "Header B"], ["Row 1", "Value 1"]],
+            }
+        ],
+    }
+    chunks = chunker.chunk_pages(
+        [page],
+        plan={"preserveTables": False, "minTokens": 0, "maxTokens": 400},
+    )
+    assert not any(chunk.get("table") for chunk in chunks)
+
+
+def test_oversized_single_table_row_is_split_under_the_cap():
+    huge_row = ["Recommendation text"] + ["word "] * 400
+    page = {
+        "page": 5,
+        "text": "Table (page 5)",
+        "blocks": [{"bbox": [0, 0, 500, 800], "text": "table"}],
+        "tables": [
+            {
+                "bbox": [0, 0, 500, 800],
+                "rows": [["Header A", "Header B"], huge_row],
+            }
+        ],
+    }
+    chunks = chunker.chunk_pages(
+        [page],
+        plan={"preserveTables": True, "minTokens": 0, "maxTokens": 100},
+    )
+    tables = [chunk for chunk in chunks if chunk.get("table")]
+    assert len(tables) > 1
+    assert all(chunker._tok(chunk["text"]) <= 100 for chunk in tables)
+    assert all(chunk["tableBBox"] == [0, 0, 500, 800] for chunk in tables)
+
+
 def test_long_sentence_like_line_is_not_a_heading():
     pages = [
         {

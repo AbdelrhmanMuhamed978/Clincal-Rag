@@ -52,6 +52,20 @@ RECOMMENDATION: Drug X is recommended for condition Y.
 QUOTE: we recommend drug X for condition Y
 """
 
+SUMMARY_PROMPT = """Write a concise clinical answer using ONLY the verified recommendations below.
+Do not use outside knowledge. Do not add doses, thresholds, conditions or patient-specific orders that are not present in the verified items.
+If a problem is not covered, say that the loaded guidelines did not provide a verified answer for it.
+Cite statements with the supplied citation IDs in square brackets, for example [S1].
+Return ONLY JSON in this form:
+{{"summary":"two to four sentences","citations":["S1"]}}
+
+Verified recommendations:
+{verified}
+
+Not covered problems:
+{not_covered}
+"""
+
 REWRITE_PROMPT = """Rewrite the clinician's message as a search query for a clinical practice guideline database.
 Fix typos, expand abbreviations, drop filler words such as "guidelines for", keep the clinical topic and any patient group. 4 to 16 words. Output ONLY the query on one line.
 
@@ -505,6 +519,122 @@ async def answer_problem(p, ret, backend, patient, prompts=None):
     return res
 
 
+# ---------- summary ----------
+async def summarize_verified(problems, backend, prompts=None):
+    """Summarize only code-verified items; never summarize raw retrieval."""
+    verified = []
+    for problem in problems:
+        for item in problem.get("items", []):
+            citation = item.get("citation") or {}
+            verified.append(
+                {
+                    "problem": problem.get("title", ""),
+                    "recommendation": item.get("recommendation", ""),
+                    "quote": item.get("quote", ""),
+                    "citation": citation.get("id"),
+                    "label": citation.get("label"),
+                    "page": citation.get("page"),
+                }
+            )
+    not_covered = [
+        problem.get("title", "")
+        for problem in problems
+        if problem.get("status") != "ok"
+    ]
+    if not verified:
+        titles = "; ".join(title for title in not_covered if title)
+        summary = (
+            "No verified recommendation was found in the loaded guidelines for: "
+            + titles
+            + ". This does not mean the topics are unimportant or safe."
+            if titles
+            else "No verified recommendation was found in the loaded guidelines."
+        )
+        return {
+            "summary": summary,
+            "summary_citations": [],
+            "summary_source": "deterministic",
+            "summary_meta": {},
+        }
+
+    known_ids = {
+        str(item["citation"])
+        for item in verified
+        if item.get("citation")
+    }
+    prompt = (prompts or {}).get("summary") or SUMMARY_PROMPT
+    meta: dict = {}
+    try:
+        generate = getattr(backend, "generate_low_reasoning", backend.generate)
+        raw = await generate(
+            prompt.format(
+                verified=json.dumps(verified, ensure_ascii=False),
+                not_covered=json.dumps(not_covered, ensure_ascii=False),
+            ),
+            600,
+        )
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+        summary = str(data.get("summary") or "").strip()
+        if not summary:
+            raise ValueError("empty summary")
+        citations = [
+            str(value)
+            for value in (data.get("citations") or [])
+            if str(value) in known_ids
+        ]
+        if not citations:
+            citations = [
+                value
+                for value in re.findall(r"S\d+", summary)
+                if value in known_ids
+            ]
+        if known_ids and not citations:
+            raise ValueError("summary has no valid citations")
+        numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", summary))
+        evidence_numbers = set(
+            re.findall(
+                r"\b\d+(?:\.\d+)?\b",
+                json.dumps(verified, ensure_ascii=False),
+            )
+        )
+        if numbers - evidence_numbers:
+            raise ValueError("summary contains numbers not present in verified items")
+        return {
+            "summary": summary,
+            "summary_citations": sorted(set(citations)),
+            "summary_source": "llm",
+            "summary_meta": meta,
+        }
+    except Exception as exc:
+        log.warning(
+            "summary_llm_failed",
+            error=str(exc),
+            finish_reason=meta.get("finish_reason"),
+            reasoning_tokens=meta.get("reasoning_tokens"),
+        )
+        parts = [
+            f"{item['recommendation']}"
+            + (f" [{item['citation']}]" if item.get("citation") else "")
+            for item in verified[:3]
+        ]
+        summary = "Verified recommendations: " + " ".join(parts)
+        if not_covered:
+            summary += " Not covered: " + "; ".join(not_covered) + "."
+        return {
+            "summary": summary,
+            "summary_citations": sorted(
+                {
+                    str(item["citation"])
+                    for item in verified[:3]
+                    if item.get("citation")
+                }
+            ),
+            "summary_source": "fallback",
+            "summary_meta": meta,
+        }
+
+
 # ---------- whole request ----------
 def reconcile(problems, fx):
     if not fx: return
@@ -528,6 +658,14 @@ def clean_question(text):
     return re.sub(r"\s+", " ", t).strip(" ?.,") or text.strip()
 
 
+def short_title(text, limit=120):
+    value = re.sub(r"\s+", " ", (text or "").strip())
+    if len(value) <= limit:
+        return value
+    cut = value[:limit].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return (cut or value[:limit]) + "…"
+
+
 def question_problem(question: str) -> dict:
     cleaned = clean_question(question)
     queries = [cleaned]
@@ -535,7 +673,7 @@ def question_problem(question: str) -> dict:
     if _norm(extra) != _norm(cleaned):
         queries.append(extra)
     return {
-        "title": question.strip()[:80],
+        "title": short_title(question),
         "query": cleaned,
         "queries": queries,
         "topic": sorted(topic_stems(cleaned, whole=True)),
@@ -569,7 +707,7 @@ async def question_plan(text, backend, prompts=None):
         )
     queries = [q] + ([cleaned] if _norm(cleaned) != _norm(q) else [f"{q} recommendations"])
     problem = {
-        "title": text.strip()[:80],
+        "title": short_title(text),
         "query": q,
         "queries": queries,
         "topic": sorted(topic_stems(cleaned, whole=True)),
@@ -629,6 +767,7 @@ async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8,
             if i == 1: raise
             problems.append({"title": p["title"], "queries": ret["queries"], "status": "error", "detail": str(e), "items": [], "unverified": [], "sources": [], "llm_meta": meta})
     reconcile(problems, fx)
+    summary = await summarize_verified(problems, backend, prompts)
     warnings = []
     if any(it.get("citation", {}).get("draft") for pr in problems for it in pr["items"]):
         warnings.append("Some citations come from DRAFT guidelines (marked DRAFT). Do not treat them as final.")
@@ -646,4 +785,5 @@ async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8,
             warnings.append("Creatinine looks like µmol/L, but mg/dL was assumed. Check the unit.")
     return {"plan_source": plan_source, "plan": plan, "plan_debug": plan_debug, "facts": fx, "problems": problems,
             "not_covered": [p["title"] for p in problems if p["status"] != "ok"],
-            "warnings": warnings, "disclaimer": DISCLAIMER, "version": VERSION}
+            "warnings": warnings, "disclaimer": DISCLAIMER, "version": VERSION,
+            **summary}

@@ -47,7 +47,45 @@ async def parse_document(
                 page = pdf.load_page(index)
                 text = (page.get_text("text") or "").strip()
                 if text:
-                    pages.append({"page": index + 1, "text": text})
+                    blocks = [
+                        {
+                            "bbox": [float(value) for value in block[:4]],
+                            "text": str(block[4] or ""),
+                        }
+                        for block in page.get_text("blocks")
+                        if str(block[4] or "").strip()
+                    ]
+                    tables: list[dict[str, Any]] = []
+                    try:
+                        for table in page.find_tables().tables:
+                            rows = [
+                                [str(cell or "").strip() for cell in row]
+                                for row in table.extract()
+                            ]
+                            tables.append(
+                                {
+                                    "bbox": [float(value) for value in table.bbox],
+                                    "rows": rows[:250],
+                                    "rowCount": len(rows),
+                                    "colCount": max(
+                                        (len(row) for row in rows), default=0
+                                    ),
+                                }
+                            )
+                    except Exception:
+                        log.warning(
+                            "table_extraction_failed",
+                            document_id=document_id,
+                            page=index + 1,
+                        )
+                    pages.append(
+                        {
+                            "page": index + 1,
+                            "text": text,
+                            "blocks": blocks,
+                            "tables": tables,
+                        }
+                    )
 
             if not pages:
                 raise AppError("No selectable text was found in the PDF")
@@ -62,7 +100,15 @@ async def parse_document(
                 await progress(40, f"Extracted {len(pages)} pages")
                 await progress(45, "Profiling document and planning chunking")
 
-            if inference is not None:
+            manual_plan = (
+                document.get("chunkingPlan")
+                if document.get("planSource") == "manual"
+                else None
+            )
+            if manual_plan:
+                plan = manual_plan
+                document["planSource"] = "manual"
+            elif inference is not None:
                 try:
                     profile = await document_profile.profile_document(
                         db,

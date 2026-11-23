@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, Brain, CheckCircle2, ChevronDown, Clock, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  FileText,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
 import { get, post } from "@/lib/api";
 import type {
   AnalyzeResult,
@@ -133,6 +143,12 @@ export function AskPage() {
             placeholder="Paste a full case with vitals, labs and medications, or ask a single guideline question…"
             className="font-mono text-xs"
           />
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500">
+            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+            Use de-identified cases. Case text is stored in the workspace database and sent to
+            the selected inference provider; structured identifiers (email, phone, SSN, MRN,
+            URL) are redacted before inference when PHI redaction is enabled.
+          </p>
           <div className="mt-3 flex flex-wrap items-end gap-4">
             <div className="min-w-44">
               <Label htmlFor="provider">Inference provider</Label>
@@ -275,6 +291,8 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
         </Card>
       )}
 
+      {result.summary && <SummaryCard result={result} />}
+
       {result.warnings?.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
           <div className="mb-1 flex items-center gap-1 font-semibold">
@@ -344,6 +362,93 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
   );
 }
 
+function SummaryCard({ result }: { result: AnalyzeResult }) {
+  const source = result.summary_source || "summary";
+  const tone: "success" | "warning" | "neutral" =
+    source === "llm" ? "success" : source === "deterministic" ? "warning" : "neutral";
+  const label =
+    source === "llm"
+      ? "LLM summary"
+      : source === "deterministic"
+        ? "Not covered summary"
+        : "Fallback summary";
+  return (
+    <Card className={source === "llm" ? "border-teal-200" : "border-amber-200"}>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Sparkles className="h-4 w-4 text-teal-600" /> Summary
+        </CardTitle>
+        <Badge tone={tone}>{label}</Badge>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+          {result.summary}
+        </p>
+        {result.summary_citations && result.summary_citations.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {result.summary_citations.map((citation) => (
+              <Badge key={citation} tone="info">
+                {citation}
+              </Badge>
+            ))}
+          </div>
+        )}
+        <p className="text-[11px] text-slate-400">
+          {source === "llm"
+            ? "Synthesized only from verified recommendations; read the evidence below."
+            : "Generated deterministically from verified recommendations; it is not a substitute for the evidence below."}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProblemEvidence({ problem }: { problem: Problem }) {
+  if (!problem.sources?.length && !problem.queries?.length) return null;
+  return (
+    <details
+      open={problem.status !== "ok"}
+      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+    >
+      <summary className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+        <FileText className="h-3.5 w-3.5" /> Retrieved evidence
+        {problem.sources?.length ? ` (${problem.sources.length})` : ""}
+      </summary>
+      <div className="mt-3 space-y-2">
+        {problem.queries && problem.queries.length > 0 && (
+          <div className="text-[11px] text-slate-500">
+            <span className="font-semibold text-slate-700">Queries: </span>
+            {problem.queries.join(" · ")}
+          </div>
+        )}
+        {problem.sources?.map((source) => (
+          <div key={source.id} className="rounded-md border border-slate-200 bg-white p-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <Badge tone="info">{source.id}</Badge>
+              <Badge tone="neutral">{source.label}</Badge>
+              {source.section && <span className="text-slate-500">{source.section}</span>}
+              {source.page && <span className="text-slate-500">p.{source.page}</span>}
+              {source.score != null && (
+                <span className="text-slate-500">score {source.score.toFixed(3)}</span>
+              )}
+              {source.strength && <Badge tone="neutral">{source.strength}</Badge>}
+              {source.draft && <Badge tone="draft">DRAFT</Badge>}
+            </div>
+            {source.excerpt && (
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
+                {source.excerpt}
+              </p>
+            )}
+          </div>
+        ))}
+        {(!problem.sources || problem.sources.length === 0) && (
+          <p className="text-xs text-slate-500">No sources were retrieved for this problem.</p>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function ProblemView({ problem }: { problem: Problem }) {
   return (
     <Card>
@@ -380,6 +485,7 @@ function ProblemView({ problem }: { problem: Problem }) {
             </div>
           </div>
         )}
+        <ProblemEvidence problem={problem} />
       </CardContent>
     </Card>
   );

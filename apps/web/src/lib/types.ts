@@ -298,6 +298,10 @@ export interface AnalyzeResult {
   not_covered: string[];
   warnings: string[];
   disclaimer: string;
+  summary?: string;
+  summary_citations?: string[];
+  summary_source?: string;
+  summary_meta?: Record<string, unknown>;
   facts?: {
     summary?: string;
     values?: Record<string, unknown>;

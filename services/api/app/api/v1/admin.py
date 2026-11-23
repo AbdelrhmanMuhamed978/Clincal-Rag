@@ -39,20 +39,23 @@ async def data_health(
     )
 
     vector: dict[str, Any] | None = None
+    text: dict[str, Any] | None = None
     try:
         indexes = await _list_search_indexes(db.chunks)
     except Exception:
         indexes = []
     for index in indexes:
+        summary = {
+            "name": index.get("name"),
+            "status": index.get("status"),
+            "queryable": bool(
+                index.get("queryable") or index.get("status") == "READY"
+            ),
+        }
         if index.get("name") == settings.vector_index_name:
-            vector = {
-                "name": settings.vector_index_name,
-                "status": index.get("status"),
-                "queryable": bool(
-                    index.get("queryable") or index.get("status") == "READY"
-                ),
-            }
-            break
+            vector = summary
+        if index.get("name") == settings.text_index_name:
+            text = summary
 
     queue_length: int | None = None
     client = redis.from_url(settings.redis_url)
@@ -73,5 +76,12 @@ async def data_health(
             "status": "missing",
             "queryable": False,
         },
+        "textIndex": text
+        or {
+            "name": settings.text_index_name,
+            "status": "missing",
+            "queryable": False,
+        },
+        "hybridSearch": settings.hybrid_search_enabled,
         "redis": {"queueLength": queue_length},
     }
