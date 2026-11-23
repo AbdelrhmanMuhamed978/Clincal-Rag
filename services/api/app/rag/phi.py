@@ -19,7 +19,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "MRN",
         re.compile(
             r"\b(?:MRN|MR#|Medical Record(?: Number)?|Patient ID|Hospital ID)"
-            r"\s*[:#]?\s*[A-Z0-9][A-Z0-9-]{3,}\b",
+            r"\s*[:#-]?\s*[A-Z0-9][A-Z0-9-]{3,}\b",
             re.I,
         ),
     ),
