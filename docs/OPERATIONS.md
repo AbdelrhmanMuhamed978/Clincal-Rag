@@ -160,6 +160,20 @@ Retrieval knobs live in two places:
 Tune one change at a time and keep the evaluation output with the config
 version that produced it.
 
+### Baseline (2026-11-23)
+
+- Malaria (B09879): 1,657 chunks, 452 table chunks, 0 oversized, average 244
+  tokens, 158 tiny chunks after the table-aware re-chunk.
+- Advanced HIV: 216 chunks, 208 accepted, 8 rejected, 35 table chunks, average
+  241 tokens, 0 oversized.
+- Hybrid search ON: 7/7 gold cases passed (all six covered questions returned
+  verified citations and an LLM summary; the stroke question returned a
+  deterministic not-covered summary). Keep hybrid ON unless a complete
+  vector-only comparison beats it.
+- The gold-set run uses the live external LLM and the Colab embedding tunnel.
+  If the tunnel drops mid-run, fix the tunnel and re-run; failed runs are not
+  evidence about retrieval quality.
+
 ## Incident notes
 
 - **Vector index not queryable**: wait for the Atlas Local `mongot` process;
