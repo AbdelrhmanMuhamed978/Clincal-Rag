@@ -21,6 +21,8 @@ interface RetrievalConfig {
   topK?: number;
   maxChunks?: number;
   queriesPerProblem?: number;
+  maxQueriesPerProblem?: number;
+  maxTotalQueries?: number;
   maxProblems?: number;
   includeDraft?: boolean;
 }
@@ -35,6 +37,8 @@ export function WorkflowPage() {
   const [topK, setTopK] = useState(8);
   const [maxChunks, setMaxChunks] = useState(8);
   const [queriesPerProblem, setQueriesPerProblem] = useState(2);
+  const [maxQueriesPerProblem, setMaxQueriesPerProblem] = useState(4);
+  const [maxTotalQueries, setMaxTotalQueries] = useState(24);
   const [maxProblems, setMaxProblems] = useState(8);
   const [includeDraft, setIncludeDraft] = useState(false);
   const [error, setError] = useState("");
@@ -62,6 +66,10 @@ export function WorkflowPage() {
     setTopK(Number(retrieval.topK ?? 8));
     setMaxChunks(Number(retrieval.maxChunks ?? 8));
     setQueriesPerProblem(Number(retrieval.queriesPerProblem ?? 2));
+    setMaxQueriesPerProblem(
+      Number(retrieval.maxQueriesPerProblem ?? retrieval.queriesPerProblem ?? 4),
+    );
+    setMaxTotalQueries(Number(retrieval.maxTotalQueries ?? 24));
     setMaxProblems(Number(retrieval.maxProblems ?? 8));
     setIncludeDraft(Boolean(retrieval.includeDraft));
   }, [published]);
@@ -78,13 +86,15 @@ export function WorkflowPage() {
         topK: Number(topK),
         maxChunks: Number(maxChunks),
         queriesPerProblem: Number(queriesPerProblem),
+        maxQueriesPerProblem: Number(maxQueriesPerProblem),
+        maxTotalQueries: Number(maxTotalQueries),
         maxProblems: Number(maxProblems),
         includeDraft,
       },
-      chunking: { maxTokens: 400, llmEnabled: false },
+      chunking: { maxTokens: 500, llmEnabled: false },
       safety: { verifierLocked: true, minQuoteMatch: 0.88 },
     }),
-    [planPrompt, answerPrompt, rewritePrompt, minRerank, topK, maxChunks, queriesPerProblem, maxProblems, includeDraft],
+    [planPrompt, answerPrompt, rewritePrompt, minRerank, topK, maxChunks, queriesPerProblem, maxQueriesPerProblem, maxTotalQueries, maxProblems, includeDraft],
   );
 
   const saveDraft = useMutation({
@@ -178,8 +188,15 @@ export function WorkflowPage() {
                   <Input type="number" value={maxChunks} onChange={(e) => setMaxChunks(Number(e.target.value))} />
                 </div>
                 <div>
-                  <Label>Queries per problem</Label>
-                  <Input type="number" value={queriesPerProblem} onChange={(e) => setQueriesPerProblem(Number(e.target.value))} />
+                  <Label>Max queries per problem</Label>
+                  <Input type="number" min={1} max={10} value={maxQueriesPerProblem} onChange={(e) => setMaxQueriesPerProblem(Number(e.target.value))} />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    The LLM decides the actual count; this is the hard cap.
+                  </p>
+                </div>
+                <div>
+                  <Label>Max total queries</Label>
+                  <Input type="number" min={1} max={60} value={maxTotalQueries} onChange={(e) => setMaxTotalQueries(Number(e.target.value))} />
                 </div>
                 <div>
                   <Label>Max problems per case</Label>

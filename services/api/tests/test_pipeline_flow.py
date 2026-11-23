@@ -99,7 +99,7 @@ def test_plan_falls_back_to_the_question_when_llm_is_empty():
     )
 
     async def run():
-        return await pipeline.make_plan(text, [], EmptyBackend(), 8)
+        return await pipeline.make_plan(text, [], None, EmptyBackend(), 8)
 
     plan, source, debug = asyncio.run(run())
     assert source == "question"

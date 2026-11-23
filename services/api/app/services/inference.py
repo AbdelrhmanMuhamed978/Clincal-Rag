@@ -107,10 +107,15 @@ class ColabProvider:
     async def rerank(self, query: str, documents: list[str]) -> list[float]:
         if not documents:
             return []
-        data = await self._request("POST", "/rerank", {"query": query, "documents": documents})
-        scores = [float(s) for s in data.get("scores", [])]
-        if len(scores) != len(documents):
-            raise InferenceError("Rerank response count does not match document count")
+        scores: list[float] = []
+        # The inference server accepts at most 64 documents per request.
+        for start in range(0, len(documents), 64):
+            batch = documents[start : start + 64]
+            data = await self._request("POST", "/rerank", {"query": query, "documents": batch})
+            batch_scores = [float(s) for s in data.get("scores", [])]
+            if len(batch_scores) != len(batch):
+                raise InferenceError("Rerank response count does not match document count")
+            scores.extend(batch_scores)
         if scores and (min(scores) < 0 or max(scores) > 1):
             scores = [1 / (1 + math.exp(-s)) for s in scores]
         return scores
@@ -188,10 +193,11 @@ class ExternalLLMProvider:
                 "External LLM is not configured. Set EXTERNAL_LLM_API_KEY."
             )
         selected_model = model or self.default_model
-        # Reasoning models can spend thousands of tokens on hidden reasoning
-        # before emitting content. Per-task budgets are hints; external calls
-        # use the configured cap so planning and answers never starve.
-        effective_max = max(1, self.max_tokens)
+        # The external model can use a very large context, but output tokens are
+        # the latency/cost driver. Keep a generous per-call ceiling so a
+        # reasoning model cannot spend the full global cap on every step.
+        requested = max(1, int(max_tokens))
+        effective_max = min(self.max_tokens, max(10000, requested * 3))
         payload = {
             "model": selected_model,
             "messages": [{"role": "user", "content": prompt}],
@@ -253,6 +259,12 @@ class ExternalLLMProvider:
                             reasoning_tokens=reasoning_tokens,
                             max_tokens=effective_max,
                         )
+                        if finish_reason == "length" and attempt == 0:
+                            effective_max = min(self.max_tokens, effective_max * 2)
+                            payload["max_tokens"] = effective_max
+                            if meta is not None:
+                                meta["retried_with_max_tokens"] = effective_max
+                            continue
                         raise InferenceError(
                             "External LLM returned empty content "
                             f"(finish_reason={finish_reason}, "

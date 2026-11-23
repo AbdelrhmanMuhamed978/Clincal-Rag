@@ -5,10 +5,12 @@ injected by the FastAPI backend; the verification functions remain pure code.
 """
 import asyncio, difflib, json, re
 
-VERSION = "3.3"
+VERSION = "3.4"
 
 from app.core.logging import get_logger
+from app.rag import case_snapshot as CS
 from app.rag import facts as F
+from app.rag.case_snapshot import CaseSnapshot
 
 log = get_logger(__name__)
 
@@ -19,25 +21,66 @@ PLAN_PROMPT = """You are helping a clinician search clinical practice guidelines
 Read the case and list the distinct clinical problems that need guideline-based management (at most {n}).
 Rules:
 - Use syndromes or diagnoses (for example "septic shock", "ARDS", "acute kidney injury", "thrombocytopenia"), not single symptoms.
-- Include only problems that the case text or its numbers support. Never add a condition the case does not mention.
+- Include only problems that the case text, its snapshot, or its numbers support. Never add a condition the case does not mention.
+- If the case describes a serious syndrome but the diagnosis is not confirmed, add a problem labelled "suspected X" and include diagnostic workup, treatment, monitoring and timing facets. Do not omit a likely diagnosis just because it is not confirmed.
+- For suspected serious infection, include a diagnostic workup facet (for example lumbar puncture or imaging), an empiric/induction treatment facet, a monitoring/safety facet, and the timing of other therapies when relevant.
+- For HIV with advanced disease or a low CD4 count, include opportunistic infection prophylaxis (for example cotrimoxazole), TB screening, ART initiation or timing, and CD4 alternatives when relevant.
 - Include antiplatelet or anticoagulant management when the patient takes such drugs and has a bleeding risk.
 - Titles are short and contain no age words.
-- For each problem give a search query (8 to 20 words) written for a guideline database: no patient identifiers, include the key patient factors.
-Output ONLY JSON in this form and nothing else:
-{{"problems":[{{"title":"...","query":"..."}}]}}
+- For each problem return 1 to {max_queries} focused search queries. You decide the number from the distinct clinical facets needed (for example diagnosis, severity, treatment, dosing, monitoring, safety, special population, timing). Do not just repeat the question.
+- Also return facets aligned with those queries: [{{"name":"short facet name","query":"one of the queries","required":true}}].
+- Queries must keep the diagnosis, population, severity, and the exact decision needed. Never replace the case with a generic phrase such as "what is the most appropriate action".
+- Queries must not contain patient identifiers.
+
+Case snapshot:
+{snapshot}
 
 Case:
 {case}
+
+Output ONLY JSON in this form and nothing else:
+{{"problems":[{{"title":"...","queries":["..."],"facets":[{{"name":"treatment","query":"...","required":true}}],"maxItems":6}}]}}
+"""
+
+QUERY_PLAN_PROMPT = """Rewrite the clinician's message into 1 to {max_queries} distinct search queries for a clinical practice guideline database.
+Use one query per facet that matters (for example diagnosis, treatment, dosing, monitoring, safety, special population).
+Fix typos and expand abbreviations, but keep the clinical topic and any patient group. Never make the query generic.
+Return ONLY JSON: {{"queries":["..."],"facets":[{{"name":"treatment","query":"...","required":true}}]}}
+
+Message:
+{q}
+"""
+
+ANSWER_COMPOSER_PROMPT = """You are a clinical guideline assistant writing a structured answer.
+Use ONLY the verified recommendations and case snapshot below. Do not use outside knowledge. Do not add a dose, threshold, condition, or patient-specific order that is not present in the verified items or snapshot.
+The answer must directly address the question and explicitly apply the evidence to the patient(s), not just list facts.
+Do not apply a conditional recommendation unless its condition is explicitly present in the snapshot. If the case states that a test, equipment or service is available, do not treat it as unavailable. If a conditional branch is not met, say that it is not applicable.
+If a problem has no verified recommendation, say that the loaded guidelines did not provide a verified answer. Distinguish a retrieval gap from a guideline that is silent.
+Citations are run-scoped IDs such as C1, C2. Cite every clinical claim with [C1]. Do not invent citation IDs.
+
+Return ONLY JSON:
+{{"bottomLine":"2-4 sentences with citations","patientApplication":"what in the case changes the answer, with citations","rationale":[{{"text":"one clinical reason, with citation","citations":["C1"]}}],"uncertainty":["what is uncertain or missing"],"missingData":["data that would change the answer"],"nextSteps":["safe next step or monitoring point, with citation"],"citations":["C1"]}}
+
+Case snapshot:
+{snapshot}
+
+Verified recommendations:
+{verified}
+
+Problem evidence status:
+{statuses}
 """
 
 ANSWER_PROMPT = """You are a clinical guideline assistant. Use ONLY the numbered sources below. Do not use outside knowledge and do not give patient-specific orders.
 Problem: {problem}
 Patient context: {patient}
+Evidence facets: {facets}
 
 Sources:
 {context}
 
-List up to {k} recommendations from the sources that directly address the problem. Stay close to the source wording: keep "suggest" as suggest and "recommend" as recommend, and copy numbers, doses and units exactly.
+First identify the exact decision requested. For a question about an induction regimen, include the named induction regimen, dose, duration and baseline toxicity monitoring. Do not substitute consolidation or maintenance therapy for induction.
+List up to {k} recommendations from the sources that directly address the problem and cover every evidence facet that is directly supported by a source. Stay close to the source wording: keep "suggest" as suggest and "recommend" as recommend, and copy numbers, doses and units exactly.
 Keep every population, severity and condition from the source (for example "severe", "adults", "unless a contraindication exists", "only if"). The QUOTE must contain those words. Keep negations ("not", "against", "no recommendation") exactly.
 If the problem asks for a definition, threshold, cutoff, dose or duration, include the exact statement from the sources even when it appears in a definition, remarks or background section. Quote the number and units exactly.
 Use exactly this format for each item, with a blank line between items:
@@ -55,9 +98,9 @@ QUOTE: we recommend drug X for condition Y
 SUMMARY_PROMPT = """Write a concise clinical answer using ONLY the verified recommendations below.
 Do not use outside knowledge. Do not add doses, thresholds, conditions or patient-specific orders that are not present in the verified items.
 If a problem is not covered, say that the loaded guidelines did not provide a verified answer for it.
-Cite statements with the supplied citation IDs in square brackets, for example [S1].
+Cite statements with the supplied citation IDs in square brackets, for example [C1].
 Return ONLY JSON in this form:
-{{"summary":"two to four sentences","citations":["S1"]}}
+{{"summary":"two to four sentences","citations":["C1"]}}
 
 Verified recommendations:
 {verified}
@@ -104,6 +147,28 @@ def _norm(s):
     return re.sub(r"\s+", " ", s).strip(" .…")
 
 
+def _display_text(value):
+    text = str(value or "")
+    text = re.sub(r"(?<=\d)\ufffd(?=\d)", "–", text)
+    text = re.sub(r"(?<=\w)\ufffd(?=\w)", "-", text)
+    return text.replace("\ufffd", "")
+
+
+def _clean_answer(answer: dict) -> dict:
+    answer["bottomLine"] = _display_text(answer.get("bottomLine"))
+    answer["patientApplication"] = _display_text(answer.get("patientApplication"))
+    answer["rationale"] = [
+        {
+            "text": _display_text(item.get("text")),
+            "citations": item.get("citations") or [],
+        }
+        for item in answer.get("rationale") or []
+    ]
+    for key in ("uncertainty", "missingData", "nextSteps"):
+        answer[key] = [_display_text(value) for value in answer.get(key) or []]
+    return answer
+
+
 def sources_from_text(context):
     """Parse the '[S1] label | section | p.N | strength' text format into source dicts (no ids yet)."""
     out = []
@@ -124,10 +189,26 @@ def sources_from_chunks(chunks):
     out = []
     for c in chunks:
         draft = str(c.get("status", "")).lower() == "draft"
-        label = f"{c.get('society', '')} {c.get('year', '')}".strip() + (" (DRAFT)" if draft else " (FINAL)")
-        out.append({"label": label, "section": c.get("section") or "General", "page": str(c.get("page", "")),
-                    "strength": c.get("strength") or "", "draft": draft, "text": (c.get("text") or "").strip(),
-                    "score": c.get("rerank_score")})
+        base = f"{c.get('society', '')} {c.get('year', '')}".strip()
+        label = (base or "Guideline") + (" (DRAFT)" if draft else " (FINAL)")
+        out.append(
+            {
+                "label": label,
+                "section": c.get("section") or "General",
+                "page": str(c.get("page", "")),
+                "strength": c.get("strength") or "",
+                "draft": draft,
+                "text": (c.get("text") or "").strip(),
+                "score": c.get("rerank_score"),
+                "chunkId": c.get("chunk_id"),
+                "documentId": c.get("document_id"),
+                "workspaceId": c.get("workspace_id"),
+                "sourceStatus": c.get("status"),
+                "indexStatus": c.get("index_status"),
+                "table": bool(c.get("table")),
+                "bbox": c.get("bbox") or [],
+            }
+        )
     return out
 
 
@@ -157,8 +238,27 @@ def context_text(sources):
 
 
 def _cite(s):
-    c = {k: s[k] for k in ("id", "label", "section", "page", "strength", "draft")}
-    if s.get("score") is not None: c["score"] = round(float(s["score"]), 2)
+    c = {
+        k: s[k]
+        for k in (
+            "id",
+            "label",
+            "section",
+            "page",
+            "strength",
+            "draft",
+            "chunkId",
+            "documentId",
+            "workspaceId",
+            "sourceStatus",
+            "indexStatus",
+            "table",
+            "bbox",
+        )
+        if k in s
+    }
+    if s.get("score") is not None:
+        c["score"] = round(float(s["score"]), 2)
     return c
 
 
@@ -264,6 +364,13 @@ EVIDENCE = {
     "vte": lambda i, t: "hypotension" in i or bool(re.search(r"shock|sepsis|septic", t)),
 }
 GENERIC = {"elder", "patie", "criti", "adult", "manag", "treat", "thera", "acute", "sever", "chron", "syndr", "disea", "injur"}
+TITLE_STOP = GENERIC | {
+    word[:5]
+    for word in (
+        "what which most appropriate immediate action question combination align "
+        "should could would next step best first line"
+    ).split()
+}
 
 
 def _family(s):
@@ -303,9 +410,11 @@ def rule_problems(text, flags):
     ids, t, P = {f["id"] for f in flags}, text.lower(), []
     low_plt = any(i.startswith("thrombocytopenia") for i in ids)
     infection = (
-        _positive_terms(t, r"pneumon|consolidation|infiltrat|sepsis|septic|infection|fever")
-        or "fever" in ids
-        or "leukocytosis" in ids
+        _positive_terms(t, r"pneumon|consolidation|infiltrat|sepsis|septic")
+        or (
+            _positive_terms(t, r"fever")
+            and ("hypotension" in ids or "leukocytosis" in ids)
+        )
     )
     def add(title, queries, max_items=3, max_chunks=None):
         P.append({"title": title, "query": queries[0], "queries": queries, "max_items": max_items, "max_chunks": max_chunks})
@@ -363,7 +472,258 @@ def extract_question(text: str) -> str:
     return text.strip()
 
 
-async def make_plan(text, flags, backend, n, prompts=None):
+def _clean_query(value: object) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip(" .;,")[:300]
+
+
+def _sanitize_queries(queries: list, title: str, max_queries: int) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for query in queries:
+        cleaned = _clean_query(query)
+        if len(cleaned.split()) < 2:
+            continue
+        key = _norm(cleaned)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+        if len(out) >= max_queries:
+            break
+    if not out:
+        out = [_clean_query(title)] if title else []
+    return out
+
+
+def _facets_for(
+    queries: list[str], raw_facets: object, *, prefix: str = "facet"
+) -> list[dict]:
+    facets: list[dict] = []
+    seen: set[str] = set()
+    if isinstance(raw_facets, list):
+        for index, facet in enumerate(raw_facets, 1):
+            if isinstance(facet, dict):
+                query = _clean_query(facet.get("query") or facet.get("search"))
+                name = _clean_query(facet.get("name") or f"{prefix} {index}")[:60]
+                required = bool(facet.get("required", True))
+            else:
+                query = _clean_query(facet)
+                name = f"{prefix} {index}"
+                required = True
+            if not query or _norm(query) in seen:
+                continue
+            seen.add(_norm(query))
+            facets.append({"name": name, "query": query, "required": required})
+    for query in queries:
+        if _norm(query) in seen:
+            continue
+        seen.add(_norm(query))
+        facets.append(
+            {
+                "name": f"{prefix} {len(facets) + 1}",
+                "query": query,
+                "required": True,
+            }
+        )
+    return facets[: len(queries)]
+
+
+def _problem_from_llm(raw: dict, max_queries: int) -> dict | None:
+    title = _clean_query(raw.get("title"))
+    if not title:
+        return None
+    raw_queries = raw.get("queries")
+    if not isinstance(raw_queries, list):
+        raw_queries = [raw.get("query")] if raw.get("query") else []
+    facet_queries = [
+        facet.get("query")
+        for facet in raw.get("facets") or []
+        if isinstance(facet, dict) and facet.get("query")
+    ]
+    queries = _sanitize_queries(
+        list(raw_queries) + facet_queries, title, max_queries
+    )
+    facets = _facets_for(queries, raw.get("facets"), prefix="llm")
+    return {
+        "title": short_title(title, 140),
+        "query": queries[0],
+        "queries": queries,
+        "facets": facets,
+        "fallbackQueries": _sanitize_queries(
+            [title, f"{title} guideline recommendation"], title, 2
+        ),
+        "max_items": max(1, min(int(raw.get("maxItems") or raw.get("max_items") or 6), 8)),
+    }
+
+
+def _merge_plan(
+    explicit: list[dict],
+    llm: list[dict],
+    rules: list[dict],
+    n: int,
+) -> list[dict]:
+    merged: list[dict] = []
+    seen_queries: set[str] = set()
+    seen_families: set[str] = set()
+
+    def merge_into(existing: dict, problem: dict) -> None:
+        existing_queries = existing.setdefault("queries", [])
+        existing_keys = {_norm(query) for query in existing_queries}
+        for query in problem.get("queries") or []:
+            if _norm(query) not in existing_keys and len(existing_queries) < 8:
+                existing_queries.append(query)
+                existing_keys.add(_norm(query))
+        existing_facets = existing.setdefault("facets", [])
+        existing_facet_keys = {_norm(facet.get("query", "")) for facet in existing_facets}
+        for facet in problem.get("facets") or []:
+            if (
+                _norm(facet.get("query", "")) not in existing_facet_keys
+                and len(existing_facets) < 8
+            ):
+                existing_facets.append(facet)
+                existing_facet_keys.add(_norm(facet.get("query", "")))
+
+    def add(problem: dict) -> None:
+        query_keys = {_norm(q) for q in problem.get("queries") or [problem.get("query", "")]}
+        family = _family(_primary(problem.get("title", "")))
+        title_stems = _stems(_primary(problem.get("title", ""))) - TITLE_STOP
+        existing = None
+        if family and family in seen_families:
+            existing = next(
+                item
+                for item in merged
+                if _family(_primary(item.get("title", ""))) == family
+            )
+        if existing is None and title_stems:
+            for item in merged:
+                other = _stems(_primary(item.get("title", ""))) - TITLE_STOP
+                if not other:
+                    continue
+                overlap = len(title_stems & other) / max(1, len(title_stems | other))
+                if overlap >= 0.6:
+                    existing = item
+                    break
+        if existing is not None:
+            merge_into(existing, problem)
+            return
+        if query_keys & seen_queries:
+            return
+        merged.append(problem)
+        seen_queries.update(query_keys)
+        if family:
+            seen_families.add(family)
+
+    for problem in explicit + llm + rules:
+        add(problem)
+        if len(merged) >= n:
+            break
+    return merged
+
+
+def cap_total_queries(plan: list[dict], max_total: int) -> list[dict]:
+    if not plan or max_total <= 0:
+        return plan
+    total = sum(len(p.get("queries") or []) for p in plan)
+    if total <= max_total:
+        return plan
+    per_problem = max(1, max_total // len(plan))
+    out = []
+    for problem in plan:
+        queries = list(problem.get("queries") or [])[:per_problem]
+        facets = [
+            facet
+            for facet in problem.get("facets") or []
+            if _norm(facet.get("query", "")) in {_norm(q) for q in queries}
+        ]
+        out.append({**problem, "queries": queries, "facets": facets})
+    return out
+
+
+def assign_run_citations(problems: list[dict]) -> list[dict]:
+    """Give every unique retrieved chunk a run-scoped C id and propagate metadata."""
+    citations: list[dict] = []
+    by_key: dict[str, str] = {}
+    for problem in problems:
+        local_to_key: dict[str, str] = {}
+        for source in problem.get("sources") or []:
+            key = source.get("chunkId") or _norm(source.get("text", ""))[:200]
+            if not key:
+                continue
+            local_to_key[str(source.get("id"))] = key
+            citation_id = by_key.get(key)
+            if not citation_id:
+                citation_id = f"C{len(by_key) + 1}"
+                by_key[key] = citation_id
+                citations.append(
+                    {
+                        "id": citation_id,
+                        "chunkId": source.get("chunkId"),
+                        "documentId": source.get("documentId"),
+                        "workspaceId": source.get("workspaceId"),
+                        "label": source.get("label"),
+                        "section": source.get("section"),
+                        "page": source.get("page"),
+                        "strength": source.get("strength"),
+                        "draft": bool(source.get("draft")),
+                        "sourceStatus": source.get("sourceStatus"),
+                        "indexStatus": source.get("indexStatus"),
+                        "table": bool(source.get("table")),
+                        "bbox": source.get("bbox") or [],
+                        "score": source.get("score"),
+                        "excerpt": _display_text(
+                            (source.get("excerpt") or source.get("text") or "")[:500]
+                        ),
+                    }
+                )
+            source["localId"] = source.get("id")
+            source["citationId"] = citation_id
+            source["id"] = citation_id
+
+        for item in (problem.get("items") or []) + (problem.get("unverified") or []):
+            citation = item.get("citation")
+            if not citation:
+                continue
+            key = citation.get("chunkId") or local_to_key.get(str(citation.get("id")))
+            citation_id = by_key.get(key) if key else None
+            if citation_id:
+                citation["localId"] = citation.get("id")
+                citation["citationId"] = citation_id
+                citation["id"] = citation_id
+    return citations
+
+
+def _status_message(problem: dict) -> str:
+    title = problem.get("title", "this problem")
+    status = problem.get("status")
+    reason = problem.get("notCoveredReason")
+    missing = problem.get("missingFacets") or []
+    if status == "error" or reason == "retrieval_error":
+        return f"Retrieval failed for {title}; no conclusion can be drawn."
+    if status == "no_evidence" or reason == "no_evidence":
+        return (
+            f"No relevant guideline passage was retrieved for {title}. "
+            "This is a retrieval gap, not proof that the guideline is silent."
+        )
+    if status == "no_verified_quote" or reason == "no_verified_quote":
+        return (
+            f"Guideline passages were retrieved for {title}, but none contained a verifiable recommendation."
+        )
+    if status == "partial" or reason == "partial_evidence":
+        facets = f" Missing facets: {', '.join(missing)}." if missing else ""
+        return f"Evidence for {title} is incomplete.{facets}"
+    return ""
+
+
+
+async def make_plan(
+    text,
+    flags,
+    snapshot: CaseSnapshot | None,
+    backend,
+    n,
+    prompts=None,
+    max_queries=6,
+):
     ids, llm = {f["id"] for f in flags}, []
     prompts = prompts or {}
     question = extract_question(text)
@@ -372,7 +732,15 @@ async def make_plan(text, flags, backend, n, prompts=None):
     plan_error: str | None = None
     try:
         _plan_prompt = prompts.get("plan") or PLAN_PROMPT
-        raw = await backend.generate(_plan_prompt.format(n=n, case=text), 500)
+        raw = await backend.generate(
+            _plan_prompt.format(
+                n=n,
+                case=text,
+                snapshot=CS.snapshot_context(snapshot),
+                max_queries=max_queries,
+            ),
+            800,
+        )
         meta = getattr(backend, "last_generation_meta", {}) or {}
         log.info(
             "plan_llm_response",
@@ -382,15 +750,15 @@ async def make_plan(text, flags, backend, n, prompts=None):
             reasoning_tokens=meta.get("reasoning_tokens"),
             max_tokens=meta.get("max_tokens"),
         )
-        data = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
+        data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
         llm = [
-            {
-                "title": str(p["title"])[:80],
-                "query": str(p["query"])[:300],
-                "max_items": 4,
-            }
-            for p in data["problems"]
-            if p.get("title") and p.get("query")
+            problem
+            for problem in (
+                _problem_from_llm(item, max_queries)
+                for item in data.get("problems") or []
+                if isinstance(item, dict)
+            )
+            if problem
         ]
     except Exception as exc:
         plan_error = str(exc)
@@ -404,36 +772,34 @@ async def make_plan(text, flags, backend, n, prompts=None):
             reasoning_tokens=meta.get("reasoning_tokens"),
             max_tokens=meta.get("max_tokens"),
         )
+
+    grounding_text = text + " " + CS.case_entities(snapshot, text)
+    llm = [
+        p
+        for p in llm
+        if p["title"].lower().startswith(("suspected", "possible"))
+        or _grounded(p, grounding_text, ids)
+    ]
     rules = rule_problems(text, flags)
-    rfam = {_family(_primary(p["title"])) for p in rules} - {None}
-    ok, seen = [], set()
-    for p in llm:
-        if not _grounded(p, text, ids): continue
-        fam = _family(_primary(p["title"]))
-        if fam and (fam in seen or fam in rfam): continue
-        if fam: seen.add(fam)
-        ok.append(p)
-    ok.sort(key=lambda p: _family(_primary(p["title"])) is None)
 
-    explicit = []
-    if question and "?" in question and question.strip() != text.strip():
-        qp = question_problem(question)
-        if not any(_norm(qp["query"]) == _norm(p["query"]) for p in rules + ok):
-            explicit.append(qp)
+    explicit: list[dict] = []
+    if question and "?" in question:
+        explicit = [
+            question_problem(
+                question,
+                case_text=text,
+                snapshot=snapshot,
+                max_queries=max_queries,
+            )
+        ]
 
-    llm_accepted_before_question = len(ok)
-    if explicit:
-        # The explicit question is the user's primary intent. Keep
-        # deterministic rule problems, but do not add LLM-derived duplicates.
-        ok = []
-
-    plan = (explicit + rules + ok)[:max(n, len(explicit) + len(rules))]
+    plan = _merge_plan(explicit, llm, rules, n)
     source_parts = []
     if explicit:
         source_parts.append("question")
     if rules:
         source_parts.append("rules")
-    if ok:
+    if llm:
         source_parts.append("llm")
     source = "+".join(source_parts) or "rules"
     debug = {
@@ -443,25 +809,109 @@ async def make_plan(text, flags, backend, n, prompts=None):
         "llm_empty": not raw.strip(),
         "llm_error": plan_error,
         "llm_count": len(llm),
-        "accepted_count": len(ok),
-        "llm_accepted_before_question": llm_accepted_before_question,
+        "accepted_count": len(plan),
+        "max_queries_per_problem": max_queries,
         "llm_meta": meta,
     }
     return plan or fallback_plan(text, flags), source, debug
 
 
 # ---------- one problem ----------
-async def retrieve_problem(p, backend, n_queries, max_chunks, min_score):
-    queries = list(p.get("queries") or [p["query"], f"{p['title']} recommendation"][:n_queries])
-    rets = await asyncio.gather(*[backend.retrieve(q) for q in queries])
+async def retrieve_problem(p, backend, max_chunks, min_score):
+    facets = p.get("facets") or _facets_for(
+        list(p.get("queries") or [p.get("query", "")]), None, prefix="facet"
+    )
+    queries = [facet["query"] for facet in facets]
+    retrieve = backend.retrieve
+    broad_retrieve = getattr(backend, "retrieve_broad", retrieve)
+
+    async def _retrieve(query: str, broad: bool = False):
+        return await (broad_retrieve(query) if broad else retrieve(query))
+
+    rets = await asyncio.gather(
+        *[_retrieve(query) for query in queries], return_exceptions=True
+    )
     lists, errors = [], 0
-    for r in rets:
-        ctx = r["context"]
-        if ctx.startswith("ERROR"): errors += 1; continue
-        lists.append(sources_from_chunks(r["chunks"]) if r.get("chunks") else sources_from_text(ctx))
-    multi = len(queries) > 2
-    srcs = number_sources(_interleave(lists), p.get("max_chunks") or max_chunks, min_score, keep_order=multi)
-    return {"queries": queries, "sources": srcs, "errored": errors == len(rets)}
+    facet_counts: dict[str, int] = {}
+    for facet, result in zip(facets, rets):
+        if isinstance(result, Exception):
+            errors += 1
+            facet_counts[facet["name"]] = 0
+            continue
+        ctx = result.get("context", "")
+        if ctx.startswith("ERROR"):
+            errors += 1
+            facet_counts[facet["name"]] = 0
+            continue
+        facet_sources = (
+            sources_from_chunks(result["chunks"])
+            if result.get("chunks")
+            else sources_from_text(ctx)
+        )
+        kept = [
+            source
+            for source in facet_sources
+            if source.get("score") is None or source["score"] >= min_score
+        ]
+        facet_counts[facet["name"]] = len(kept)
+        if kept:
+            lists.append(kept)
+
+    multi = len(lists) > 2
+    srcs = number_sources(
+        _interleave(lists), p.get("max_chunks") or max_chunks, min_score, keep_order=multi
+    )
+    diagnostic = False
+    if not srcs:
+        # The answer threshold can hide a near miss. Keep a small, clearly
+        # labelled diagnostic set so "not covered" is distinguishable from a
+        # retrieval gap.
+        fallback_queries = p.get("fallbackQueries") or [
+            p.get("title", ""),
+            p.get("query", ""),
+        ]
+        fallback_queries = _sanitize_queries(
+            fallback_queries, p.get("title", ""), 3
+        )
+        broad_rets = await asyncio.gather(
+            *[_retrieve(query, broad=True) for query in fallback_queries],
+            return_exceptions=True,
+        )
+        broad_lists = []
+        for result in broad_rets:
+            if isinstance(result, Exception):
+                continue
+            if result.get("chunks"):
+                broad_lists.append(sources_from_chunks(result["chunks"]))
+            elif result.get("context"):
+                broad_lists.append(sources_from_text(result["context"]))
+        if broad_lists:
+            srcs = number_sources(
+                _interleave(broad_lists),
+                min(p.get("max_chunks") or max_chunks, 4),
+                0.0,
+                keep_order=True,
+            )
+            diagnostic = True
+            for source in srcs.values():
+                source["diagnostic"] = True
+
+    missing_facets = [
+        facet["name"]
+        for facet in facets
+        if facet.get("required", True) and facet_counts.get(facet["name"], 0) == 0
+    ]
+    for facet in facets:
+        facet["sourceCount"] = facet_counts.get(facet["name"], 0)
+        facet["covered"] = facet_counts.get(facet["name"], 0) > 0
+    return {
+        "queries": queries,
+        "facets": facets,
+        "missingFacets": [] if diagnostic else missing_facets,
+        "diagnostic": diagnostic,
+        "sources": srcs,
+        "errored": errors == len(rets),
+    }
 
 
 SYN = {"septi": ["sepsis", "septic"], "kidne": ["aki", "renal"], "throm": ["platelet"], "ards": ["respiratory distress"],
@@ -483,18 +933,78 @@ def on_topic(stems, text):
     return False
 
 
-async def answer_problem(p, ret, backend, patient, prompts=None):
+def _conditional_applicability(item: dict, snapshot: CaseSnapshot | None) -> str | None:
+    if not snapshot or not snapshot.patients:
+        return None
+    resources = {
+        resource.lower()
+        for patient in snapshot.patients
+        for resource in patient.availableResources
+    }
+    text = f"{item.get('recommendation', '')} {item.get('quote', '')}".lower()
+    if re.search(r"\b(?:unavailable|not available|no access|without access)\b", text):
+        for resource in resources:
+            words = [word for word in re.findall(r"[a-z]{4,}", resource)]
+            if resource in text or (words and all(word in text for word in words[:2])):
+                return (
+                    f"conditional recommendation assumes {resource} is unavailable, "
+                    "but it is available in this case"
+                )
+    return None
+
+
+async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     sources = ret["sources"]
-    res = {"title": p["title"], "queries": ret["queries"], "status": "not_found", "items": [], "unverified": [],
-           "sources": [_cite(s) | {"excerpt": s["text"][:400], "score": s["score"]} for s in sources.values()],
-           "llm_meta": {}}
-    if ret["errored"]: return res | {"status": "error", "detail": "Retrieval returned an error."}
-    if not sources: return res
-    k = p.get("max_items", 3)
+    res = {
+        "title": p["title"],
+        "queries": ret["queries"],
+        "facets": ret.get("facets") or [],
+        "missingFacets": ret.get("missingFacets") or [],
+        "diagnostic": bool(ret.get("diagnostic")),
+        "status": "no_evidence",
+        "notCoveredReason": "no_evidence",
+        "items": [],
+        "unverified": [],
+        "sources": [
+            _cite(source)
+            | {
+                "excerpt": _display_text(source["text"][:400]),
+                "score": source["score"],
+                "diagnostic": bool(source.get("diagnostic")),
+            }
+            for source in sources.values()
+        ],
+        "llm_meta": {},
+    }
+    if ret["errored"]:
+        return res | {
+            "status": "error",
+            "notCoveredReason": "retrieval_error",
+            "detail": "Retrieval returned an error.",
+        }
+    if not sources:
+        return res
+    k = p.get("max_items", 6)
     prompts = prompts or {}
     _ans_prompt = prompts.get("answer") or ANSWER_PROMPT
     generate = getattr(backend, "generate_low_reasoning", backend.generate)
-    out = await generate(_ans_prompt.format(problem=p["title"], patient=patient, k=k, context=context_text(sources)), 450 + 60 * k)
+    facets = json.dumps(
+        [
+            {"name": facet.get("name"), "query": facet.get("query")}
+            for facet in p.get("facets") or []
+        ],
+        ensure_ascii=False,
+    )
+    out = await generate(
+        _ans_prompt.format(
+            problem=p["title"],
+            patient=patient,
+            k=k,
+            facets=facets,
+            context=context_text(sources),
+        ),
+        600 + 80 * k,
+    )
     meta = getattr(backend, "last_generation_meta", {}) or {}
     res["llm_meta"] = meta
     log.info(
@@ -511,15 +1021,271 @@ async def answer_problem(p, ret, backend, patient, prompts=None):
         it = repair_item(it, sources)
         issues = verify_item(it, sources)
         src_ = sources.get(it["tag"])
-        if src_ and not on_topic(stems, src_["text"] + " " + src_["section"]): issues.append("source does not mention the question topic")
-        entry = {"recommendation": it["rec"], "quote": it["quote"]} | ({"repaired": it["repaired"]} if it.get("repaired") else {})
-        if it["tag"] in sources: entry["citation"] = _cite(sources[it["tag"]])
-        (res["unverified"] if issues else res["items"]).append(entry | ({"issues": issues} if issues else {}))
-    res["status"] = "ok" if res["items"] else ("unverified" if items else "not_found")
+        if src_ and not on_topic(stems, src_["text"] + " " + src_["section"]):
+            issues.append("source does not mention the question topic")
+        conditional = _conditional_applicability(it, snapshot)
+        if conditional:
+            issues.append(conditional)
+        entry = {"recommendation": it["rec"], "quote": it["quote"]} | (
+            {"repaired": it["repaired"]} if it.get("repaired") else {}
+        )
+        if it["tag"] in sources:
+            entry["citation"] = _cite(sources[it["tag"]])
+        (res["unverified"] if issues else res["items"]).append(
+            entry | ({"issues": issues} if issues else {})
+        )
+    if res["items"]:
+        res["status"] = "partial" if res["missingFacets"] else "ok"
+        res["notCoveredReason"] = (
+            "partial_evidence" if res["missingFacets"] else None
+        )
+    elif res["diagnostic"]:
+        res["status"] = "no_evidence"
+        res["notCoveredReason"] = "no_evidence"
+    else:
+        res["status"] = "unverified"
+        res["notCoveredReason"] = "no_verified_quote"
     return res
 
 
-# ---------- summary ----------
+# ---------- structured answer ----------
+def _verified_payload(problems):
+    verified = []
+    for problem in problems:
+        for item in problem.get("items") or []:
+            citation = item.get("citation") or {}
+            verified.append(
+                {
+                    "problem": problem.get("title", ""),
+                    "recommendation": item.get("recommendation", ""),
+                    "quote": item.get("quote", ""),
+                    "citation": citation.get("id"),
+                    "label": citation.get("label"),
+                    "section": citation.get("section"),
+                    "page": citation.get("page"),
+                }
+            )
+    return verified
+
+
+def _status_payload(problems):
+    statuses = []
+    for problem in problems:
+        statuses.append(
+            {
+                "title": problem.get("title", ""),
+                "status": problem.get("status"),
+                "reason": problem.get("notCoveredReason"),
+                "missingFacets": problem.get("missingFacets") or [],
+            }
+        )
+    return statuses
+
+
+def _numbers(text: str) -> set[str]:
+    out: set[str] = set()
+    for value in re.findall(r"\b\d+(?:\.\d+)?\b", text or ""):
+        out.add(value)
+        if "." in value:
+            out.add(value.rstrip("0").rstrip("."))
+    return out
+
+
+def _citations_in(text: str) -> set[str]:
+    return set(re.findall(r"\bC\d+\b", text or ""))
+
+
+def _answer_numbers(answer: dict) -> set[str]:
+    chunks: list[str] = [
+        str(answer.get("bottomLine") or ""),
+        str(answer.get("patientApplication") or ""),
+        *[str(value) for value in answer.get("uncertainty") or []],
+        *[str(value) for value in answer.get("missingData") or []],
+        *[str(value) for value in answer.get("nextSteps") or []],
+    ]
+    for item in answer.get("rationale") or []:
+        chunks.append(str(item.get("text") if isinstance(item, dict) else item))
+    return _numbers(" ".join(chunks))
+
+
+def _answer_citation_texts(answer: dict) -> str:
+    parts = [
+        str(answer.get("bottomLine") or ""),
+        str(answer.get("patientApplication") or ""),
+        *[str(value) for value in answer.get("nextSteps") or []],
+    ]
+    for item in answer.get("rationale") or []:
+        parts.append(str(item.get("text") if isinstance(item, dict) else item))
+    return " ".join(parts)
+
+
+def _deterministic_answer(problems, snapshot, *, case_mode: bool) -> dict:
+    verified = _verified_payload(problems)
+    messages = [_status_message(problem) for problem in problems if _status_message(problem)]
+    if verified:
+        parts = [
+            f"{item['recommendation']}"
+            + (f" [{item['citation']}]" if item.get("citation") else "")
+            for item in verified[:3]
+        ]
+        bottom = " ".join(parts)
+        source = "fallback"
+    else:
+        bottom = " ".join(messages[:3]) if messages else (
+            "No relevant guideline passage was retrieved for this question."
+        )
+        source = "deterministic"
+    rationale = [
+        {
+            "text": item["recommendation"],
+            "citations": [item["citation"]] if item.get("citation") else [],
+        }
+        for item in verified[:6]
+    ]
+    uncertainty = [message for message in messages if message]
+    if any(problem.get("status") == "partial" for problem in problems):
+        uncertainty.append("The evidence set is incomplete; read the missing facets before acting.")
+    missing = []
+    if snapshot:
+        missing.extend(snapshot.missing)
+        for patient in snapshot.patients:
+            missing.extend(patient.missing)
+    for problem in problems:
+        missing.extend(
+            f"{problem.get('title')}: {facet}"
+            for facet in problem.get("missingFacets") or []
+        )
+    missing = list(dict.fromkeys(item for item in missing if item))
+    patient_application = (
+        CS.snapshot_context(snapshot)[:1200]
+        if snapshot and snapshot.patients
+        else "No structured case context was confirmed."
+    )
+    answer = {
+        "bottomLine": bottom,
+        "patientApplication": patient_application,
+        "rationale": rationale,
+        "uncertainty": uncertainty,
+        "missingData": missing,
+        "nextSteps": [
+            "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+        ],
+        "citations": sorted(
+            {
+                str(item["citation"])
+                for item in verified
+                if item.get("citation")
+            }
+        ),
+        "source": source,
+        "meta": {},
+    }
+    answer = _clean_answer(answer)
+    return {
+        "answer": answer,
+        "summary": answer["bottomLine"],
+        "summary_citations": answer["citations"],
+        "summary_source": source,
+        "summary_meta": {},
+    }
+
+
+async def compose_answer(problems, snapshot, backend, prompts=None, *, case_mode: bool = False):
+    verified = _verified_payload(problems)
+    statuses = _status_payload(problems)
+    if not verified:
+        return _deterministic_answer(problems, snapshot, case_mode=case_mode)
+    known_ids = {
+        str(item["citation"]) for item in verified if item.get("citation")
+    }
+    evidence_text = json.dumps(verified, ensure_ascii=False)
+    snapshot_text = CS.snapshot_context(snapshot)
+    known_numbers = _numbers(evidence_text + " " + snapshot_text)
+    meta: dict = {}
+    try:
+        prompt = (prompts or {}).get("narrative") or ANSWER_COMPOSER_PROMPT
+        generate = getattr(backend, "generate_low_reasoning", backend.generate)
+        raw = await generate(
+            prompt.format(
+                snapshot=snapshot_text,
+                verified=evidence_text,
+                statuses=json.dumps(statuses, ensure_ascii=False),
+            ),
+            1400,
+        )
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+        bottom = str(data.get("bottomLine") or "").strip()
+        if not bottom:
+            raise ValueError("empty bottom line")
+        rationale_raw = data.get("rationale") or []
+        rationale = []
+        for item in rationale_raw:
+            if isinstance(item, str):
+                rationale.append({"text": item, "citations": sorted(_citations_in(item))})
+            elif isinstance(item, dict):
+                text = str(item.get("text") or "").strip()
+                if text:
+                    rationale.append(
+                        {
+                            "text": text,
+                            "citations": [
+                                str(value)
+                                for value in item.get("citations") or _citations_in(text)
+                                if str(value) in known_ids
+                            ],
+                        }
+                    )
+        answer = {
+            "bottomLine": bottom,
+            "patientApplication": str(data.get("patientApplication") or "").strip(),
+            "rationale": rationale,
+            "uncertainty": [
+                str(value).strip()
+                for value in data.get("uncertainty") or []
+                if str(value).strip()
+            ],
+            "missingData": [
+                str(value).strip()
+                for value in data.get("missingData") or []
+                if str(value).strip()
+            ],
+            "nextSteps": [
+                str(value).strip()
+                for value in data.get("nextSteps") or []
+                if str(value).strip()
+            ],
+            "citations": [],
+            "source": "llm",
+            "meta": meta,
+        }
+        used = _citations_in(_answer_citation_texts(answer))
+        if used - known_ids:
+            raise ValueError("answer cites unknown sources")
+        if not (used & known_ids):
+            raise ValueError("answer has no valid citation")
+        answer["citations"] = sorted(used & known_ids)
+        extra_numbers = _answer_numbers(answer) - known_numbers
+        if extra_numbers:
+            raise ValueError(f"answer contains numbers not in evidence: {sorted(extra_numbers)}")
+        answer = _clean_answer(answer)
+        return {
+            "answer": answer,
+            "summary": answer["bottomLine"],
+            "summary_citations": sorted(used & known_ids),
+            "summary_source": "llm",
+            "summary_meta": meta,
+        }
+    except Exception as exc:
+        log.warning(
+            "answer_composer_failed",
+            error=str(exc),
+            finish_reason=meta.get("finish_reason"),
+            reasoning_tokens=meta.get("reasoning_tokens"),
+        )
+        return _deterministic_answer(problems, snapshot, case_mode=case_mode)
+
+
 async def summarize_verified(problems, backend, prompts=None):
     """Summarize only code-verified items; never summarize raw retrieval."""
     verified = []
@@ -666,35 +1432,112 @@ def short_title(text, limit=120):
     return (cut or value[:limit]) + "…"
 
 
-def question_problem(question: str) -> dict:
+def question_problem(
+    question: str,
+    case_text: str | None = None,
+    snapshot: CaseSnapshot | None = None,
+    max_queries: int = 6,
+) -> dict:
     cleaned = clean_question(question)
-    queries = [cleaned]
-    extra = f"{cleaned} recommendations"
-    if _norm(extra) != _norm(cleaned):
-        queries.append(extra)
+    entities = CS.case_entities(snapshot, case_text or question)
+    conditions = [
+        condition
+        for patient in (snapshot.patients if snapshot else [])
+        for condition in patient.conditions
+    ]
+    red_flags = [
+        flag
+        for patient in (snapshot.patients if snapshot else [])
+        for flag in patient.redFlags
+    ]
+    symptoms = [
+        symptom
+        for patient in (snapshot.patients if snapshot else [])
+        for symptom in patient.symptoms
+    ]
+    specific_conditions = [
+        condition
+        for condition in conditions
+        if condition.lower() not in {"hiv", "aids", "hiv infection"}
+    ]
+    context_label = ""
+    if specific_conditions:
+        context_label = specific_conditions[0]
+    elif symptoms or red_flags:
+        syndrome = ", ".join((symptoms + red_flags)[:3])
+        context_label = f"HIV with {syndrome}" if conditions else syndrome
+    elif conditions:
+        context_label = conditions[0]
+    generic = bool(
+        re.search(
+            r"\b(?:most appropriate|immediate action|which combination|what should|how should|next step)\b",
+            cleaned,
+            re.I,
+        )
+    )
+    has_hiv = any(
+        condition.lower() in {"hiv", "aids", "hiv infection"}
+        for condition in conditions
+    )
+    if generic and context_label and has_hiv and not context_label.lower().startswith("hiv"):
+        context_label = f"HIV with {context_label}"
+    title_source = (
+        f"{context_label}: {question}" if generic and context_label else question
+    )
+    queries: list[str] = []
+    if entities:
+        queries.append(f"{cleaned} {entities}")
+    queries.append(cleaned)
+    for condition in conditions[:2]:
+        queries.append(f"{condition} {cleaned}")
+    queries.append(f"{cleaned} recommendations")
+    queries = _sanitize_queries(queries, cleaned, max_queries)
+    facets = _facets_for(queries, None, prefix="case")
+    for index, facet in enumerate(facets):
+        facet["required"] = index == 0
+    if facets:
+        facets[0]["name"] = "question"
+        if len(facets) > 1 and entities:
+            facets[1]["name"] = "case context"
+    topic = sorted(topic_stems(cleaned + " " + entities, whole=True))
     return {
-        "title": short_title(question),
-        "query": cleaned,
+        "title": short_title(title_source),
+        "query": queries[0],
         "queries": queries,
-        "topic": sorted(topic_stems(cleaned, whole=True)),
-        "max_items": 4,
+        "facets": facets,
+        "fallbackQueries": _sanitize_queries(
+            [cleaned, entities, title_source], cleaned, 3
+        ),
+        "topic": topic,
+        "max_items": 6,
     }
 
 
-async def question_plan(text, backend, prompts=None):
-    cleaned = clean_question(text)
-    q = cleaned
+async def question_plan(text, backend, prompts=None, max_queries=6):
     prompts = prompts or {}
-    _rw_prompt = prompts.get("rewrite") or REWRITE_PROMPT
     raw = ""
     meta: dict = {}
     rewrite_error: str | None = None
+    llm_queries: list[object] = []
+    raw_facets: object = None
     try:
-        raw = (await backend.generate(_rw_prompt.format(q=text[:500]), 60)).strip()
-        meta = getattr(backend, "last_generation_meta", {}) or {}
-        r = raw.splitlines()[0].strip(" \"'") if raw else ""
-        if 2 <= len(r.split()) <= 24 and ":" not in r and "NOT_FOUND" not in r:
-            q = r
+        custom_rewrite = prompts.get("rewrite")
+        if custom_rewrite:
+            raw = (await backend.generate(custom_rewrite.format(q=text[:500]), 60)).strip()
+            meta = getattr(backend, "last_generation_meta", {}) or {}
+            line = raw.splitlines()[0].strip(" \"'") if raw else ""
+            if 2 <= len(line.split()) <= 24 and ":" not in line and "NOT_FOUND" not in line:
+                llm_queries = [line]
+        else:
+            raw = await backend.generate(
+                QUERY_PLAN_PROMPT.format(q=text[:800], max_queries=max_queries), 400
+            )
+            meta = getattr(backend, "last_generation_meta", {}) or {}
+            data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+            llm_queries = [
+                value for value in (data.get("queries") or []) if isinstance(value, str)
+            ]
+            raw_facets = data.get("facets")
     except Exception as exc:
         rewrite_error = str(exc)
         meta = getattr(backend, "last_generation_meta", {}) or {}
@@ -705,85 +1548,220 @@ async def question_plan(text, backend, prompts=None):
             finish_reason=meta.get("finish_reason"),
             reasoning_tokens=meta.get("reasoning_tokens"),
         )
-    queries = [q] + ([cleaned] if _norm(cleaned) != _norm(q) else [f"{q} recommendations"])
-    problem = {
-        "title": short_title(text),
-        "query": q,
-        "queries": queries,
-        "topic": sorted(topic_stems(cleaned, whole=True)),
-        "max_items": 4,
-    }
+    problem = question_problem(text, max_queries=max_queries)
+    queries = _sanitize_queries(
+        list(llm_queries) + list(problem["queries"]), problem["title"], max_queries
+    )
+    problem["queries"] = queries
+    problem["query"] = queries[0]
+    problem["facets"] = _facets_for(queries, raw_facets, prefix="query")
+    for index, facet in enumerate(problem["facets"]):
+        facet["required"] = index == 0
+    if problem["facets"]:
+        problem["facets"][0]["name"] = "question"
     debug = {
         "question": text,
         "llm_chars": len(raw),
         "llm_error": rewrite_error,
+        "llm_queries": len(llm_queries),
+        "max_queries": max_queries,
         "llm_meta": meta,
     }
     return [problem], debug
 
 
-async def analyze(text, backend, emit, prompts=None, rules=None, max_problems=8, queries_per_problem=2, max_chunks=8, min_score=0.30):
+async def analyze(
+    text,
+    backend,
+    emit,
+    prompts=None,
+    rules=None,
+    max_problems=8,
+    queries_per_problem=6,
+    max_total_queries=24,
+    max_chunks=8,
+    min_score=0.30,
+    case_snapshot: CaseSnapshot | None = None,
+):
     prompts = prompts or {}
     if is_smalltalk(text):
-        return {"plan_source": "chat", "chat": "I'm here. Ask a guideline question (for example \"vasopressors in septic shock\") "
-                "or paste a full case with vitals, labs and medications.", "facts": None, "problems": [], "not_covered": [],
-                "warnings": [], "disclaimer": DISCLAIMER, "version": VERSION, "plan": [], "plan_debug": {}}
-    case_mode = len(text.split()) >= 40
+        return {
+            "plan_source": "chat",
+            "chat": "I'm here. Ask a guideline question (for example \"vasopressors in septic shock\") "
+            "or paste a full case with vitals, labs and medications.",
+            "facts": None,
+            "caseSnapshot": None,
+            "problems": [],
+            "not_covered": [],
+            "warnings": [],
+            "disclaimer": DISCLAIMER,
+            "version": VERSION,
+            "plan": [],
+            "plan_debug": {},
+            "citations": [],
+            "answer": None,
+        }
+    case_mode = len(text.split()) >= 25
     fx = None
+    snapshot = case_snapshot
     if case_mode:
         await emit("Reading values and medications")
         fx = F.analyze_facts(text, rules)
+        if snapshot is None:
+            await emit("Understanding the case")
+            snapshot = await CS.extract_case_snapshot(text, backend)
     flags = fx["flags"] if fx else []
-    patient = fx["summary"] if fx else "not given"
+    patient = CS.snapshot_context(snapshot) if snapshot else (fx["summary"] if fx else "not given")
     if case_mode:
         await emit("Planning the guideline questions")
-        plan, plan_source, plan_debug = await make_plan(text, flags, backend, max_problems, prompts)
+        plan, plan_source, plan_debug = await make_plan(
+            text,
+            flags,
+            snapshot,
+            backend,
+            max_problems,
+            prompts,
+            queries_per_problem,
+        )
     else:
         await emit("Preparing the search")
-        plan, plan_debug = await question_plan(text, backend, prompts)
+        plan, plan_debug = await question_plan(
+            text, backend, prompts, queries_per_problem
+        )
         plan_source = "single_question"
+    plan = cap_total_queries(plan, max_total_queries)
     await emit(f"Retrieving guideline passages for {len(plan)} problem(s)")
-    rets = await asyncio.gather(*[retrieve_problem(p, backend, queries_per_problem, max_chunks, min_score) for p in plan],
-                                return_exceptions=True)
+    rets = await asyncio.gather(
+        *[retrieve_problem(p, backend, max_chunks, min_score) for p in plan],
+        return_exceptions=True,
+    )
     failures = [r for r in rets if isinstance(r, Exception)]
-    if len(failures) == len(rets): raise failures[0]
-    problems = []
-    for i, (p, ret) in enumerate(zip(plan, rets), 1):
-        await emit(f"Drafting and checking answer {i} of {len(plan)}: {p['title']}")
+    if len(failures) == len(rets):
+        raise failures[0]
+
+    async def _answer_one(index: int, problem: dict, ret) -> dict:
         if isinstance(ret, Exception):
-            problems.append({"title": p["title"], "queries": [], "status": "error", "detail": str(ret), "items": [], "unverified": [], "sources": [], "llm_meta": {}})
-            continue
+            return {
+                "title": problem["title"],
+                "queries": problem.get("queries") or [],
+                "facets": problem.get("facets") or [],
+                "missingFacets": [],
+                "diagnostic": False,
+                "status": "error",
+                "notCoveredReason": "retrieval_error",
+                "detail": str(ret),
+                "items": [],
+                "unverified": [],
+                "sources": [],
+                "llm_meta": {},
+            }
         try:
-            problems.append(await answer_problem(p, ret, backend, patient, prompts))
-        except BackendError as e:
+            return await answer_problem(
+                problem, ret, backend, patient, prompts, snapshot=snapshot
+            )
+        except BackendError as exc:
             meta = getattr(backend, "last_generation_meta", {}) or {}
             log.warning(
                 "answer_llm_failed",
-                problem=p["title"],
-                error=str(e),
+                problem=problem["title"],
+                error=str(exc),
                 finish_reason=meta.get("finish_reason"),
                 reasoning_tokens=meta.get("reasoning_tokens"),
             )
-            if i == 1: raise
-            problems.append({"title": p["title"], "queries": ret["queries"], "status": "error", "detail": str(e), "items": [], "unverified": [], "sources": [], "llm_meta": meta})
+            if index == 0:
+                raise
+            return {
+                "title": problem["title"],
+                "queries": ret["queries"],
+                "facets": ret.get("facets") or [],
+                "missingFacets": ret.get("missingFacets") or [],
+                "diagnostic": False,
+                "status": "error",
+                "notCoveredReason": "retrieval_error",
+                "detail": str(exc),
+                "items": [],
+                "unverified": [],
+                "sources": [],
+                "llm_meta": meta,
+            }
+
+    await emit(f"Drafting and checking {len(plan)} answer(s)")
+    problems = list(
+        await asyncio.gather(
+            *[
+                _answer_one(index, problem, ret)
+                for index, (problem, ret) in enumerate(zip(plan, rets))
+            ]
+        )
+    )
     reconcile(problems, fx)
-    summary = await summarize_verified(problems, backend, prompts)
+    citations = assign_run_citations(problems)
+    answer_fields = await compose_answer(
+        problems, snapshot, backend, prompts, case_mode=case_mode
+    )
     warnings = []
     if any(it.get("citation", {}).get("draft") for pr in problems for it in pr["items"]):
-        warnings.append("Some citations come from DRAFT guidelines (marked DRAFT). Do not treat them as final.")
+        warnings.append(
+            "Some citations come from DRAFT guidelines (marked DRAFT). Do not treat them as final."
+        )
     if any(it.get("patient_notes") for pr in problems for it in pr["items"]):
-        warnings.append("Some guideline statements are marked “Check against this patient”: a flag from the case data applies to them. Read the flag before using the statement.")
-    if any(pr["status"] != "ok" for pr in problems):
-        warnings.append("“Not covered” means the loaded guidelines gave no verifiable answer. It does not mean the topic is unimportant or safe.")
+        warnings.append(
+            "Some guideline statements are marked “Check against this patient”: a flag from the case data applies to them. Read the flag before using the statement."
+        )
+    if any(pr.get("status") == "partial" for pr in problems):
+        warnings.append(
+            "Some problems have incomplete evidence. Read the missing facets before acting on those answers."
+        )
+    for problem in problems:
+        message = _status_message(problem)
+        if message and message not in warnings:
+            warnings.append(message)
+    if snapshot and snapshot.warnings:
+        warnings.extend(snapshot.warnings)
     if fx:
         warnings.append(fx["assumptions"][0])
         if fx["values"].get("mentation_term"):
-            warnings.append(f"“{fx['values']['mentation_term']}” was read as altered consciousness (used for qSOFA).")
+            warnings.append(
+                f"“{fx['values']['mentation_term']}” was read as altered consciousness (used for qSOFA)."
+            )
         if any(m["confidence"] == "fuzzy" for m in fx["meds"]):
-            warnings.append("A drug name was matched approximately (marked “verify”). Confirm the actual drug.")
+            warnings.append(
+                "A drug name was matched approximately (marked “verify”). Confirm the actual drug."
+            )
         if fx["values"].get("creatinine", 0) > 20:
-            warnings.append("Creatinine looks like µmol/L, but mg/dL was assumed. Check the unit.")
-    return {"plan_source": plan_source, "plan": plan, "plan_debug": plan_debug, "facts": fx, "problems": problems,
-            "not_covered": [p["title"] for p in problems if p["status"] != "ok"],
-            "warnings": warnings, "disclaimer": DISCLAIMER, "version": VERSION,
-            **summary}
+            warnings.append(
+                "Creatinine looks like µmol/L, but mg/dL was assumed. Check the unit."
+            )
+    not_covered = [
+        problem["title"]
+        for problem in problems
+        if problem.get("status") in {"no_evidence", "unverified", "error"}
+    ]
+    evidence_summary = {
+        "problems": len(problems),
+        "covered": sum(1 for problem in problems if problem.get("status") == "ok"),
+        "partial": sum(1 for problem in problems if problem.get("status") == "partial"),
+        "noEvidence": sum(1 for problem in problems if problem.get("status") == "no_evidence"),
+        "noVerifiedQuote": sum(1 for problem in problems if problem.get("status") == "unverified"),
+        "errors": sum(1 for problem in problems if problem.get("status") == "error"),
+        "missingFacets": [
+            f"{problem['title']}: {facet}"
+            for problem in problems
+            for facet in problem.get("missingFacets") or []
+        ],
+    }
+    return {
+        "plan_source": plan_source,
+        "plan": plan,
+        "plan_debug": plan_debug,
+        "facts": fx,
+        "caseSnapshot": snapshot.model_dump() if snapshot else None,
+        "problems": problems,
+        "citations": citations,
+        "evidenceSummary": evidence_summary,
+        "not_covered": not_covered,
+        "warnings": warnings,
+        "disclaimer": DISCLAIMER,
+        "version": VERSION,
+        **answer_fields,
+    }

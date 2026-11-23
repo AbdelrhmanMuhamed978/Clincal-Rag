@@ -243,12 +243,84 @@ export interface PdfFileData {
 
 export interface Citation {
   id: string;
+  localId?: string;
+  citationId?: string;
+  chunkId?: string;
+  documentId?: string;
+  workspaceId?: string;
   label: string;
   section: string;
   page: string;
   strength: string;
   draft: boolean;
   score?: number;
+  sourceStatus?: string;
+  indexStatus?: string;
+  table?: boolean;
+  bbox?: number[];
+  excerpt?: string;
+  diagnostic?: boolean;
+}
+
+export interface Facet {
+  name: string;
+  query: string;
+  required: boolean;
+  sourceCount?: number;
+  covered?: boolean;
+}
+
+export interface PatientSnapshot {
+  label: string;
+  age: { value?: number | null; unit?: string; band?: string | null };
+  sexAtBirth?: string | null;
+  genderIdentity?: string | null;
+  pregnant?: boolean | null;
+  postpartum?: boolean | null;
+  weightKg?: number | null;
+  vitals: Record<string, string | number | null>;
+  labs: Record<string, unknown>;
+  medications: Array<{
+    name: string;
+    dose?: string | null;
+    route?: string | null;
+    frequency?: string | null;
+    indication?: string | null;
+    confidence?: string;
+  }>;
+  conditions: string[];
+  symptoms: string[];
+  redFlags: string[];
+  availableResources: string[];
+  careContext?: string | null;
+  missing: string[];
+  confidence?: number;
+}
+
+export interface CaseSnapshot {
+  patients: PatientSnapshot[];
+  summary: string;
+  missing: string[];
+  warnings: string[];
+  source: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface AnswerRationale {
+  text: string;
+  citations: string[];
+}
+
+export interface StructuredAnswer {
+  bottomLine: string;
+  patientApplication: string;
+  rationale: AnswerRationale[];
+  uncertainty: string[];
+  missingData: string[];
+  nextSteps: string[];
+  citations: string[];
+  source: string;
+  meta?: Record<string, unknown>;
 }
 
 export interface PatientNote {
@@ -269,6 +341,11 @@ export interface AnswerItem {
 
 export interface Source {
   id: string;
+  localId?: string;
+  citationId?: string;
+  chunkId?: string;
+  documentId?: string;
+  workspaceId?: string;
   label: string;
   section: string;
   page: string;
@@ -276,12 +353,21 @@ export interface Source {
   draft: boolean;
   excerpt?: string;
   score?: number | null;
+  sourceStatus?: string;
+  indexStatus?: string;
+  table?: boolean;
+  bbox?: number[];
+  diagnostic?: boolean;
 }
 
 export interface Problem {
   title: string;
   queries?: string[];
+  facets?: Facet[];
+  missingFacets?: string[];
+  diagnostic?: boolean;
   status: string;
+  notCoveredReason?: string | null;
   detail?: string;
   items: AnswerItem[];
   unverified: AnswerItem[];
@@ -298,6 +384,10 @@ export interface AnalyzeResult {
   not_covered: string[];
   warnings: string[];
   disclaimer: string;
+  answer?: StructuredAnswer | null;
+  citations?: Citation[];
+  caseSnapshot?: CaseSnapshot | null;
+  evidenceSummary?: Record<string, unknown>;
   summary?: string;
   summary_citations?: string[];
   summary_source?: string;

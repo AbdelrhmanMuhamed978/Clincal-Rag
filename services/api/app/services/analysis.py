@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import sha256_hex
 from app.rag import phi, pipeline
+from app.rag.case_snapshot import CaseSnapshot
 from app.repositories import content
 from app.repositories import runs as runs_repo
 from app.repositories import workspaces as workspaces_repo
@@ -65,6 +66,7 @@ class AtlasRetriever:
         project = {
             "$project": {
                 "_id": 1,
+                "workspaceId": 1,
                 "documentId": 1,
                 "page": 1,
                 "section": 1,
@@ -74,6 +76,8 @@ class AtlasRetriever:
                 "society": 1,
                 "year": 1,
                 "guidelineStatus": 1,
+                "indexStatus": 1,
+                "metadata": 1,
             }
         }
         try:
@@ -111,6 +115,7 @@ class AtlasRetriever:
         project = {
             "$project": {
                 "_id": 1,
+                "workspaceId": 1,
                 "documentId": 1,
                 "page": 1,
                 "section": 1,
@@ -120,6 +125,8 @@ class AtlasRetriever:
                 "society": 1,
                 "year": 1,
                 "guidelineStatus": 1,
+                "indexStatus": 1,
+                "metadata": 1,
             }
         }
         try:
@@ -129,7 +136,7 @@ class AtlasRetriever:
             log.warning("atlas_text_search_failed", error=str(exc))
             return []
 
-    async def retrieve(self, query: str) -> dict[str, Any]:
+    async def retrieve(self, query: str, min_score: float | None = None) -> dict[str, Any]:
         try:
             vectors = await self.inference.embed([query])
         except InferenceError as exc:
@@ -170,21 +177,28 @@ class AtlasRetriever:
             raise pipeline.BackendError(str(exc)) from exc
 
         results: list[dict[str, Any]] = []
+        threshold = self.min_score if min_score is None else min_score
         for doc, score in zip(ordered, rerank_scores, strict=True):
-            if score < self.min_score:
+            if score < threshold:
                 continue
+            metadata = doc.get("metadata") or {}
             results.append(
                 {
                     "chunk_id": str(doc["_id"]),
+                    "document_id": str(doc.get("documentId") or ""),
+                    "workspace_id": str(doc.get("workspaceId") or self.workspace_id),
                     "society": doc.get("society", ""),
                     "year": str(doc.get("year") or ""),
                     "status": "draft"
                     if doc.get("guidelineStatus") == "draft"
                     else "final",
+                    "index_status": doc.get("indexStatus") or "",
                     "section": doc.get("section") or "General",
                     "page": str(doc.get("page") or ""),
                     "strength": doc.get("strength") or "",
                     "text": doc.get("text", ""),
+                    "table": bool(metadata.get("table")),
+                    "bbox": metadata.get("tableBBox") or [],
                     "rerank_score": float(score),
                 }
             )
@@ -215,6 +229,50 @@ class AnalysisBackend:
 
     async def retrieve(self, query: str) -> dict[str, Any]:
         return await self.retriever.retrieve(query)
+
+    async def retrieve_broad(self, query: str) -> dict[str, Any]:
+        return await self.retriever.retrieve(query, min_score=0.0)
+
+    async def generate(
+        self,
+        prompt: str,
+        max_new_tokens: int = 400,
+        reasoning_effort: str | None = None,
+    ) -> str:
+        self.last_generation_meta = {}
+        try:
+            return await self.inference.generate(
+                provider=self.provider,
+                prompt=prompt,
+                max_tokens=max_new_tokens,
+                temperature=0.0,
+                model=self.model,
+                meta=self.last_generation_meta,
+                reasoning_effort=reasoning_effort,
+            )
+        except InferenceError as exc:
+            raise pipeline.BackendError(str(exc)) from exc
+
+    async def generate_low_reasoning(
+        self, prompt: str, max_new_tokens: int = 400
+    ) -> str:
+        return await self.generate(
+            prompt,
+            max_new_tokens,
+            reasoning_effort=get_settings().external_llm_reasoning_effort or "low",
+        )
+
+
+class LlmOnlyBackend:
+    """Generation-only backend for case extraction and other pre-run calls."""
+
+    def __init__(
+        self, inference: InferenceService, provider: str, model: str | None
+    ) -> None:
+        self.inference = inference
+        self.provider = provider
+        self.model = model
+        self.last_generation_meta: dict[str, Any] = {}
 
     async def generate(
         self,
@@ -264,17 +322,13 @@ def _rules_for_pipeline(rule_docs: list[dict[str, Any]]) -> list[dict[str, Any]]
     ]
 
 
-async def prepare_run(
+async def resolve_inference_choice(
     db: AsyncDatabase,
     *,
     workspace_id: str,
-    user_id: str,
-    message: str,
     provider: str | None = None,
     model: str | None = None,
-    include_draft: bool | None = None,
-    test_case_id: str | None = None,
-) -> dict[str, Any]:
+) -> tuple[str, str | None]:
     settings = get_settings()
     workspace_settings = await workspaces_repo.get_settings(db, workspace_id)
     llm = (workspace_settings or {}).get("llm", {})
@@ -292,6 +346,25 @@ async def prepare_run(
             raise AppError("External model is not allowed by EXTERNAL_LLM_MODELS")
     else:
         selected_model = None
+    return selected_provider, selected_model
+
+
+async def prepare_run(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    user_id: str,
+    message: str,
+    provider: str | None = None,
+    model: str | None = None,
+    include_draft: bool | None = None,
+    test_case_id: str | None = None,
+    case_snapshot: CaseSnapshot | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    selected_provider, selected_model = await resolve_inference_choice(
+        db, workspace_id=workspace_id, provider=provider, model=model
+    )
 
     llm_text = message
     redactions: dict[str, int] = {}
@@ -312,6 +385,7 @@ async def prepare_run(
         test_case_id=test_case_id,
         llm_text=llm_text,
         phi_redactions=redactions,
+        case_snapshot=case_snapshot.model_dump() if case_snapshot else None,
     )
 
 
@@ -340,9 +414,23 @@ async def run_analysis(
     min_score = float(retrieval.get("minRerank", 0.30))
     top_k = int(retrieval.get("topK", 8))
     max_chunks = int(retrieval.get("maxChunks", 8))
-    queries_per_problem = int(retrieval.get("queriesPerProblem", 2))
+    max_queries_per_problem = int(
+        retrieval.get("maxQueriesPerProblem")
+        or retrieval.get("queriesPerProblem")
+        or 4
+    )
+    max_queries_per_problem = max(1, min(max_queries_per_problem, 10))
+    max_total_queries = max(1, min(int(retrieval.get("maxTotalQueries") or 24), 60))
     max_problems = int(retrieval.get("maxProblems", 8))
     include_draft = bool(run.get("includeDraft") or retrieval.get("includeDraft", False))
+    try:
+        case_snapshot = (
+            CaseSnapshot.model_validate(run["caseSnapshot"])
+            if run.get("caseSnapshot")
+            else None
+        )
+    except Exception:
+        case_snapshot = None
 
     rules_docs = await content.list_rules(db, workspace_id)
     rules = _rules_for_pipeline(rules_docs)
@@ -394,9 +482,11 @@ async def run_analysis(
             prompts=prompts,
             rules=rules,
             max_problems=max_problems,
-            queries_per_problem=queries_per_problem,
+            queries_per_problem=max_queries_per_problem,
+            max_total_queries=max_total_queries,
             max_chunks=max_chunks,
             min_score=min_score,
+            case_snapshot=case_snapshot,
         )
     except Exception as exc:
         elapsed = round(time.monotonic() - started, 2)

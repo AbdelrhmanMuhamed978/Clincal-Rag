@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -7,18 +8,26 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  ExternalLink,
   FileText,
+  LocateFixed,
   ShieldAlert,
   Sparkles,
+  Stethoscope,
+  X,
   XCircle,
 } from "lucide-react";
+import { useNavigate, useParams } from "react-router-dom";
 import { get, post } from "@/lib/api";
 import type {
   AnalyzeResult,
   AnswerItem,
+  CaseSnapshot,
+  Citation,
   InferenceHealth,
   InferenceSettings,
   PageResult,
+  PatientSnapshot,
   Problem,
   ProviderName,
   Run,
@@ -27,11 +36,11 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorText, Spinner } from "@/components/ui/feedback";
 import { cn, formatDate, truncate } from "@/lib/utils";
-import { useParams } from "react-router-dom";
 
 const SAMPLE_CASE =
   "An 86-year-old woman is admitted with hypotension (BP 80/50), fever 38.5 °C, dyspnea and cough. " +
@@ -39,8 +48,11 @@ const SAMPLE_CASE =
   "Home medications include bisoprolol 2.5 mg, valsartan 80 mg, aspirin 75 mg and clopidogrel 75 mg daily. " +
   "Labs: Hb 9.5 g/dL, WBC 22,000/µL, platelets 25,000/µL, creatinine 2.5 mg/dL, potassium 3.0 mmol/L, magnesium 1.6 mg/dL, albumin 2.5 g/dL.";
 
+const CASE_MODE_WORDS = 25;
+
 export function AskPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
   const [provider, setProvider] = useState<ProviderName | "">("");
@@ -48,6 +60,10 @@ export function AskPage() {
   const [includeDraft, setIncludeDraft] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
+  const [snapshotMessage, setSnapshotMessage] = useState("");
+  const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
+  const [highlightedCitation, setHighlightedCitation] = useState<string | null>(null);
 
   const settingsQuery = useQuery<InferenceSettings>({
     queryKey: ["inference-settings", workspaceId],
@@ -86,22 +102,59 @@ export function AskPage() {
   const externalModels = settingsQuery.data?.externalModels || [];
   const selectedModel =
     model || settingsQuery.data?.model || (externalModels.length ? externalModels[0] : "");
+  const isCase = message.trim().split(/\s+/).filter(Boolean).length >= CASE_MODE_WORDS;
 
-  const start = useMutation({
+  const extract = useMutation({
     mutationFn: () =>
-      post<{ runId: string; jobId: string }>(`/workspaces/${workspaceId}/analyze`, {
+      post<CaseSnapshot>(`/workspaces/${workspaceId}/analyze/extract`, {
         message,
         provider: selectedProvider,
         model: selectedProvider === "external" ? selectedModel : undefined,
+      }),
+    onSuccess: (data) => {
+      setSnapshot(data);
+      setSnapshotMessage(message);
+      setError("");
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Case review failed"),
+  });
+
+  const start = useMutation({
+    mutationFn: (payload: { message: string; caseSnapshot?: CaseSnapshot | null }) =>
+      post<{ runId: string; jobId: string }>(`/workspaces/${workspaceId}/analyze`, {
+        message: payload.message,
+        provider: selectedProvider,
+        model: selectedProvider === "external" ? selectedModel : undefined,
         includeDraft,
+        caseSnapshot: payload.caseSnapshot ?? undefined,
       }),
     onSuccess: (data) => {
       setRunId(data.runId);
       setError("");
+      setSnapshot(null);
       queryClient.invalidateQueries({ queryKey: ["runs", workspaceId] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Analysis failed to start"),
   });
+
+  const handleAnalyze = () => {
+    if (isCase && (!snapshot || snapshotMessage !== message)) {
+      extract.mutate();
+      return;
+    }
+    start.mutate({ message, caseSnapshot: snapshot });
+  };
+
+  const confirmSnapshot = () => {
+    start.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot });
+  };
+
+  const handleMessageChange = (value: string) => {
+    setMessage(value);
+    if (snapshot && value !== snapshotMessage) {
+      setSnapshot(null);
+    }
+  };
 
   const colabDown = Boolean(healthQuery.data && !healthQuery.data.colab.ok);
   const run = runQuery.data;
@@ -111,7 +164,7 @@ export function AskPage() {
     <div>
       <PageHeader
         title="Ask the guidelines"
-        description="Every recommendation is checked in code against a verbatim quote from the cited source."
+        description="Case understanding first, then evidence-grounded answers with run-scoped citations."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={healthQuery.data?.colab.ok ? "success" : "danger"}>
@@ -139,7 +192,7 @@ export function AskPage() {
             id="case"
             rows={8}
             value={message}
-            onChange={(event) => setMessage(event.target.value)}
+            onChange={(event) => handleMessageChange(event.target.value)}
             placeholder="Paste a full case with vitals, labs and medications, or ask a single guideline question…"
             className="font-mono text-xs"
           />
@@ -193,13 +246,30 @@ export function AskPage() {
               <Button variant="outline" onClick={() => setMessage(SAMPLE_CASE)}>
                 Load sample case
               </Button>
-              <Button
-                onClick={() => start.mutate()}
-                disabled={!message.trim() || start.isPending || colabDown}
-              >
-                {start.isPending ? <Spinner /> : <Brain className="h-4 w-4" />}
-                Analyze
-              </Button>
+              {snapshot ? (
+                <>
+                  <Button variant="outline" onClick={() => extract.mutate()} disabled={extract.isPending}>
+                    {extract.isPending ? <Spinner /> : <Stethoscope className="h-4 w-4" />}
+                    Re-extract
+                  </Button>
+                  <Button onClick={confirmSnapshot} disabled={start.isPending || colabDown}>
+                    {start.isPending ? <Spinner /> : <Brain className="h-4 w-4" />}
+                    Confirm &amp; analyze
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={handleAnalyze}
+                  disabled={!message.trim() || start.isPending || extract.isPending || colabDown}
+                >
+                  {start.isPending || extract.isPending ? (
+                    <Spinner />
+                  ) : (
+                    <Brain className="h-4 w-4" />
+                  )}
+                  {isCase ? "Review case" : "Analyze"}
+                </Button>
+              )}
             </div>
           </div>
           <div className="mt-3">
@@ -227,7 +297,68 @@ export function AskPage() {
         </CardContent>
       </Card>
 
-      {result && <ResultView result={result} run={run} />}
+      {snapshot && (
+        <CaseSnapshotEditor
+          snapshot={snapshot}
+          onChange={setSnapshot}
+          onConfirm={confirmSnapshot}
+          onReextract={() => extract.mutate()}
+          busy={extract.isPending || start.isPending}
+        />
+      )}
+
+      {result && (
+        <ResultView
+          result={result}
+          run={run}
+          workspaceId={workspaceId || ""}
+          highlightedCitation={highlightedCitation}
+          onCitation={setSelectedCitation}
+          onGoToCitation={(citationId) => {
+            const element = document.getElementById(`citation-${citationId}`);
+            if (!element) return;
+            element.scrollIntoView({ behavior: "smooth", block: "center" });
+            setHighlightedCitation(citationId);
+            window.setTimeout(() => setHighlightedCitation(null), 2500);
+          }}
+        />
+      )}
+
+      {selectedCitation && (
+        <CitationModal
+          citation={selectedCitation}
+          workspaceId={workspaceId || ""}
+          onClose={() => setSelectedCitation(null)}
+          onGoToAnswer={(citationId) => {
+            setSelectedCitation(null);
+            const element = document.getElementById(`citation-${citationId}`);
+            if (element) {
+              element.scrollIntoView({ behavior: "smooth", block: "center" });
+              setHighlightedCitation(citationId);
+              window.setTimeout(() => setHighlightedCitation(null), 2500);
+            }
+          }}
+          onOpenChunk={() => {
+            const citation = selectedCitation;
+            setSelectedCitation(null);
+            if (citation.documentId && citation.chunkId) {
+              navigate(
+                `/w/${workspaceId}/documents/${citation.documentId}/chunks?chunkId=${citation.chunkId}`,
+              );
+            }
+          }}
+          onOpenPdf={() => {
+            const citation = selectedCitation;
+            setSelectedCitation(null);
+            if (citation.documentId && citation.page) {
+              navigate(
+                `/w/${workspaceId}/documents/${citation.documentId}/view?page=${citation.page}` +
+                  (citation.chunkId ? `&chunk=${citation.chunkId}` : ""),
+              );
+            }
+          }}
+        />
+      )}
 
       {(recentQuery.data?.items.length || 0) > 0 && (
         <Card className="mt-6">
@@ -267,7 +398,22 @@ export function AskPage() {
   );
 }
 
-function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
+function ResultView({
+  result,
+  run,
+  workspaceId,
+  highlightedCitation,
+  onCitation,
+  onGoToCitation,
+}: {
+  result: AnalyzeResult;
+  run?: Run;
+  workspaceId: string;
+  highlightedCitation: string | null;
+  onCitation: (citation: Citation) => void;
+  onGoToCitation: (citationId: string) => void;
+}) {
+  const citations = result.citations || [];
   return (
     <div className="space-y-4">
       <Card>
@@ -281,6 +427,12 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
           {run?.timings?.seconds != null && (
             <Badge tone="neutral">{String(run.timings.seconds)} s</Badge>
           )}
+          {result.evidenceSummary && (
+            <Badge tone="neutral">
+              evidence: {String(result.evidenceSummary.covered ?? 0)} covered /{" "}
+              {String(result.evidenceSummary.problems ?? result.problems.length)} problems
+            </Badge>
+          )}
           <span className="ml-auto text-slate-400">Run {run?.id?.slice(0, 10)}</span>
         </CardContent>
       </Card>
@@ -291,7 +443,16 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
         </Card>
       )}
 
-      {result.summary && <SummaryCard result={result} />}
+      {result.answer ? (
+        <AnswerCard
+          result={result}
+          citations={citations}
+          onCitation={onCitation}
+          onGoToCitation={onGoToCitation}
+        />
+      ) : (
+        result.summary && <SummaryCard result={result} />
+      )}
 
       {result.warnings?.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
@@ -305,6 +466,8 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
           </ul>
         </div>
       )}
+
+      {result.caseSnapshot && <CaseSnapshotCard snapshot={result.caseSnapshot} />}
 
       {result.facts && (
         <details className="rounded-xl border border-slate-200 bg-white p-4">
@@ -331,7 +494,14 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
       )}
 
       {result.problems.map((problem) => (
-        <ProblemView key={problem.title} problem={problem} />
+        <ProblemView
+          key={problem.title}
+          problem={problem}
+          workspaceId={workspaceId}
+          citations={citations}
+          highlightedCitation={highlightedCitation}
+          onCitation={onCitation}
+        />
       ))}
 
       {result.not_covered?.length > 0 && (
@@ -348,8 +518,9 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
               ))}
             </ul>
             <p className="mt-2 text-xs text-slate-500">
-              “Not covered” means the loaded guidelines gave no verifiable answer. It does not mean
-              the topic is unimportant or safe.
+              “Not covered” means the loaded guidelines gave no verifiable answer. Read the
+              problem-level evidence status to see whether this was a retrieval gap or a guideline
+              that was retrieved but did not contain a verifiable recommendation.
             </p>
           </CardContent>
         </Card>
@@ -358,6 +529,554 @@ function ResultView({ result, run }: { result: AnalyzeResult; run?: Run }) {
       <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
         {result.disclaimer}
       </p>
+    </div>
+  );
+}
+
+function AnswerCard({
+  result,
+  citations,
+  onCitation,
+  onGoToCitation,
+}: {
+  result: AnalyzeResult;
+  citations: Citation[];
+  onCitation: (citation: Citation) => void;
+  onGoToCitation: (citationId: string) => void;
+}) {
+  const answer = result.answer!;
+  return (
+    <Card className="border-teal-200">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Sparkles className="h-4 w-4 text-teal-600" /> Clinical answer
+        </CardTitle>
+        <Badge tone={answer.source === "llm" ? "success" : "warning"}>
+          {answer.source === "llm" ? "evidence-grounded" : "deterministic fallback"}
+        </Badge>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <section>
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Bottom line
+          </h3>
+          <CitationText
+            text={answer.bottomLine}
+            citations={citations}
+            onCitation={onCitation}
+            className="text-sm leading-relaxed text-slate-800"
+          />
+        </section>
+
+        {answer.patientApplication && (
+          <section>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              How this applies to the case
+            </h3>
+            <CitationText
+              text={answer.patientApplication}
+              citations={citations}
+              onCitation={onCitation}
+              className="text-sm leading-relaxed text-slate-700"
+            />
+          </section>
+        )}
+
+        {answer.rationale.length > 0 && (
+          <section>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Clinical rationale
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+              {answer.rationale.map((item, index) => (
+                <li key={`${item.text}-${index}`}>
+                  <CitationText
+                    text={item.text}
+                    citations={citations}
+                    onCitation={onCitation}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {answer.uncertainty.length > 0 && (
+          <section className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-800">
+              Uncertainty and evidence limits
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-amber-900">
+              {answer.uncertainty.map((item, index) => (
+                <li key={`${item}-${index}`}>{item}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {answer.missingData.length > 0 && (
+          <section>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Missing data
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-slate-600">
+              {answer.missingData.map((item, index) => (
+                <li key={`${item}-${index}`}>{item}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {answer.nextSteps.length > 0 && (
+          <section>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Next steps
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+              {answer.nextSteps.map((item, index) => (
+                <li key={`${item}-${index}`}>
+                  <CitationText text={item} citations={citations} onCitation={onCitation} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <span className="text-[11px] font-semibold text-slate-500">Citations</span>
+          {answer.citations.map((citationId) => {
+            const citation = citations.find((item) => item.id === citationId);
+            return citation ? (
+              <Button
+                key={citationId}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => onCitation(citation)}
+              >
+                {citationId}
+              </Button>
+            ) : (
+              <Badge key={citationId} tone="danger">
+                {citationId} unresolved
+              </Badge>
+            );
+          })}
+          <span className="ml-auto text-[11px] text-slate-400">
+            Click a citation to jump to the evidence card or open the indexed chunk.
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          Generated only from verified guideline items and the confirmed case snapshot. Unsupported
+          claims are removed or flagged. This is decision support, not a substitute for clinical
+          judgement.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {answer.citations.slice(0, 3).map((citationId) => (
+            <Button
+              key={`jump-${citationId}`}
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[11px]"
+              onClick={() => onGoToCitation(citationId)}
+            >
+              <LocateFixed className="mr-1 h-3 w-3" /> Jump to {citationId}
+            </Button>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function CitationText({
+  text,
+  citations,
+  onCitation,
+  className,
+}: {
+  text: string;
+  citations: Citation[];
+  onCitation: (citation: Citation) => void;
+  className?: string;
+}) {
+  const parts = text.split(/(\[C\d+\])/g);
+  return (
+    <span className={cn("whitespace-pre-wrap", className)}>
+      {parts.map((part, index) => {
+        const match = /^\[(C\d+)\]$/.exec(part);
+        if (!match) return <span key={index}>{part}</span>;
+        const citation = citations.find((item) => item.id === match[1]);
+        if (!citation) {
+          return (
+            <span key={index} className="text-rose-600">
+              {part}
+            </span>
+          );
+        }
+        return (
+          <button
+            key={index}
+            type="button"
+            onClick={() => onCitation(citation)}
+            className="mx-0.5 inline-flex items-center rounded bg-teal-100 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-200"
+            title={`${citation.label} · ${citation.section} · p.${citation.page}`}
+          >
+            {match[1]}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+function CitationModal({
+  citation,
+  workspaceId,
+  onClose,
+  onGoToAnswer,
+  onOpenChunk,
+  onOpenPdf,
+}: {
+  citation: Citation;
+  workspaceId: string;
+  onClose: () => void;
+  onGoToAnswer: (citationId: string) => void;
+  onOpenChunk: () => void;
+  onOpenPdf: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Citation ${citation.id}`}
+    >
+      <Card className="w-full max-w-lg">
+        <CardHeader className="flex flex-row items-start justify-between gap-3">
+          <div>
+            <CardTitle className="text-base">Citation {citation.id}</CardTitle>
+            <p className="mt-1 text-xs text-slate-500">
+              {citation.label} · {citation.section || "General"} · p.{citation.page || "—"}
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close citation">
+            <X className="h-4 w-4" />
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {citation.sourceStatus && <Badge tone="neutral">{citation.sourceStatus}</Badge>}
+            {citation.indexStatus && (
+              <Badge tone={citation.indexStatus === "indexed" ? "success" : "warning"}>
+                {citation.indexStatus}
+              </Badge>
+            )}
+            {citation.table && <Badge tone="info">TABLE</Badge>}
+            {citation.score != null && <Badge tone="neutral">score {citation.score.toFixed(3)}</Badge>}
+            {citation.draft && <Badge tone="draft">DRAFT</Badge>}
+          </div>
+          {citation.excerpt && (
+            <p className="rounded-md bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-600">
+              {citation.excerpt}
+            </p>
+          )}
+          {citation.indexStatus !== "indexed" && (
+            <p className="text-xs text-amber-700">
+              This source is not currently indexed. It may not be retrievable in future searches.
+            </p>
+          )}
+          <div className="grid gap-2">
+            <Button variant="outline" onClick={() => onGoToAnswer(citation.id)}>
+              <LocateFixed className="mr-2 h-4 w-4" /> In this answer
+            </Button>
+            <Button
+              variant="outline"
+              onClick={onOpenChunk}
+              disabled={!citation.documentId || !citation.chunkId}
+            >
+              <FileText className="mr-2 h-4 w-4" /> Open indexed chunk
+            </Button>
+            <Button
+              variant="outline"
+              onClick={onOpenPdf}
+              disabled={!citation.documentId || !citation.page}
+            >
+              <ExternalLink className="mr-2 h-4 w-4" /> Open PDF page
+            </Button>
+          </div>
+          <p className="text-[11px] text-slate-400">Workspace {workspaceId}</p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function ProblemView({
+  problem,
+  workspaceId,
+  citations,
+  highlightedCitation,
+  onCitation,
+}: {
+  problem: Problem;
+  workspaceId: string;
+  citations: Citation[];
+  highlightedCitation: string | null;
+  onCitation: (citation: Citation) => void;
+}) {
+  const statusTone =
+    problem.status === "ok"
+      ? "success"
+      : problem.status === "partial"
+        ? "warning"
+        : problem.status === "no_evidence"
+          ? "danger"
+          : problem.status === "unverified"
+            ? "warning"
+            : "neutral";
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="text-base">{problem.title}</CardTitle>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={statusTone}>{problem.status.replaceAll("_", " ")}</Badge>
+          {problem.missingFacets && problem.missingFacets.length > 0 && (
+            <Badge tone="warning">missing: {problem.missingFacets.join(", ")}</Badge>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {problem.notCoveredReason && problem.status !== "ok" && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            {notCoveredMessage(problem)}
+          </p>
+        )}
+        {problem.status === "partial" && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            The answer below is based on partial evidence. Missing facets:{" "}
+            {(problem.missingFacets || []).join(", ") || "not specified"}.
+          </p>
+        )}
+        {problem.items.length === 0 && problem.status !== "ok" && (
+          <p className="text-sm text-slate-500">No verified statement for this problem.</p>
+        )}
+        {problem.items.map((item, index) => (
+          <ItemView key={`${item.quote}-${index}`} item={item} citations={citations} onCitation={onCitation} />
+        ))}
+        {problem.unverified.length > 0 && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50/60 p-3">
+            <div className="mb-2 flex items-center gap-1 text-xs font-semibold text-rose-800">
+              <XCircle className="h-3.5 w-3.5" /> Rejected by the verifier
+            </div>
+            <div className="space-y-3">
+              {problem.unverified.map((item, index) => (
+                <div key={`${item.quote}-${index}`}>
+                  <p className="text-xs text-slate-700">{item.recommendation}</p>
+                  {item.quote && (
+                    <p className="mt-1 font-mono text-[11px] text-slate-500">“{item.quote}”</p>
+                  )}
+                  <ul className="mt-1 list-disc pl-4 text-[11px] text-rose-700">
+                    {item.issues?.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <ProblemEvidence
+          problem={problem}
+          workspaceId={workspaceId}
+          highlightedCitation={highlightedCitation}
+          onCitation={onCitation}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+function notCoveredMessage(problem: Problem): string {
+  if (problem.notCoveredReason === "no_evidence") {
+    return "No relevant guideline passage was retrieved for this problem. This is a retrieval gap, not proof that the guideline is silent.";
+  }
+  if (problem.notCoveredReason === "no_verified_quote") {
+    return "Guideline passages were retrieved, but none contained a verifiable recommendation for this problem.";
+  }
+  if (problem.notCoveredReason === "retrieval_error") {
+    return "Retrieval failed for this problem. No conclusion can be drawn.";
+  }
+  if (problem.notCoveredReason === "partial_evidence") {
+    return "The evidence set is incomplete. Read the missing facets before acting.";
+  }
+  return "No verified statement for this problem.";
+}
+
+function ProblemEvidence({
+  problem,
+  workspaceId,
+  highlightedCitation,
+  onCitation,
+}: {
+  problem: Problem;
+  workspaceId: string;
+  highlightedCitation: string | null;
+  onCitation: (citation: Citation) => void;
+}) {
+  if (!problem.sources?.length && !problem.queries?.length) return null;
+  return (
+    <details
+      open={problem.status !== "ok"}
+      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+    >
+      <summary className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+        <FileText className="h-3.5 w-3.5" /> Retrieved evidence
+        {problem.sources?.length ? ` (${problem.sources.length})` : ""}
+        {problem.diagnostic && <Badge tone="warning">diagnostic only</Badge>}
+      </summary>
+      <div className="mt-3 space-y-2">
+        {problem.queries && problem.queries.length > 0 && (
+          <div className="text-[11px] text-slate-500">
+            <span className="font-semibold text-slate-700">Queries: </span>
+            {problem.queries.join(" · ")}
+          </div>
+        )}
+        {problem.facets && problem.facets.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {problem.facets.map((facet) => (
+              <Badge key={`${facet.name}-${facet.query}`} tone={facet.covered ? "success" : "warning"}>
+                {facet.name}
+              </Badge>
+            ))}
+          </div>
+        )}
+        {problem.sources?.map((source) => {
+          const citationId = source.citationId || source.id;
+          const citation: Citation = {
+            id: citationId,
+            chunkId: source.chunkId,
+            documentId: source.documentId,
+            label: source.label,
+            section: source.section,
+            page: source.page,
+            strength: source.strength,
+            draft: source.draft,
+            score: source.score ?? undefined,
+            sourceStatus: source.sourceStatus,
+            indexStatus: source.indexStatus,
+            table: source.table,
+            bbox: source.bbox,
+            excerpt: source.excerpt,
+            diagnostic: source.diagnostic,
+          };
+          return (
+            <div
+              key={`${source.id}-${source.chunkId || source.excerpt}`}
+              id={`citation-${citationId}`}
+              className={cn(
+                "rounded-md border border-slate-200 bg-white p-2 transition-shadow",
+                highlightedCitation === citationId && "ring-2 ring-teal-400",
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onCitation(citation)}
+                  className="rounded bg-teal-100 px-1.5 py-0.5 font-semibold text-teal-800 hover:bg-teal-200"
+                >
+                  {citationId}
+                </button>
+                <Badge tone="neutral">{source.label}</Badge>
+                {source.section && <span className="text-slate-500">{source.section}</span>}
+                {source.page && <span className="text-slate-500">p.{source.page}</span>}
+                {source.score != null && (
+                  <span className="text-slate-500">score {source.score.toFixed(3)}</span>
+                )}
+                {source.strength && <Badge tone="neutral">{source.strength}</Badge>}
+                {source.draft && <Badge tone="draft">DRAFT</Badge>}
+                {source.table && <Badge tone="info">TABLE</Badge>}
+                {source.diagnostic && <Badge tone="warning">diagnostic only</Badge>}
+              </div>
+              {source.excerpt && (
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
+                  {source.excerpt}
+                </p>
+              )}
+              {source.documentId && source.chunkId && (
+                <a
+                  href={`/w/${workspaceId}/documents/${source.documentId}/chunks?chunkId=${source.chunkId}`}
+                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-teal-700 hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" /> Open indexed chunk
+                </a>
+              )}
+            </div>
+          );
+        })}
+        {(!problem.sources || problem.sources.length === 0) && (
+          <p className="text-xs text-slate-500">No sources were retrieved for this problem.</p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function ItemView({
+  item,
+  citations,
+  onCitation,
+}: {
+  item: AnswerItem;
+  citations: Citation[];
+  onCitation: (citation: Citation) => void;
+}) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-3">
+      <div className="flex items-start gap-2">
+        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <div className="min-w-0">
+          <p className="text-sm text-slate-800">{item.recommendation}</p>
+          <blockquote className="mt-2 border-l-2 border-teal-400 bg-teal-50/50 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-600">
+            “{item.quote}”
+          </blockquote>
+          {item.citation && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => onCitation(item.citation!)}
+                className="rounded bg-teal-100 px-1.5 py-0.5 font-semibold text-teal-800 hover:bg-teal-200"
+              >
+                {item.citation.id}
+              </button>
+              <Badge tone="neutral">{item.citation.label}</Badge>
+              {item.citation.section && <span className="text-slate-500">{item.citation.section}</span>}
+              <span className="text-slate-500">p.{item.citation.page}</span>
+              {item.citation.strength && <Badge tone="neutral">{item.citation.strength}</Badge>}
+              {item.citation.draft && <Badge tone="draft">DRAFT</Badge>}
+              {item.citation.indexStatus && (
+                <Badge tone={item.citation.indexStatus === "indexed" ? "success" : "warning"}>
+                  {item.citation.indexStatus}
+                </Badge>
+              )}
+            </div>
+          )}
+          {item.patient_notes && item.patient_notes.length > 0 && (
+            <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+              <strong>Check against this patient:</strong>
+              <ul className="mt-1 list-disc pl-4">
+                {item.patient_notes.map((note) => (
+                  <li key={note.id}>
+                    {note.title} — {note.reasons.join(", ")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -393,138 +1112,455 @@ function SummaryCard({ result }: { result: AnalyzeResult }) {
             ))}
           </div>
         )}
-        <p className="text-[11px] text-slate-400">
-          {source === "llm"
-            ? "Synthesized only from verified recommendations; read the evidence below."
-            : "Generated deterministically from verified recommendations; it is not a substitute for the evidence below."}
-        </p>
       </CardContent>
     </Card>
   );
 }
 
-function ProblemEvidence({ problem }: { problem: Problem }) {
-  if (!problem.sources?.length && !problem.queries?.length) return null;
+function CaseSnapshotCard({ snapshot }: { snapshot: CaseSnapshot }) {
   return (
-    <details
-      open={problem.status !== "ok"}
-      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
-    >
-      <summary className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-        <FileText className="h-3.5 w-3.5" /> Retrieved evidence
-        {problem.sources?.length ? ` (${problem.sources.length})` : ""}
+    <details className="rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+      <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-teal-900">
+        <Stethoscope className="h-4 w-4" /> Confirmed case understanding
       </summary>
-      <div className="mt-3 space-y-2">
-        {problem.queries && problem.queries.length > 0 && (
-          <div className="text-[11px] text-slate-500">
-            <span className="font-semibold text-slate-700">Queries: </span>
-            {problem.queries.join(" · ")}
-          </div>
-        )}
-        {problem.sources?.map((source) => (
-          <div key={source.id} className="rounded-md border border-slate-200 bg-white p-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <Badge tone="info">{source.id}</Badge>
-              <Badge tone="neutral">{source.label}</Badge>
-              {source.section && <span className="text-slate-500">{source.section}</span>}
-              {source.page && <span className="text-slate-500">p.{source.page}</span>}
-              {source.score != null && (
-                <span className="text-slate-500">score {source.score.toFixed(3)}</span>
-              )}
-              {source.strength && <Badge tone="neutral">{source.strength}</Badge>}
-              {source.draft && <Badge tone="draft">DRAFT</Badge>}
-            </div>
-            {source.excerpt && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
-                {source.excerpt}
-              </p>
-            )}
-          </div>
+      <div className="mt-3 space-y-2 text-xs text-slate-700">
+        {snapshot.summary && <p>{snapshot.summary}</p>}
+        {snapshot.patients.map((patient, index) => (
+          <PatientSummary key={`${patient.label}-${index}`} patient={patient} />
         ))}
-        {(!problem.sources || problem.sources.length === 0) && (
-          <p className="text-xs text-slate-500">No sources were retrieved for this problem.</p>
+        {snapshot.warnings.length > 0 && (
+          <ul className="list-disc pl-5 text-amber-800">
+            {snapshot.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
         )}
       </div>
     </details>
   );
 }
 
-function ProblemView({ problem }: { problem: Problem }) {
+function PatientSummary({ patient }: { patient: PatientSnapshot }) {
+  const vitals = Object.entries(patient.vitals || {}).filter(
+    ([, value]) => value != null && value !== "",
+  );
+  const labs = Object.entries(patient.labs || {}).filter(
+    ([key, value]) => key !== "other" && value != null && value !== "",
+  );
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-base">{problem.title}</CardTitle>
-        <StatusBadge status={problem.status} />
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {problem.items.length === 0 && problem.status !== "ok" && (
-          <p className="text-sm text-slate-500">No verified statement for this problem.</p>
+    <div className="rounded-lg border border-teal-100 bg-white p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone="info">{patient.label}</Badge>
+        <span>
+          {patient.age.value ?? "?"} {patient.age.unit || "years"} · {patient.sexAtBirth || "sex unknown"}
+        </span>
+        {patient.pregnant != null && (
+          <Badge tone={patient.pregnant ? "warning" : "neutral"}>
+            {patient.pregnant ? "pregnant" : "not pregnant"}
+          </Badge>
         )}
-        {problem.items.map((item, index) => (
-          <ItemView key={`${item.quote}-${index}`} item={item} />
+      </div>
+      {patient.conditions.length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Conditions: </span>
+          {patient.conditions.join(", ")}
+        </p>
+      )}
+      {patient.redFlags.length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Red flags: </span>
+          {patient.redFlags.join(", ")}
+        </p>
+      )}
+      {(patient.symptoms || []).length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Symptoms: </span>
+          {(patient.symptoms || []).join(", ")}
+        </p>
+      )}
+      {(patient.availableResources || []).length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Available: </span>
+          {(patient.availableResources || []).join(", ")}
+        </p>
+      )}
+      {vitals.length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Vitals: </span>
+          {vitals.map(([key, value]) => `${key} ${value}`).join(", ")}
+        </p>
+      )}
+      {labs.length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Labs: </span>
+          {labs.map(([key, value]) => `${key} ${String(value)}`).join(", ")}
+        </p>
+      )}
+      {patient.medications.length > 0 && (
+        <p className="mt-1">
+          <span className="font-semibold">Medications: </span>
+          {patient.medications.map((med) => med.name).join(", ")}
+        </p>
+      )}
+      {patient.missing.length > 0 && (
+        <p className="mt-1 text-amber-800">
+          <span className="font-semibold">Missing: </span>
+          {patient.missing.join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CaseSnapshotEditor({
+  snapshot,
+  onChange,
+  onConfirm,
+  onReextract,
+  busy,
+}: {
+  snapshot: CaseSnapshot;
+  onChange: (snapshot: CaseSnapshot) => void;
+  onConfirm: () => void;
+  onReextract: () => void;
+  busy: boolean;
+}) {
+  const updatePatient = (index: number, updater: (patient: PatientSnapshot) => void) => {
+    const next = JSON.parse(JSON.stringify(snapshot)) as CaseSnapshot;
+    updater(next.patients[index]);
+    onChange(next);
+  };
+  return (
+    <Card className="mb-6 border-teal-200">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Stethoscope className="h-4 w-4 text-teal-600" /> Case understanding
+        </CardTitle>
+        <Badge tone={snapshot.source === "llm" ? "success" : "warning"}>
+          {snapshot.source === "llm" ? "LLM extraction" : "deterministic fallback"}
+        </Badge>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-xs text-slate-500">
+          Confirm or correct the structured case before retrieval. Unknown values stay unknown;
+          they are never invented.
+        </p>
+        {snapshot.warnings.map((warning) => (
+          <p key={warning} className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+            {warning}
+          </p>
         ))}
-        {problem.unverified.length > 0 && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50/60 p-3">
-            <div className="mb-2 flex items-center gap-1 text-xs font-semibold text-rose-800">
-              <XCircle className="h-3.5 w-3.5" /> Rejected by the verifier
+        {snapshot.patients.map((patient, index) => (
+          <div key={`${patient.label}-${index}`} className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Input
+                value={patient.label}
+                onChange={(event) =>
+                  updatePatient(index, (item) => {
+                    item.label = event.target.value;
+                  })
+                }
+                className="h-8 w-40 text-xs"
+                disabled={busy}
+              />
+              <Badge tone="info">{patient.conditions.join(", ") || "conditions not extracted"}</Badge>
+              <Badge tone="neutral">{patient.age.band || "age band unknown"}</Badge>
+              {snapshot.patients.length > 1 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto h-7 px-2 text-[11px] text-rose-600"
+                  onClick={() => {
+                    const next = JSON.parse(JSON.stringify(snapshot)) as CaseSnapshot;
+                    next.patients.splice(index, 1);
+                    onChange(next);
+                  }}
+                  disabled={busy}
+                >
+                  Remove patient
+                </Button>
+              )}
             </div>
-            <div className="space-y-3">
-              {problem.unverified.map((item, index) => (
-                <div key={`${item.quote}-${index}`}>
-                  <p className="text-xs text-slate-700">{item.recommendation}</p>
-                  {item.quote && (
-                    <p className="mt-1 font-mono text-[11px] text-slate-500">“{item.quote}”</p>
-                  )}
-                  <ul className="mt-1 list-disc pl-4 text-[11px] text-rose-700">
-                    {item.issues?.map((issue) => (
-                      <li key={issue}>{issue}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Age (years)">
+                <Input
+                  type="number"
+                  value={patient.age.value ?? ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.age.value = event.target.value === "" ? null : Number(event.target.value);
+                      item.age.band =
+                        item.age.value == null
+                          ? null
+                          : item.age.value < 1
+                            ? "infant"
+                            : item.age.value < 12
+                              ? "child"
+                              : item.age.value < 18
+                                ? "adolescent"
+                                : item.age.value < 65
+                                  ? "adult"
+                                  : "older_adult";
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Sex at birth">
+                <select
+                  className="input"
+                  value={patient.sexAtBirth || ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.sexAtBirth = event.target.value || null;
+                    })
+                  }
+                  disabled={busy}
+                >
+                  <option value="">unknown</option>
+                  <option value="female">female</option>
+                  <option value="male">male</option>
+                </select>
+              </Field>
+              <Field label="Gender identity">
+                <Input
+                  value={patient.genderIdentity || ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.genderIdentity = event.target.value || null;
+                    })
+                  }
+                  placeholder="woman, man, non-binary…"
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Pregnant">
+                <select
+                  className="input"
+                  value={patient.pregnant == null ? "" : patient.pregnant ? "yes" : "no"}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.pregnant =
+                        event.target.value === "" ? null : event.target.value === "yes";
+                    })
+                  }
+                  disabled={busy}
+                >
+                  <option value="">unknown</option>
+                  <option value="yes">yes</option>
+                  <option value="no">no</option>
+                </select>
+              </Field>
+              <Field label="Weight (kg)">
+                <Input
+                  type="number"
+                  value={patient.weightKg ?? ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.weightKg = event.target.value === "" ? null : Number(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Blood pressure">
+                <Input
+                  value={String(patient.vitals.bloodPressure ?? "")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.vitals.bloodPressure = event.target.value || null;
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Heart rate">
+                <Input
+                  type="number"
+                  value={patient.vitals.heartRate ?? ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.vitals.heartRate = event.target.value === "" ? null : Number(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Respiratory rate">
+                <Input
+                  type="number"
+                  value={patient.vitals.respiratoryRate ?? ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.vitals.respiratoryRate =
+                        event.target.value === "" ? null : Number(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Temperature (°C)">
+                <Input
+                  type="number"
+                  step="0.1"
+                  value={patient.vitals.temperatureC ?? ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.vitals.temperatureC =
+                        event.target.value === "" ? null : Number(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="SpO₂ (%)">
+                <Input
+                  type="number"
+                  value={patient.vitals.spo2 ?? ""}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.vitals.spo2 = event.target.value === "" ? null : Number(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="CD4">
+                <Input
+                  type="number"
+                  value={String(patient.labs.cd4 ?? "")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.labs.cd4 = event.target.value === "" ? null : Number(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <Field label="Conditions (comma separated)">
+                <Input
+                  value={patient.conditions.join(", ")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.conditions = splitList(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Red flags (comma separated)">
+                <Input
+                  value={patient.redFlags.join(", ")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.redFlags = splitList(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Symptoms (comma separated)">
+                <Input
+                  value={(patient.symptoms || []).join(", ")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.symptoms = splitList(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Available resources (comma separated)">
+                <Input
+                  value={(patient.availableResources || []).join(", ")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.availableResources = splitList(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Missing data (comma separated)">
+                <Input
+                  value={patient.missing.join(", ")}
+                  onChange={(event) =>
+                    updatePatient(index, (item) => {
+                      item.missing = splitList(event.target.value);
+                    })
+                  }
+                  disabled={busy}
+                />
+              </Field>
             </div>
           </div>
-        )}
-        <ProblemEvidence problem={problem} />
+        ))}
+        <details className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-700">
+            Full extracted snapshot
+          </summary>
+          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] text-slate-600">
+            {JSON.stringify(snapshot, null, 2)}
+          </pre>
+        </details>
+        <div className="flex flex-wrap justify-between gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              const next = JSON.parse(JSON.stringify(snapshot)) as CaseSnapshot;
+              next.patients.push({
+                label: `Patient ${next.patients.length + 1}`,
+                age: { value: null, unit: "years", band: null },
+                sexAtBirth: null,
+                genderIdentity: null,
+                pregnant: null,
+                postpartum: null,
+                weightKg: null,
+                vitals: {},
+                labs: {},
+                medications: [],
+                conditions: [],
+                symptoms: [],
+                redFlags: [],
+                availableResources: [],
+                careContext: null,
+                missing: [],
+                confidence: 0,
+              });
+              onChange(next);
+            }}
+            disabled={busy}
+          >
+            Add patient
+          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onReextract} disabled={busy}>
+              {busy ? <Spinner /> : <Stethoscope className="h-4 w-4" />} Re-extract
+            </Button>
+            <Button onClick={onConfirm} disabled={busy}>
+              {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Confirm &amp; analyze
+            </Button>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-function ItemView({ item }: { item: AnswerItem }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
-      <div className="flex items-start gap-2">
-        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-        <div className="min-w-0">
-          <p className="text-sm text-slate-800">{item.recommendation}</p>
-          <blockquote className="mt-2 border-l-2 border-teal-400 bg-teal-50/50 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-600">
-            “{item.quote}”
-          </blockquote>
-          {item.citation && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <Badge tone="info">{item.citation.id}</Badge>
-              <Badge tone="neutral">{item.citation.label}</Badge>
-              {item.citation.section && <span className="text-slate-500">{item.citation.section}</span>}
-              <span className="text-slate-500">p.{item.citation.page}</span>
-              {item.citation.strength && <Badge tone="neutral">{item.citation.strength}</Badge>}
-              {item.citation.draft && <Badge tone="draft">DRAFT</Badge>}
-            </div>
-          )}
-          {item.patient_notes && item.patient_notes.length > 0 && (
-            <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
-              <strong>Check against this patient:</strong>
-              <ul className="mt-1 list-disc pl-4">
-                {item.patient_notes.map((note) => (
-                  <li key={note.id}>
-                    {note.title} — {note.reasons.join(", ")}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      </div>
+    <div className="space-y-1">
+      <Label className="text-[11px] text-slate-500">{label}</Label>
+      {children}
     </div>
   );
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }

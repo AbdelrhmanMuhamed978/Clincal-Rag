@@ -17,7 +17,7 @@ from app.services.inference import InferenceService
 
 log = get_logger(__name__)
 Progress = Callable[[int, str], Awaitable[None]]
-BATCH_SIZE = 32
+BATCH_SIZE = 64
 
 
 async def index_document(

@@ -85,6 +85,20 @@ async def chunk_highlight(
     return HighlightOut(**payload)
 
 
+@router.get("/{chunk_id}", response_model=ChunkOut)
+async def get_chunk(
+    workspace_id: str,
+    chunk_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> ChunkOut:
+    await require_workspace_access(db, workspace_id, user)
+    chunk = await content.get_chunk(db, workspace_id, chunk_id)
+    if not chunk or chunk.get("status") == "deleted":
+        raise NotFound("Chunk not found")
+    return ChunkOut(**chunk_out(chunk))
+
+
 @router.patch("/{chunk_id}", response_model=ChunkOut)
 async def review_chunk(
     workspace_id: str,

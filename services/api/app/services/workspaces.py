@@ -31,6 +31,8 @@ def default_config() -> dict[str, Any]:
             "topK": settings.top_k,
             "maxChunks": settings.max_chunks,
             "queriesPerProblem": settings.queries_per_problem,
+            "maxQueriesPerProblem": settings.max_queries_per_problem,
+            "maxTotalQueries": settings.max_total_queries,
             "maxProblems": settings.max_problems,
             "includeDraft": settings.include_draft_default,
         },

@@ -69,7 +69,32 @@ stopped, or copy into the `clinical-rag_uploads` volume.
 Backups contain PHI-bearing case text if users submitted real cases. Store
 them encrypted and apply the same retention policy as the database.
 
-## Audit events
+## Case-aware analysis
+
+For a full case (40+ words), the Ask page first calls
+`POST /workspaces/{id}/analyze/extract` and shows the structured
+`CaseSnapshot` for clinician confirmation. The confirmed snapshot is sent with
+`POST /analyze` as `caseSnapshot`. The worker uses it before planning and
+never invents missing values.
+
+The planner returns 1–N queries per problem, chosen by the LLM from the
+clinical facets. `MAX_QUERIES_PER_PROBLEM` and `MAX_TOTAL_QUERIES` are hard
+caps, not fixed counts. Each problem records its facets, missing facets and an
+evidence status:
+
+- `ok` — verified recommendation(s) with complete required facets.
+- `partial` — verified recommendation(s), but at least one required facet was
+  not retrieved.
+- `unverified` — evidence was retrieved, but no verifiable recommendation.
+- `no_evidence` — no relevant passage was retrieved.
+- `error` — retrieval failed.
+
+The answer is structured as bottom line, patient application, clinical
+rationale, uncertainty, missing data and next steps. A citation such as `C3`
+is run-scoped; clicking it offers “In this answer”, “Open indexed chunk” and
+“Open PDF page”.
+
+
 
 Security-relevant actions append to the `audit_events` collection:
 
@@ -125,9 +150,7 @@ normal operations; use the database audit trail when investigating changes.
 
 ## Evaluation and tuning
 
-`docs/gold-set.json` holds the gold questions; `scripts/evaluate.py` runs them
-through the live API and scores problem coverage, forbidden topics, verified
-evidence, citations and the not-covered behavior.
+`docs/gold-set.json` holds the single-question gold questions; `docs/gold-set-cases.json` holds case vignettes that test case understanding, multi-patient extraction, facet planning and structured answers. `scripts/evaluate.py` runs them through the live API and scores problem coverage, answer content, forbidden topics, case-snapshot depth, verified evidence and indexed citation provenance.
 
 ```powershell
 # Baseline with the current published config
@@ -136,9 +159,14 @@ evidence, citations and the not-covered behavior.
 # One tag only
 .\.venv\Scripts\python.exe scripts\evaluate.py --tag malaria
 
-# Compare an external model
-.\.venv\Scripts\python.exe scripts\evaluate.py --provider external --output eval-external.json
+# Case-based gate: exits non-zero below 80%
+.\.venv\Scripts\python.exe scripts\evaluate.py `
+  --gold docs\gold-set-cases.json --fail-under 0.8 --output data\eval-cases.json
 ```
+
+The case gate intentionally includes realistic multi-patient and ambiguous
+vignettes. A failure means the system could not support an answer from the
+loaded corpus; it does not automatically mean the guideline is silent.
 
 To compare hybrid retrieval:
 
@@ -174,6 +202,20 @@ version that produced it.
   Hybrid ON found four verified items instead of three for HIV ART initiation
   and returned more summary citations for ART and cryptococcal meningitis, so
   it stays enabled. No retrieval defaults were changed.
+- Case-based gate (`docs/gold-set-cases.json`): 5/5 after adding structured
+  case review, suspected-diagnosis planning, facet queries, evidence status and
+  conditional-applicability checks. The multi-patient ART case returns a
+  patient-by-patient deferral answer; the cryptococcal meningitis case returns
+  the induction regimen and toxicity monitoring; the sixth-nerve-palsy case
+  correctly treats the palsy as not excluding lumbar puncture.
+- Case analyses are slower than single questions (about 2–7 minutes depending
+  on the number of problems and model latency). The UI shows live stages and
+  progress. Single questions remain under about a minute in the same setup.
+- Known corpus gap: the loaded advanced-HIV PDF does not contain a
+  cotrimoxazole recommendation. The pediatric answer therefore describes the
+  generic opportunistic-infection prophylaxis package and does not invent the
+  drug. Add a guideline that covers it before expecting a specific
+  cotrimoxazole answer.
 - The gold-set runs use the live external LLM and the Colab embedding tunnel.
   If the tunnel drops mid-run, fix the tunnel and re-run; failed runs are not
   evidence about retrieval quality.

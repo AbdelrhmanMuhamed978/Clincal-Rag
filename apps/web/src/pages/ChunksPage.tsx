@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -49,6 +49,8 @@ function isDocumentBusy(document?: DocumentItem): boolean {
 
 export function ChunksPage() {
   const { workspaceId, documentId } = useParams<{ workspaceId: string; documentId: string }>();
+  const [searchParams] = useSearchParams();
+  const focusedChunkId = searchParams.get("chunkId");
   const queryClient = useQueryClient();
   const [selectedPage, setSelectedPage] = useState(1);
   const [pageJump, setPageJump] = useState("1");
@@ -103,6 +105,12 @@ export function ChunksPage() {
         `/workspaces/${workspaceId}/chunks?documentId=${documentId}&limit=${chunkPageSize}&offset=${chunkOffset}${statusParam}`,
       ),
     enabled: Boolean(workspaceId && documentId),
+  });
+
+  const focusedChunkQuery = useQuery<Chunk>({
+    queryKey: ["chunk", workspaceId, focusedChunkId],
+    queryFn: () => get<Chunk>(`/workspaces/${workspaceId}/chunks/${focusedChunkId}`),
+    enabled: Boolean(workspaceId && focusedChunkId),
   });
 
   const effectiveJobId = activeJobId || document?.activeJob?.id || null;
@@ -285,6 +293,38 @@ export function ChunksPage() {
             />
           </div>
         </div>
+      )}
+
+      {focusedChunkQuery.data && (
+        <Card className="mt-4 border-teal-200">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ListChecks className="h-4 w-4 text-teal-600" /> Focused citation chunk
+            </CardTitle>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={focusedChunkQuery.data.status} />
+              <StatusBadge status={focusedChunkQuery.data.indexStatus} />
+              {isTableChunk(focusedChunkQuery.data) && <Badge tone="info">TABLE</Badge>}
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/w/${workspaceId}/documents/${documentId}/view?page=${focusedChunkQuery.data.page}&chunk=${focusedChunkQuery.data.id}`}>
+                  <Eye className="h-3.5 w-3.5" /> View in PDF
+                </Link>
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+              <Badge tone="info">{focusedChunkQuery.data.id}</Badge>
+              {focusedChunkQuery.data.section && <span>{focusedChunkQuery.data.section}</span>}
+              <span>p.{focusedChunkQuery.data.page}</span>
+              {focusedChunkQuery.data.society && <span>{focusedChunkQuery.data.society}</span>}
+              {focusedChunkQuery.data.year && <span>{focusedChunkQuery.data.year}</span>}
+            </div>
+            <p className="whitespace-pre-wrap rounded-md bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-700">
+              {focusedChunkQuery.data.text}
+            </p>
+          </CardContent>
+        </Card>
       )}
 
       <div className="mt-5 grid gap-4 sm:grid-cols-4">

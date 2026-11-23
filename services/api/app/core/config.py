@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     external_llm_models: str = "gpt-4.1-mini,gpt-4.1,gpt-4o-mini"
     external_llm_timeout_seconds: float = 90.0
     external_llm_session: str = ""
-    external_llm_max_tokens: int = 10000
+    external_llm_max_tokens: int = 16000
     external_llm_reasoning_effort: str = "low"
 
     # Retrieval / vector index
@@ -81,18 +81,20 @@ class Settings(BaseSettings):
 
     # RAG defaults (published config can override)
     min_rerank: float = 0.30
-    top_k: int = 8
-    max_chunks: int = 8
+    top_k: int = 12
+    max_chunks: int = 12
     queries_per_problem: int = 2
+    max_queries_per_problem: int = 4
+    max_total_queries: int = 24
     max_problems: int = 8
     include_draft_default: bool = False
-    vector_num_candidates: int = 200
-    vector_candidate_limit: int = 50
+    vector_num_candidates: int = 300
+    vector_candidate_limit: int = 80
     rrf_k: int = 60
     rerank_max_chars: int = 2000
 
     # Chunking
-    chunk_max_tokens: int = 400
+    chunk_max_tokens: int = 500
     chunker_llm_enabled: bool = False
 
     # Evidence / safety

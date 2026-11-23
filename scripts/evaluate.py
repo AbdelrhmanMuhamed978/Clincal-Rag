@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -71,19 +72,61 @@ def score_case(case: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
     combined = " ".join(titles).lower()
     must = [str(term).lower() for term in case.get("must_include_problems") or []]
     forbidden = [str(term).lower() for term in case.get("must_not_include_problems") or []]
+    must_answer = [str(term).lower() for term in case.get("must_include_answer") or []]
+    forbidden_answer = [
+        str(term).lower() for term in case.get("must_not_include_answer") or []
+    ]
+    answer = result.get("answer") or {}
+    answer_text = (
+        json.dumps(answer, ensure_ascii=False) + " " + str(result.get("summary") or "")
+    ).lower()
+    answer_prose = " ".join(
+        [
+            str(answer.get("bottomLine") or ""),
+            str(answer.get("patientApplication") or ""),
+            *[
+                str(item.get("text") if isinstance(item, dict) else item)
+                for item in answer.get("rationale") or []
+            ],
+            *[str(item) for item in answer.get("nextSteps") or []],
+        ]
+    )
     covered = [
         problem
         for problem in problems
-        if problem.get("status") == "ok" and (problem.get("items") or [])
+        if problem.get("status") in {"ok", "partial"} and (problem.get("items") or [])
     ]
     expect_answer = bool(case.get("expect_answer", True))
+    expected_patients = int(case.get("expectedPatients") or 0)
+    min_covered = int(case.get("minCoveredProblems") or (1 if expect_answer else 0))
+    case_snapshot = result.get("caseSnapshot") or {}
+    patients = case_snapshot.get("patients") or []
+    citations = result.get("citations") or []
+    citation_map = {
+        str(citation.get("id")): citation for citation in citations if citation.get("id")
+    }
+    used_citations = {
+        value.upper()
+        for value in re.findall(r"\bc\d+\b", answer_prose, re.I)
+    }
+    indexed_citations = (
+        all(
+            citation_map.get(citation_id, {}).get("chunkId")
+            and citation_map.get(citation_id, {}).get("indexStatus") == "indexed"
+            for citation_id in used_citations
+        )
+        if used_citations
+        else True
+    )
 
-    checks = {
+    checks: dict[str, bool] = {
         "run_done": run.get("status") == "done",
         "must_topics": all(term in combined for term in must),
         "forbidden_topics": not any(term in combined for term in forbidden),
-        "summary": bool(result.get("summary")),
-        "answer_expectation": bool(covered) if expect_answer else not covered,
+        "structured_answer": bool(answer.get("bottomLine")) if expect_answer else True,
+        "answer_expectation": (
+            len(covered) >= min_covered if expect_answer else not covered
+        ),
         "not_covered_reported": (
             bool(result.get("not_covered")) if not expect_answer else True
         ),
@@ -96,7 +139,17 @@ def score_case(case: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
             if expect_answer
             else True
         ),
+        "answer_citations": bool(used_citations) if expect_answer else True,
+        "citation_provenance": indexed_citations,
     }
+    if must_answer:
+        checks["must_answer"] = all(term in answer_text for term in must_answer)
+    if forbidden_answer:
+        checks["forbidden_answer"] = not any(
+            term in answer_text for term in forbidden_answer
+        )
+    if expected_patients:
+        checks["case_snapshot"] = len(patients) >= expected_patients
     return {
         "id": case.get("id"),
         "passed": all(checks.values()),
@@ -105,6 +158,9 @@ def score_case(case: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
         "coveredProblems": len(covered),
         "notCovered": result.get("not_covered") or [],
         "summarySource": result.get("summary_source"),
+        "answerSource": answer.get("source"),
+        "citations": sorted(used_citations),
+        "patients": len(patients),
         "seconds": (run.get("timings") or {}).get("seconds"),
         "error": run.get("error"),
     }
@@ -122,6 +178,7 @@ def main() -> None:
     parser.add_argument("--model", default=None)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--fail-under", type=float, default=0.0)
     args = parser.parse_args()
 
     gold = json.loads(args.gold.read_text(encoding="utf-8"))
@@ -144,6 +201,7 @@ def main() -> None:
 
         results: list[dict[str, Any]] = []
         for case in cases:
+            login(client, args.email, args.password)
             payload: dict[str, Any] = {"message": case["question"]}
             if args.provider:
                 payload["provider"] = args.provider
@@ -187,6 +245,10 @@ def main() -> None:
     if args.output:
         args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"Wrote {args.output}")
+    if report["passRate"] < args.fail_under:
+        raise SystemExit(
+            f"Evaluation gate failed: {report['passRate']:.0%} < {args.fail_under:.0%}"
+        )
 
 
 if __name__ == "__main__":

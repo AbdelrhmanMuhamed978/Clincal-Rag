@@ -9,14 +9,18 @@ from fastapi.responses import StreamingResponse
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.api.v1.serializers import run_out
+from app.core.config import get_settings
 from app.core.deps import ensure_verified, get_current_user, require_workspace_access
 from app.core.errors import NotFound
 from app.core.rate_limit import limiter
 from app.db.mongo import get_db
-from app.models.schemas import AnalyzeIn, AnalyzeStartOut, Page, RunOut
+from app.models.schemas import AnalyzeIn, AnalyzeStartOut, CaseExtractIn, Page, RunOut
+from app.rag import phi
+from app.rag.case_snapshot import CaseSnapshot, extract_case_snapshot
 from app.repositories import runs as runs_repo
 from app.services import analysis as analysis_service
 from app.services import jobs
+from app.services.inference import get_inference_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["analyze"])
 
@@ -42,6 +46,7 @@ async def start_analysis(
         provider=body.provider,
         model=body.model,
         include_draft=body.includeDraft,
+        case_snapshot=body.caseSnapshot,
     )
     try:
         job = await jobs.enqueue(
@@ -60,6 +65,30 @@ async def start_analysis(
         )
         raise
     return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
+
+
+@router.post("/analyze/extract", response_model=CaseSnapshot)
+@limiter.limit("10/minute")
+async def extract_case(
+    request: Request,
+    workspace_id: str,
+    body: CaseExtractIn,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> CaseSnapshot:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    provider, model = await analysis_service.resolve_inference_choice(
+        db, workspace_id=workspace_id, provider=body.provider, model=body.model
+    )
+    text = body.message
+    if get_settings().phi_redaction_enabled:
+        text, _ = phi.redact(text)
+    inference = get_inference_service()
+    backend = analysis_service.LlmOnlyBackend(inference, provider, model)
+    return await extract_case_snapshot(text, backend)
 
 
 @router.get("/analyze/{run_id}", response_model=RunOut)

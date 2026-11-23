@@ -1,0 +1,59 @@
+{
+  "description": "Case-based gold set. These vignettes test case understanding, facet planning, evidence sufficiency, structured answers and citation provenance. They are intentionally harder than single-question keyword cases.",
+  "cases": [
+    {
+      "id": "art-deferral-four-patients",
+      "question": "Four ART-naive adults with advanced HIV disease are hospitalized and started on targeted therapy for newly diagnosed opportunistic infections. Patient 1 has confirmed TB meningitis. Patient 2 has confirmed cryptococcal meningitis. Patient 3 has severe bacterial pneumonia with no central nervous system infection. Patient 4 is asymptomatic with a CD4 count of 45 cells/mm3. For which patient should antiretroviral therapy initiation be deferred for at least four weeks rather than started within the first two weeks?",
+      "must_include_problems": ["hiv"],
+      "must_include_answer": ["tb meningitis", "cryptococcal"],
+      "expect_answer": true,
+      "expectedPatients": 4,
+      "minCoveredProblems": 1,
+      "requireIndexedCitations": true,
+      "tags": ["case", "hiv", "multi-patient"]
+    },
+    {
+      "id": "crypto-induction",
+      "question": "An adult patient with confirmed HIV-associated cryptococcal meningitis is admitted to a hospital with access to all first-line antifungal medicines. Which induction regimen and baseline toxicity-prevention protocol should be prescribed?",
+      "must_include_problems": ["cryptococcal"],
+      "must_include_answer": ["amphotericin", "flucytosine"],
+      "must_not_include_answer": ["no relevant guideline passage"],
+      "expect_answer": true,
+      "expectedPatients": 1,
+      "minCoveredProblems": 1,
+      "requireIndexedCitations": true,
+      "tags": ["case", "hiv", "treatment"]
+    },
+    {
+      "id": "crypto-sixth-nerve-palsy",
+      "question": "A 29-year-old ART-naive woman with a CD4 count of 48 cells/mm3 presents with severe headache, photophobia, neck stiffness, and an isolated unilateral sixth cranial nerve palsy, with no other focal neurological deficits, seizures, or coagulopathy. Rapid lateral flow assays and lumbar puncture equipment are available. What is the most appropriate immediate action?",
+      "must_include_problems": ["cryptococcal"],
+      "must_include_answer": ["cryptococcal"],
+      "expect_answer": true,
+      "expectedPatients": 1,
+      "minCoveredProblems": 1,
+      "requireIndexedCitations": true,
+      "tags": ["case", "hiv", "diagnosis"]
+    },
+    {
+      "id": "pediatric-hiv-no-cd4",
+      "question": "A 4-year-old child newly diagnosed with HIV presents to a primary care clinic with poor weight gain and a persistent cough, without signs of meningitis. No CD4 testing is available on site. Which combination of interventions aligns with the WHO package of care for this child?",
+      "must_include_problems": ["hiv"],
+      "must_include_answer": ["prophylaxis"],
+      "expect_answer": true,
+      "expectedPatients": 1,
+      "minCoveredProblems": 1,
+      "requireIndexedCitations": true,
+      "tags": ["case", "hiv", "pediatric"]
+    },
+    {
+      "id": "not-covered-stroke-aspirin",
+      "question": "What aspirin dose is recommended for secondary prevention after ischemic stroke?",
+      "must_include_problems": [],
+      "expect_answer": false,
+      "expectedPatients": 0,
+      "requireIndexedCitations": false,
+      "tags": ["not-covered"]
+    }
+  ]
+}

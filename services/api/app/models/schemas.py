@@ -6,6 +6,8 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.rag.case_snapshot import CaseSnapshot
+
 T = TypeVar("T")
 
 
@@ -134,7 +136,7 @@ class ChunkStatsOut(APIModel):
 
 class ChunkingPlan(APIModel):
     strategy: Literal["page_bounded", "section_aware", "table_aware"] = "page_bounded"
-    maxTokens: int = Field(default=400, ge=100, le=500)
+    maxTokens: int = Field(default=500, ge=100, le=500)
     minTokens: int = Field(default=80, ge=0, le=300)
     overlapTokens: int = Field(default=0, ge=0, le=300)
     preserveTables: bool = True
@@ -401,6 +403,13 @@ class InferenceHealthOut(APIModel):
 class AnalyzeIn(APIModel):
     message: str = Field(min_length=1)
     includeDraft: bool | None = None
+    provider: ProviderName | None = None
+    model: str | None = None
+    caseSnapshot: CaseSnapshot | None = None
+
+
+class CaseExtractIn(APIModel):
+    message: str = Field(min_length=1)
     provider: ProviderName | None = None
     model: str | None = None
 
