@@ -125,10 +125,51 @@ class ChunkStatsOut(APIModel):
     pending: int = 0
     accepted: int = 0
     rejected: int = 0
+    deleted: int = 0
     indexed: int = 0
     acceptedIndexed: int = 0
     acceptedNotIndexed: int = 0
     failed: int = 0
+
+
+class ChunkingPlan(APIModel):
+    strategy: Literal["page_bounded", "section_aware", "table_aware"] = "page_bounded"
+    maxTokens: int = Field(default=400, ge=100, le=500)
+    minTokens: int = Field(default=80, ge=0, le=300)
+    overlapTokens: int = Field(default=0, ge=0, le=300)
+    preserveTables: bool = True
+    excludePages: list[int] = Field(default_factory=list)
+    detectHeadings: bool = True
+    notes: str = ""
+
+
+class DocumentProfileOut(APIModel):
+    documentId: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    samplePages: list[int] = Field(default_factory=list)
+    plan: ChunkingPlan
+    planSource: str = "fallback"
+    model: str | None = None
+    confidence: float | None = None
+    risks: list[str] = Field(default_factory=list)
+    llmMeta: dict[str, Any] = Field(default_factory=dict)
+    createdAt: datetime | None = None
+
+
+class ChunkQAIssue(APIModel):
+    type: str
+    chunkIds: list[str] = Field(default_factory=list)
+    suggestion: str = ""
+    reason: str = ""
+
+
+class ChunkQAOut(APIModel):
+    summary: dict[str, Any] = Field(default_factory=dict)
+    issues: list[ChunkQAIssue] = Field(default_factory=list)
+    model: str | None = None
+    confidence: float | None = None
+    source: str | None = None
+    generatedAt: datetime | None = None
 
 
 class DocumentOut(APIModel):
@@ -144,6 +185,8 @@ class DocumentOut(APIModel):
     guidelineStatus: GuidelineStatus = "final"
     activeJob: JobSummaryOut | None = None
     chunkStats: ChunkStatsOut | None = None
+    hasPlan: bool = False
+    planSource: str | None = None
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
 

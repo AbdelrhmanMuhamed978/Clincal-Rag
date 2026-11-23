@@ -10,7 +10,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.core.errors import AppError, NotFound
 from app.core.logging import get_logger
 from app.repositories import content
-from app.services import chunking, files, indexing
+from app.services import chunk_qa, chunking, document_profile, files, indexing
 from app.services.inference import InferenceService
 
 log = get_logger(__name__)
@@ -28,6 +28,7 @@ async def parse_document(
     db: AsyncDatabase,
     *,
     document_id: str,
+    inference: InferenceService | None = None,
     progress: Progress | None = None,
 ) -> dict[str, int]:
     document = await _document_or_404(db, document_id)
@@ -40,30 +41,56 @@ async def parse_document(
         pdf = pymupdf.open(stream=data, filetype="pdf")
         page_count = pdf.page_count
         pages: list[dict[str, Any]] = []
-        for index in range(page_count):
-            page = pdf.load_page(index)
-            text = (page.get_text("text") or "").strip()
-            if text:
-                pages.append({"page": index + 1, "text": text})
-        pdf.close()
+        plan: dict[str, Any] | None = None
+        try:
+            for index in range(page_count):
+                page = pdf.load_page(index)
+                text = (page.get_text("text") or "").strip()
+                if text:
+                    pages.append({"page": index + 1, "text": text})
 
-        if not pages:
-            raise AppError("No selectable text was found in the PDF")
+            if not pages:
+                raise AppError("No selectable text was found in the PDF")
 
-        await content.replace_pages(
-            db,
-            workspace_id=document["workspaceId"],
-            document_id=document_id,
-            pages=pages,
-        )
+            await content.replace_pages(
+                db,
+                workspace_id=document["workspaceId"],
+                document_id=document_id,
+                pages=pages,
+            )
+            if progress:
+                await progress(40, f"Extracted {len(pages)} pages")
+                await progress(45, "Profiling document and planning chunking")
+
+            if inference is not None:
+                try:
+                    profile = await document_profile.profile_document(
+                        db,
+                        document=document,
+                        pdf=pdf,
+                        pages=pages,
+                        inference=inference,
+                    )
+                    plan = profile["plan"]
+                    document["planSource"] = profile["planSource"]
+                except Exception:
+                    log.exception(
+                        "document_profile_unexpected_failure",
+                        document_id=document_id,
+                    )
+                    plan = None
+        finally:
+            pdf.close()
+
         await content.set_document_status(
             db, document_id, "chunking", pageCount=page_count
         )
-        if progress:
-            await progress(40, f"Extracted {len(pages)} pages")
-
         await chunking.chunk_document(
-            db, document=document, pages=pages, progress=progress
+            db,
+            document=document,
+            pages=pages,
+            plan=plan,
+            progress=progress,
         )
         await content.set_document_status(db, document_id, "review")
         return {"pages": len(pages), "pageCount": page_count}
@@ -71,6 +98,51 @@ async def parse_document(
         await content.set_document_status(db, document_id, "failed")
         log.exception("document_parse_failed", document_id=document_id)
         raise
+
+
+async def profile_only(
+    db: AsyncDatabase,
+    *,
+    document_id: str,
+    inference: InferenceService,
+    progress: Progress | None = None,
+) -> dict[str, Any]:
+    document = await _document_or_404(db, document_id)
+    pages = await content.list_pages(db, document["workspaceId"], document_id)
+    if not pages:
+        raise AppError("Parse the document before profiling it")
+    if progress:
+        await progress(15, "Reading PDF")
+    data = await files.read_bytes(document["storageKey"])
+    pdf = pymupdf.open(stream=data, filetype="pdf")
+    try:
+        if progress:
+            await progress(35, "Sampling pages and planning chunking")
+        return await document_profile.profile_document(
+            db,
+            document=document,
+            pdf=pdf,
+            pages=pages,
+            inference=inference,
+        )
+    finally:
+        pdf.close()
+
+
+async def chunk_qa_only(
+    db: AsyncDatabase,
+    *,
+    document_id: str,
+    inference: InferenceService,
+    progress: Progress | None = None,
+) -> dict[str, Any]:
+    document = await _document_or_404(db, document_id)
+    return await chunk_qa.qa_document(
+        db,
+        document=document,
+        inference=inference,
+        progress=progress,
+    )
 
 
 async def chunk_only(
@@ -84,7 +156,11 @@ async def chunk_only(
     try:
         pages = await content.list_pages(db, document["workspaceId"], document_id)
         count = await chunking.chunk_document(
-            db, document=document, pages=pages, progress=progress
+            db,
+            document=document,
+            pages=pages,
+            plan=document.get("chunkingPlan"),
+            progress=progress,
         )
         await content.set_document_status(db, document_id, "review")
         return count

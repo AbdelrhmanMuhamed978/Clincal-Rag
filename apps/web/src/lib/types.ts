@@ -38,10 +38,63 @@ export interface ChunkStats {
   pending: number;
   accepted: number;
   rejected: number;
+  deleted: number;
   indexed: number;
   acceptedIndexed: number;
   acceptedNotIndexed: number;
   failed: number;
+}
+
+export interface ChunkingPlan {
+  strategy: "page_bounded" | "section_aware" | "table_aware";
+  maxTokens: number;
+  minTokens: number;
+  overlapTokens: number;
+  preserveTables: boolean;
+  excludePages: number[];
+  detectHeadings: boolean;
+  notes: string;
+}
+
+export interface DocumentProfile {
+  documentId: string;
+  metadata: {
+    title?: string;
+    author?: string;
+    subject?: string;
+    pageCount?: number;
+    textPageCount?: number;
+    emptyPages?: number[];
+    layout?: string;
+    hasTables?: boolean;
+    tocEntries?: number;
+    toc?: Array<{ level: number; title: string; page: number }>;
+    suggested?: { title?: string; society?: string; year?: number };
+  };
+  samplePages: number[];
+  plan: ChunkingPlan;
+  planSource: string;
+  model?: string | null;
+  confidence?: number | null;
+  risks: string[];
+  llmMeta: Record<string, unknown>;
+  createdAt?: string;
+}
+
+export interface ChunkQAIssue {
+  type: string;
+  chunkIds: string[];
+  suggestion: string;
+  reason: string;
+}
+
+export interface ChunkQA {
+  summary: Record<string, number | string>;
+  issues: ChunkQAIssue[];
+  model?: string | null;
+  confidence?: number | null;
+  source?: string | null;
+  generatedAt?: string;
 }
 
 export interface DocumentItem {
@@ -57,6 +110,8 @@ export interface DocumentItem {
   guidelineStatus: GuidelineStatus;
   activeJob?: Job | null;
   chunkStats?: ChunkStats | null;
+  hasPlan?: boolean;
+  planSource?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }

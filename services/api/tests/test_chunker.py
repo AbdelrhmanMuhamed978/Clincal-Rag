@@ -55,6 +55,30 @@ def test_heading_is_attached_to_content_not_emitted_alone():
     assert chunks[0]["text"] != "Septic Shock"
 
 
+def test_plan_merges_heading_only_chunks_and_excludes_pages():
+    pages = [
+        {
+            "page": 1,
+            "text": "Contact\nWorld Health Organization\n"
+            "1. Recommendations\nCD4 testing is recommended as the preferred method "
+            "to identify advanced HIV disease in people living with HIV.",
+        },
+        {
+            "page": 2,
+            "text": "References\nA reference list that should be excluded.",
+        },
+    ]
+    chunks = chunker.chunk_pages(
+        pages,
+        max_tokens=200,
+        plan={"minTokens": 80, "excludePages": [2]},
+    )
+    assert chunks
+    assert all(chunk["page"] == 1 for chunk in chunks)
+    assert all(chunk["verbatim"] for chunk in chunks)
+    assert not any(chunk["text"].strip() == "Contact" for chunk in chunks)
+
+
 def test_long_sentence_like_line_is_not_a_heading():
     pages = [
         {

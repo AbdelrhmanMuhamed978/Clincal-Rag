@@ -7,8 +7,10 @@ from app.core.config import get_settings
 from app.workers.tasks import (
     analyze_run_task,
     chunk_document_task,
+    chunk_qa_task,
     index_document_task,
     parse_document_task,
+    profile_document_task,
     shutdown,
     startup,
 )
@@ -19,7 +21,9 @@ _settings = get_settings()
 class WorkerSettings:
     functions = [
         parse_document_task,
+        profile_document_task,
         chunk_document_task,
+        chunk_qa_task,
         index_document_task,
         analyze_run_task,
     ]

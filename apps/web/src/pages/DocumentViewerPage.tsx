@@ -1,16 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, Eye, Layers } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Layers,
+  Merge,
+} from "lucide-react";
 import { get } from "@/lib/api";
 import type { Chunk, ChunkHighlight, DocumentItem, DocumentPage, PageResult } from "@/lib/types";
 import { PageHeader } from "@/components/PageHeader";
+import { ChunkActions } from "@/components/ChunkActions";
 import { PdfViewer } from "@/components/PdfViewer";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/feedback";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { useChunkActions } from "@/lib/useChunkActions";
 import { cn } from "@/lib/utils";
 
 function escapeRegExp(value: string): string {
@@ -45,6 +55,13 @@ export function DocumentViewerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [panel, setPanel] = useState("parsed");
   const [pageJump, setPageJump] = useState("1");
+  const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const chunkActions = useChunkActions(workspaceId, documentId, () => {
+    setSelectedChunkIds([]);
+    setEditingId(null);
+  });
 
   const documentQuery = useQuery<DocumentItem>({
     queryKey: ["document", workspaceId, documentId],
@@ -56,6 +73,12 @@ export function DocumentViewerPage() {
   const requested = Number.parseInt(searchParams.get("page") || "1", 10);
   const page = Math.min(Math.max(Number.isFinite(requested) ? requested : 1, 1), pageCount);
   const selectedChunkId = searchParams.get("chunk");
+  const busy =
+    Boolean(
+      document?.activeJob &&
+        (document.activeJob.status === "queued" ||
+          document.activeJob.status === "running"),
+    ) || ["parsing", "chunking", "indexing"].includes(document?.status || "");
 
   useEffect(() => {
     setPageJump(String(page));
@@ -109,7 +132,27 @@ export function DocumentViewerPage() {
     next.set("page", String(chunk.page));
     next.set("chunk", chunk.id);
     setSearchParams(next);
-    setPanel("parsed");
+  }
+
+  function clearSelectedChunk() {
+    const next = new URLSearchParams(searchParams);
+    next.delete("chunk");
+    setSearchParams(next);
+  }
+
+  function toggleChunk(id: string) {
+    setSelectedChunkIds((current) =>
+      current.includes(id)
+        ? current.filter((value) => value !== id)
+        : [...current, id],
+    );
+  }
+
+  function mergeSelected() {
+    if (selectedChunkIds.length < 2) return;
+    chunkActions.merge.mutate(selectedChunkIds, {
+      onSuccess: clearSelectedChunk,
+    });
   }
 
   return (
@@ -204,6 +247,94 @@ export function DocumentViewerPage() {
             </Tabs>
           </CardHeader>
           <CardContent>
+            {selectedChunk && (
+              <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <Badge tone="neutral">
+                    Selected chunk p.{selectedChunk.page}
+                  </Badge>
+                  <span className="text-[11px] text-slate-500">
+                    {selectedChunk.status} · {selectedChunk.indexStatus}
+                  </span>
+                </div>
+                <ChunkActions
+                  busy={busy}
+                  status={selectedChunk.status}
+                  onAccept={() =>
+                    chunkActions.review.mutate({
+                      id: selectedChunk.id,
+                      status: "accepted",
+                    })
+                  }
+                  onReject={() =>
+                    chunkActions.review.mutate({
+                      id: selectedChunk.id,
+                      status: "rejected",
+                    })
+                  }
+                  onReset={() =>
+                    chunkActions.review.mutate({
+                      id: selectedChunk.id,
+                      status: "pending",
+                    })
+                  }
+                  onEdit={() => {
+                    setEditingId(selectedChunk.id);
+                    setEditText(selectedChunk.text);
+                  }}
+                  onDelete={
+                    selectedChunk.status === "deleted"
+                      ? undefined
+                      : () => {
+                          if (
+                            window.confirm(
+                              "Archive this chunk? It will be excluded from retrieval until restored.",
+                            )
+                          ) {
+                            chunkActions.remove.mutate(selectedChunk.id, {
+                              onSuccess: clearSelectedChunk,
+                            });
+                          }
+                        }
+                  }
+                />
+                {editingId === selectedChunk.id && (
+                  <div className="mt-2 space-y-2">
+                    <Textarea
+                      value={editText}
+                      onChange={(event) => setEditText(event.target.value)}
+                      rows={6}
+                      className="font-mono text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          chunkActions.saveText.mutate({
+                            id: selectedChunk.id,
+                            text: editText,
+                          })
+                        }
+                        disabled={
+                          !editText.trim() ||
+                          busy ||
+                          chunkActions.saveText.isPending
+                        }
+                      >
+                        Save text
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setEditingId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {panel === "parsed" ? (
               pageQuery.isLoading ? (
                 <div className="flex items-center gap-2 text-sm text-slate-500">
@@ -222,30 +353,57 @@ export function DocumentViewerPage() {
               <p className="text-sm text-slate-500">No chunks on this page.</p>
             ) : (
               <div className="max-h-[72vh] space-y-2 overflow-auto pr-1">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500">
+                    {selectedChunkIds.length} selected for merge
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={mergeSelected}
+                    disabled={selectedChunkIds.length < 2 || busy}
+                  >
+                    <Merge className="h-3.5 w-3.5" /> Merge selected
+                  </Button>
+                </div>
                 {chunks.map((chunk) => (
-                  <button
+                  <div
                     key={chunk.id}
-                    onClick={() => selectChunk(chunk)}
                     className={cn(
-                      "w-full rounded-lg border p-3 text-left transition-colors",
+                      "rounded-lg border p-3 transition-colors",
                       selectedChunkId === chunk.id
                         ? "border-amber-400 bg-amber-50"
-                        : "border-slate-200 bg-white hover:bg-slate-50",
+                        : "border-slate-200 bg-white",
                     )}
                   >
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <StatusBadge status={chunk.status} />
-                      <StatusBadge status={chunk.indexStatus} />
-                      {chunk.section && (
-                        <Badge tone="neutral" className="max-w-48 truncate">
-                          {chunk.section}
-                        </Badge>
-                      )}
+                    <div className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedChunkIds.includes(chunk.id)}
+                        onChange={() => toggleChunk(chunk.id)}
+                        disabled={busy}
+                        aria-label="Select chunk for merge"
+                        className="mt-1"
+                      />
+                      <button
+                        onClick={() => selectChunk(chunk)}
+                        className="flex-1 text-left"
+                      >
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <StatusBadge status={chunk.status} />
+                          <StatusBadge status={chunk.indexStatus} />
+                          {chunk.section && (
+                            <Badge tone="neutral" className="max-w-48 truncate">
+                              {chunk.section}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="line-clamp-4 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-700">
+                          {chunk.text}
+                        </p>
+                      </button>
                     </div>
-                    <p className="line-clamp-4 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-700">
-                      {chunk.text}
-                    </p>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}

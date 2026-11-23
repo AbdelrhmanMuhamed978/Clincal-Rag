@@ -76,25 +76,84 @@ def _merge_sections(block: str, previous: str | None) -> tuple[str, str | None]:
     return block, previous
 
 
-def _word_windows(text: str, max_tokens: int) -> list[str]:
+def _word_windows(
+    text: str, max_tokens: int, overlap_tokens: int = 0
+) -> list[str]:
     words = text.split()
     per_window = max(1, int(max_tokens * WORDS_PER_TOKEN))
-    return [" ".join(words[i : i + per_window]) for i in range(0, len(words), per_window)]
+    overlap_words = max(
+        0, min(int(overlap_tokens * WORDS_PER_TOKEN), per_window - 1)
+    )
+    step = max(1, per_window - overlap_words)
+    windows: list[str] = []
+    for start in range(0, len(words), step):
+        part = words[start : start + per_window]
+        if not part:
+            break
+        windows.append(" ".join(part))
+        if start + per_window >= len(words):
+            break
+    return windows
 
 
-def split_page(page_text: str, max_tokens: int = MAX_TOKENS_DEFAULT) -> list[dict[str, Any]]:
+def _merge_small_chunks(
+    chunks: list[dict[str, Any]], min_tokens: int, max_tokens: int
+) -> list[dict[str, Any]]:
+    """Merge heading-only and tiny adjacent chunks before embedding."""
+    if min_tokens <= 0:
+        return [dict(chunk) for chunk in chunks]
+    merged: list[dict[str, Any]] = []
+    for chunk in chunks:
+        if not merged:
+            merged.append(dict(chunk))
+            continue
+        previous = merged[-1]
+        previous_tokens = _tok(previous["text"])
+        current_tokens = _tok(chunk["text"])
+        heading_only = (
+            len(previous["text"].strip()) < 80
+            and is_heading(previous["text"])
+        )
+        if (
+            previous_tokens < min_tokens
+            or current_tokens < min_tokens
+            or heading_only
+        ) and (
+            previous_tokens + current_tokens <= max_tokens or heading_only
+        ):
+            previous["text"] = (
+                previous["text"].rstrip() + "\n" + chunk["text"].lstrip()
+            )
+            if not previous.get("section") and chunk.get("section"):
+                previous["section"] = chunk["section"]
+            continue
+        merged.append(dict(chunk))
+    return merged
+
+
+def split_page(
+    page_text: str,
+    max_tokens: int = MAX_TOKENS_DEFAULT,
+    *,
+    min_tokens: int = 80,
+    detect_headings: bool = True,
+    overlap_tokens: int = 0,
+) -> list[dict[str, Any]]:
     """Split one page into deterministic chunks with a section label."""
     lines = page_text.splitlines()
-    blocks: list[str] = []
-    current: list[str] = []
-    for line in lines:
-        if is_heading(line) and current:
+    if detect_headings:
+        blocks: list[str] = []
+        current: list[str] = []
+        for line in lines:
+            if is_heading(line) and current:
+                blocks.append("\n".join(current).strip())
+                current = [line]
+            else:
+                current.append(line)
+        if current:
             blocks.append("\n".join(current).strip())
-            current = [line]
-        else:
-            current.append(line)
-    if current:
-        blocks.append("\n".join(current).strip())
+    else:
+        blocks = [page_text.strip()] if page_text.strip() else []
     blocks = [b for b in blocks if b]
 
     out: list[dict[str, Any]] = []
@@ -114,24 +173,44 @@ def split_page(page_text: str, max_tokens: int = MAX_TOKENS_DEFAULT) -> list[dic
         if buffer:
             joined = " ".join(buffer)
             if _tok(joined) > max_tokens:
-                for window in _word_windows(joined, max_tokens):
+                for window in _word_windows(joined, max_tokens, overlap_tokens):
                     out.append({"text": window, "section": section})
             else:
                 out.append({"text": joined, "section": section})
-    return out
+    return _merge_small_chunks(out, min_tokens, max_tokens)
 
 
 def chunk_pages(
     pages: list[dict[str, Any]],
     max_tokens: int = MAX_TOKENS_DEFAULT,
+    plan: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Create chunks from [{page, text}] and validate each against its page."""
+    plan = plan or {}
+    excluded = {
+        int(value)
+        for value in (plan.get("excludePages") or [])
+        if int(value) > 0
+    }
+    detect_headings = bool(plan.get("detectHeadings", True))
+    overlap_tokens = int(plan.get("overlapTokens") or 0)
+    min_value = plan.get("minTokens", 80)
+    min_tokens = int(min_value) if min_value is not None else 80
+    strategy = str(plan.get("strategy") or "page_bounded")
     chunks: list[dict[str, Any]] = []
     index = 0
     for page in pages:
         page_number = int(page["page"])
+        if page_number in excluded:
+            continue
         page_text = page.get("text", "")
-        for part in split_page(page_text, max_tokens=max_tokens):
+        for part in split_page(
+            page_text,
+            max_tokens=max_tokens,
+            min_tokens=min_tokens,
+            detect_headings=detect_headings,
+            overlap_tokens=overlap_tokens,
+        ):
             text = part["text"].strip()
             if not text:
                 continue
@@ -143,6 +222,7 @@ def chunk_pages(
                     "chunkIndex": index,
                     "verbatim": is_verbatim(text, page_text),
                     "contentHash": content_hash(text),
+                    "planStrategy": strategy,
                 }
             )
             index += 1

@@ -102,6 +102,28 @@ async def review_chunk(
     return ChunkOut(**chunk_out(updated))
 
 
+@router.delete("/{chunk_id}", response_model=MessageOut)
+async def delete_chunk(
+    workspace_id: str,
+    chunk_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> MessageOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    chunk = await content.get_chunk(db, workspace_id, chunk_id)
+    if not chunk:
+        raise NotFound("Chunk not found")
+    deleted = await content.soft_delete_chunk(
+        db, workspace_id, chunk_id, str(user["_id"])
+    )
+    if not deleted:
+        raise NotFound("Chunk not found")
+    return MessageOut(message="Chunk archived")
+
+
 @router.post("/bulk-accept", response_model=MessageOut)
 async def bulk_accept(
     workspace_id: str,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -12,8 +13,11 @@ from app.core.deps import ensure_verified, get_current_user, require_workspace_a
 from app.core.errors import AppError, NotFound
 from app.db.mongo import get_db
 from app.models.schemas import (
+    ChunkingPlan,
+    ChunkQAOut,
     ChunkStatsOut,
     DocumentOut,
+    DocumentProfileOut,
     DocumentUpdate,
     JobRefOut,
     MessageOut,
@@ -51,6 +55,8 @@ async def _document_payloads(
         job = jobs.get(document["_id"])
         payload["activeJob"] = _job_summary(job) if job else None
         payload["chunkStats"] = stats.get(document["_id"]) or ChunkStatsOut().model_dump()
+        payload["hasPlan"] = bool(document.get("chunkingPlan"))
+        payload["planSource"] = document.get("planSource")
         items.append(DocumentOut(**payload))
     return items
 
@@ -212,6 +218,119 @@ async def get_page(
     if not page_doc:
         raise NotFound("Page not found")
     return PageOut(**page_out(page_doc))
+
+
+@router.get("/{document_id}/profile", response_model=DocumentProfileOut)
+async def get_document_profile(
+    workspace_id: str,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> DocumentProfileOut:
+    await require_workspace_access(db, workspace_id, user)
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document or not document.get("documentProfile"):
+        raise NotFound("Document profile not found")
+    return DocumentProfileOut(**document["documentProfile"])
+
+
+@router.post("/{document_id}/profile", response_model=JobRefOut, status_code=202)
+async def profile_document(
+    workspace_id: str,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> JobRefOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    return await _enqueue_document_job(
+        db,
+        workspace_id=workspace_id,
+        document_id=document_id,
+        job_type="profile",
+        function="profile_document_task",
+    )
+
+
+@router.patch("/{document_id}/chunking-plan", response_model=DocumentProfileOut)
+async def update_chunking_plan(
+    workspace_id: str,
+    document_id: str,
+    body: ChunkingPlan,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> DocumentProfileOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    profile = document.get("documentProfile") or {
+        "documentId": document_id,
+        "metadata": {},
+        "samplePages": [],
+        "plan": body.model_dump(),
+        "planSource": "manual",
+        "model": None,
+        "confidence": None,
+        "risks": [],
+        "llmMeta": {},
+        "createdAt": datetime.now(UTC),
+    }
+    profile["plan"] = body.model_dump()
+    profile["planSource"] = "manual"
+    await content.set_document_profile(
+        db,
+        document_id,
+        profile=profile,
+        plan=body.model_dump(),
+        source="manual",
+    )
+    return DocumentProfileOut(**profile)
+
+
+@router.get("/{document_id}/chunk-qa", response_model=ChunkQAOut)
+async def get_chunk_qa(
+    workspace_id: str,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> ChunkQAOut:
+    await require_workspace_access(db, workspace_id, user)
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document or not document.get("chunkQA"):
+        raise NotFound("Chunk QA has not been run")
+    return ChunkQAOut(**document["chunkQA"])
+
+
+@router.post("/{document_id}/chunk-qa", response_model=JobRefOut, status_code=202)
+async def run_chunk_qa(
+    workspace_id: str,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> JobRefOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    return await _enqueue_document_job(
+        db,
+        workspace_id=workspace_id,
+        document_id=document_id,
+        job_type="chunk_qa",
+        function="chunk_qa_task",
+    )
 
 
 @router.get("/{document_id}/file")

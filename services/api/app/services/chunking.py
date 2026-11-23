@@ -23,6 +23,7 @@ async def chunk_document(
     document: dict[str, Any],
     pages: list[dict[str, Any]],
     progress: Progress | None = None,
+    plan: dict[str, Any] | None = None,
 ) -> int:
     settings = get_settings()
     if not pages:
@@ -30,7 +31,11 @@ async def chunk_document(
 
     if progress:
         await progress(10, "Splitting pages into candidate chunks")
-    candidates = chunker.chunk_pages(pages, max_tokens=settings.chunk_max_tokens)
+    plan = plan or {}
+    max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
+    # PubMedBERT and the BGE reranker are both capped at 512 tokens.
+    max_tokens = max(100, min(max_tokens, 500))
+    candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
     accepted = [c for c in candidates if c["verbatim"]]
     if not accepted:
         raise AppError("Chunker produced no verbatim chunks for this document")
@@ -58,7 +63,12 @@ async def chunk_document(
                 "society": document.get("society", ""),
                 "year": document.get("year"),
                 "guidelineStatus": document.get("guidelineStatus", "final"),
-                "metadata": {"verbatim": True, "chunker": "deterministic"},
+                "metadata": {
+                    "verbatim": True,
+                    "chunker": "deterministic",
+                    "planStrategy": plan.get("strategy", "page_bounded"),
+                    "planSource": document.get("planSource"),
+                },
                 "contentHash": chunker.content_hash(text),
                 "embeddingModel": None,
                 "embeddingDim": None,

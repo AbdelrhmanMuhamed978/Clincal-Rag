@@ -9,6 +9,7 @@ import { WorkspacesPage } from "@/pages/WorkspacesPage";
 import { DocumentsPage } from "@/pages/DocumentsPage";
 import { ChunksPage } from "@/pages/ChunksPage";
 import { DocumentViewerPage } from "@/pages/DocumentViewerPage";
+import { DocumentPlanPage } from "@/pages/DocumentPlanPage";
 import { AskPage } from "@/pages/AskPage";
 import { WorkflowPage } from "@/pages/WorkflowPage";
 import { RulesPage } from "@/pages/RulesPage";
@@ -39,6 +40,10 @@ export function App() {
           <Route
             path="/w/:workspaceId/documents/:documentId/view"
             element={<DocumentViewerPage />}
+          />
+          <Route
+            path="/w/:workspaceId/documents/:documentId/plan"
+            element={<DocumentPlanPage />}
           />
           <Route path="/w/:workspaceId/workflow" element={<WorkflowPage />} />
           <Route path="/w/:workspaceId/rules" element={<RulesPage />} />

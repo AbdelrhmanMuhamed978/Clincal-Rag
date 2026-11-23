@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Eye, FileText, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
+import { Eye, FileText, ListChecks, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
 import { del, get, post, postForm } from "@/lib/api";
 import type { DocumentItem, Job, PageResult } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
@@ -256,6 +256,11 @@ export function DocumentsPage() {
                               : ""}
                           </span>
                         )}
+                        {document.planSource && (
+                          <Badge tone={document.planSource === "llm" ? "success" : "neutral"}>
+                            plan: {document.planSource}
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -299,6 +304,11 @@ export function DocumentsPage() {
                       <Button asChild size="sm" variant="outline">
                         <Link to={`/w/${workspaceId}/documents/${document.id}/view`}>
                           <Eye className="h-3.5 w-3.5" /> View source
+                        </Link>
+                      </Button>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/w/${workspaceId}/documents/${document.id}/plan`}>
+                          <ListChecks className="h-3.5 w-3.5" /> Chunking plan
                         </Link>
                       </Button>
                       {(!stats || stats.acceptedNotIndexed > 0) && (

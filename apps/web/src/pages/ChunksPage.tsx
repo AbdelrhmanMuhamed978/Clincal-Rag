@@ -3,20 +3,22 @@ import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  Activity,
   ArrowLeft,
-  Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
   Eye,
+  ListChecks,
   Merge,
-  Pencil,
-  X,
+  Play,
   Zap,
 } from "lucide-react";
-import { get, patch, post } from "@/lib/api";
-import type { Chunk, DocumentItem, DocumentPage, Job, PageResult } from "@/lib/types";
+import { get, post } from "@/lib/api";
+import type { Chunk, ChunkQA, DocumentItem, DocumentPage, PageResult } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
+import { useChunkActions } from "@/lib/useChunkActions";
+import { ChunkActions } from "@/components/ChunkActions";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
@@ -53,7 +55,12 @@ export function ChunksPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [qaJobId, setQaJobId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const chunkActions = useChunkActions(workspaceId, documentId, () => {
+    setSelectedChunkIds([]);
+    setEditingId(null);
+  });
 
   const documentQuery = useQuery<DocumentItem>({
     queryKey: ["document", workspaceId, documentId],
@@ -111,26 +118,39 @@ export function ChunksPage() {
     }
   }, [job.data?.status, job.data?.error, queryClient, workspaceId, documentId]);
 
-  const review = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) =>
-      patch<Chunk>(`/workspaces/${workspaceId}/chunks/${id}`, { status }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
-      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
-    },
-    onError: (err) => setError(err instanceof Error ? err.message : "Review failed"),
+  const qaQuery = useQuery<ChunkQA>({
+    queryKey: ["chunk-qa", workspaceId, documentId],
+    queryFn: () =>
+      get<ChunkQA>(`/workspaces/${workspaceId}/documents/${documentId}/chunk-qa`),
+    enabled: Boolean(workspaceId && documentId),
+    retry: false,
   });
+  const qaJob = useJob(workspaceId, qaJobId);
 
-  const saveText = useMutation({
-    mutationFn: ({ id, text }: { id: string; text: string }) =>
-      patch<Chunk>(`/workspaces/${workspaceId}/chunks/${id}`, { text }),
-    onSuccess: () => {
-      setEditingId(null);
-      queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+  useEffect(() => {
+    if (qaJob.data?.status === "done") {
+      toast.success("Chunk quality review completed");
+      queryClient.invalidateQueries({ queryKey: ["chunk-qa", workspaceId, documentId] });
       queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
-      toast.success("Chunk updated; it must be re-indexed");
-    },
-    onError: (err) => setError(err instanceof Error ? err.message : "Update failed"),
+      setQaJobId(null);
+    }
+    if (qaJob.data?.status === "failed") {
+      toast.error(qaJob.data.error || "Chunk quality review failed");
+      setQaJobId(null);
+    }
+  }, [
+    qaJob.data?.status,
+    qaJob.data?.error,
+    queryClient,
+    workspaceId,
+    documentId,
+  ]);
+
+  const runQa = useMutation({
+    mutationFn: () =>
+      post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/chunk-qa`, {}),
+    onSuccess: (ref) => setQaJobId(ref.jobId),
+    onError: (err) => setError(err instanceof Error ? err.message : "Chunk QA failed"),
   });
 
   const bulkAccept = useMutation({
@@ -142,17 +162,6 @@ export function ChunksPage() {
       toast.success("Pending chunks accepted");
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Bulk accept failed"),
-  });
-
-  const merge = useMutation({
-    mutationFn: () => post(`/workspaces/${workspaceId}/chunks/merge`, { ids: selectedChunkIds }),
-    onSuccess: () => {
-      setSelectedChunkIds([]);
-      queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
-      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
-      toast.success("Chunks merged");
-    },
-    onError: (err) => setError(err instanceof Error ? err.message : "Merge failed"),
   });
 
   const index = useMutation({
@@ -172,6 +181,7 @@ export function ChunksPage() {
     pending: stats?.pending ?? 0,
     accepted: stats?.accepted ?? 0,
     rejected: stats?.rejected ?? 0,
+    deleted: stats?.deleted ?? 0,
     acceptedNotIndexed: stats?.acceptedNotIndexed ?? 0,
   };
   const filteredTotal = chunksQuery.data?.total ?? 0;
@@ -220,6 +230,11 @@ export function ChunksPage() {
                 <Eye className="h-3.5 w-3.5" /> View source
               </Link>
             </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/w/${workspaceId}/documents/${documentId}/plan`}>
+                <ListChecks className="h-3.5 w-3.5" /> Chunking plan
+              </Link>
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -231,8 +246,10 @@ export function ChunksPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => merge.mutate()}
-              disabled={selectedChunkIds.length < 2 || busy || merge.isPending}
+              onClick={() => chunkActions.merge.mutate(selectedChunkIds)}
+              disabled={
+                selectedChunkIds.length < 2 || busy || chunkActions.merge.isPending
+              }
             >
               <Merge className="h-3.5 w-3.5" /> Merge selected ({selectedChunkIds.length})
             </Button>
@@ -285,6 +302,91 @@ export function ChunksPage() {
           </Card>
         ))}
       </div>
+
+      <Card className="mt-4">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Activity className="h-4 w-4 text-slate-400" /> Chunk quality check
+          </CardTitle>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => runQa.mutate()}
+            disabled={busy || runQa.isPending || Boolean(qaJobId)}
+          >
+            {runQa.isPending || qaJobId ? <Spinner /> : <Play className="h-3.5 w-3.5" />}
+            Run QA
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {qaJobId && (
+            <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
+              <div className="flex items-center justify-between text-xs font-medium text-sky-800">
+                <span>{qaJob.data?.message || "Reviewing chunk quality"}</span>
+                <span>{qaJob.data?.progress ?? 0}%</span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
+                <div
+                  className="h-full rounded-full bg-sky-600 transition-all"
+                  style={{ width: `${Math.max(5, qaJob.data?.progress ?? 5)}%` }}
+                />
+              </div>
+            </div>
+          )}
+          {qaQuery.data ? (
+            <div className="space-y-3">
+              <div className="grid gap-3 text-xs sm:grid-cols-4">
+                {[
+                  ["Chunks", qaQuery.data.summary.total],
+                  ["Avg tokens", qaQuery.data.summary.avgTokens],
+                  ["Tiny", qaQuery.data.summary.tinyChunks],
+                  ["Oversized", qaQuery.data.summary.oversizedChunks],
+                ].map(([label, value]) => (
+                  <div key={String(label)} className="rounded-md border border-slate-200 p-2">
+                    <div className="font-semibold uppercase tracking-wide text-slate-400">
+                      {label}
+                    </div>
+                    <div className="mt-0.5 text-base font-semibold text-slate-800">
+                      {String(value ?? 0)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {qaQuery.data.issues.length === 0 ? (
+                <p className="text-sm text-emerald-700">No chunk-quality issues found.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {qaQuery.data.issues.map((issue, index) => (
+                    <li
+                      key={`${issue.type}-${index}`}
+                      className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"
+                    >
+                      <span className="font-semibold uppercase">{issue.type}</span>
+                      {issue.suggestion ? ` · ${issue.suggestion}` : ""}
+                      {issue.chunkIds.length > 0
+                        ? ` · ${issue.chunkIds.length} chunk(s)`
+                        : ""}
+                      <div className="mt-0.5 text-amber-800">{issue.reason}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-[11px] text-slate-400">
+                Source: {qaQuery.data.source || "fallback"}
+                {qaQuery.data.model ? ` · ${qaQuery.data.model}` : ""}
+                {qaQuery.data.confidence != null
+                  ? ` · confidence ${qaQuery.data.confidence.toFixed(2)}`
+                  : ""}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500">
+              Optional LLM review of chunk sizes, heading-only chunks and page
+              coverage. Suggestions never change source text automatically.
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-12">
         <div className="lg:col-span-4">
@@ -380,6 +482,9 @@ export function ChunksPage() {
                 <TabsTrigger value="rejected">
                   Rejected ({counts.rejected.toLocaleString()})
                 </TabsTrigger>
+                <TabsTrigger value="deleted">
+                  Archived ({counts.deleted.toLocaleString()})
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -433,19 +538,6 @@ export function ChunksPage() {
                               <Eye className="h-3.5 w-3.5" /> Locate
                             </Link>
                           </Button>
-                          {!editing && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy}
-                              onClick={() => {
-                                setEditingId(chunk.id);
-                                setEditText(chunk.text);
-                              }}
-                            >
-                              <Pencil className="h-3.5 w-3.5" /> Edit
-                            </Button>
-                          )}
                         </div>
                       </CardHeader>
                       <CardContent>
@@ -460,8 +552,17 @@ export function ChunksPage() {
                             <div className="flex gap-2">
                               <Button
                                 size="sm"
-                                onClick={() => saveText.mutate({ id: chunk.id, text: editText })}
-                                disabled={!editText.trim() || saveText.isPending || busy}
+                                onClick={() =>
+                                  chunkActions.saveText.mutate({
+                                    id: chunk.id,
+                                    text: editText,
+                                  })
+                                }
+                                disabled={
+                                  !editText.trim() ||
+                                  chunkActions.saveText.isPending ||
+                                  busy
+                                }
                               >
                                 Save text
                               </Button>
@@ -476,34 +577,46 @@ export function ChunksPage() {
                           </p>
                         )}
                         {!editing && (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() =>
-                                review.mutate({ id: chunk.id, status: "accepted" })
+                          <div className="mt-3">
+                            <ChunkActions
+                              busy={busy}
+                              status={chunk.status}
+                              onAccept={() =>
+                                chunkActions.review.mutate({
+                                  id: chunk.id,
+                                  status: "accepted",
+                                })
                               }
-                              disabled={chunk.status === "accepted" || busy}
-                            >
-                              <Check className="h-3.5 w-3.5" /> Accept
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() =>
-                                review.mutate({ id: chunk.id, status: "rejected" })
+                              onReject={() =>
+                                chunkActions.review.mutate({
+                                  id: chunk.id,
+                                  status: "rejected",
+                                })
                               }
-                              disabled={chunk.status === "rejected" || busy}
-                            >
-                              <X className="h-3.5 w-3.5" /> Reject
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => review.mutate({ id: chunk.id, status: "pending" })}
-                              disabled={busy}
-                            >
-                              Reset
-                            </Button>
+                              onReset={() =>
+                                chunkActions.review.mutate({
+                                  id: chunk.id,
+                                  status: "pending",
+                                })
+                              }
+                              onEdit={() => {
+                                setEditingId(chunk.id);
+                                setEditText(chunk.text);
+                              }}
+                              onDelete={
+                                chunk.status === "deleted"
+                                  ? undefined
+                                  : () => {
+                                      if (
+                                        window.confirm(
+                                          "Archive this chunk? It will be excluded from retrieval until restored.",
+                                        )
+                                      ) {
+                                        chunkActions.remove.mutate(chunk.id);
+                                      }
+                                    }
+                              }
+                            />
                           </div>
                         )}
                       </CardContent>

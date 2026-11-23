@@ -57,6 +57,7 @@ async def parse_document_task(ctx: dict[str, Any], job_id: str) -> None:
         result = await documents.parse_document(
             ctx["db"],
             document_id=document_id,
+            inference=ctx["inference"],
             progress=lambda p, m: _progress(ctx, job_id, p, m),
         )
         await _mark_done(ctx, job_id, result)
@@ -78,6 +79,58 @@ async def chunk_document_task(ctx: dict[str, Any], job_id: str) -> None:
             progress=lambda p, m: _progress(ctx, job_id, p, m),
         )
         await _mark_done(ctx, job_id, {"chunks": count})
+    except Exception as exc:
+        await _mark_failed(ctx, job_id, str(exc))
+        raise
+
+
+async def profile_document_task(ctx: dict[str, Any], job_id: str) -> None:
+    job = await _load_job(ctx, job_id)
+    if not job:
+        return
+    await _mark_running(ctx, job_id)
+    document_id = job["payload"]["documentId"]
+    try:
+        result = await documents.profile_only(
+            ctx["db"],
+            document_id=document_id,
+            inference=ctx["inference"],
+            progress=lambda p, m: _progress(ctx, job_id, p, m),
+        )
+        await _mark_done(
+            ctx,
+            job_id,
+            {
+                "planSource": result.get("planSource"),
+                "samplePages": result.get("samplePages", []),
+            },
+        )
+    except Exception as exc:
+        await _mark_failed(ctx, job_id, str(exc))
+        raise
+
+
+async def chunk_qa_task(ctx: dict[str, Any], job_id: str) -> None:
+    job = await _load_job(ctx, job_id)
+    if not job:
+        return
+    await _mark_running(ctx, job_id)
+    document_id = job["payload"]["documentId"]
+    try:
+        result = await documents.chunk_qa_only(
+            ctx["db"],
+            document_id=document_id,
+            inference=ctx["inference"],
+            progress=lambda p, m: _progress(ctx, job_id, p, m),
+        )
+        await _mark_done(
+            ctx,
+            job_id,
+            {
+                "issues": len(result.get("issues", [])),
+                "source": result.get("source"),
+            },
+        )
     except Exception as exc:
         await _mark_failed(ctx, job_id, str(exc))
         raise

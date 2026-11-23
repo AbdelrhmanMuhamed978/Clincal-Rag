@@ -124,6 +124,37 @@ async def set_document_status(
     await db.documents.update_one({"_id": document_id}, {"$set": fields})
 
 
+async def set_document_profile(
+    db: AsyncDatabase,
+    document_id: str,
+    *,
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    source: str,
+) -> None:
+    await db.documents.update_one(
+        {"_id": document_id},
+        {
+            "$set": {
+                "documentProfile": profile,
+                "chunkingPlan": plan,
+                "planSource": source,
+                "profileUpdatedAt": now(),
+                "updatedAt": now(),
+            }
+        },
+    )
+
+
+async def set_chunk_qa(
+    db: AsyncDatabase, document_id: str, qa: dict[str, Any]
+) -> None:
+    await db.documents.update_one(
+        {"_id": document_id},
+        {"$set": {"chunkQA": qa, "chunkQAUpdatedAt": now(), "updatedAt": now()}},
+    )
+
+
 async def delete_document(db: AsyncDatabase, workspace_id: str, document_id: str) -> None:
     await db.chunks.delete_many({"workspaceId": workspace_id, "documentId": document_id})
     await db.document_pages.delete_many(
@@ -215,6 +246,8 @@ async def list_chunks(
         query["documentId"] = document_id
     if status:
         query["status"] = status
+    else:
+        query["status"] = {"$ne": "deleted"}
     if index_status:
         query["indexStatus"] = index_status
     if page is not None:
@@ -253,10 +286,40 @@ async def update_chunk(
     if text is not None:
         update["$set"]["contentHash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
         update["$set"]["indexStatus"] = "not_indexed"
-        update["$unset"] = {"embedding": "", "indexedAt": ""}
+        update.setdefault("$unset", {}).update({"embedding": "", "indexedAt": ""})
+    new_status = fields.get("status")
+    if new_status and new_status != "accepted":
+        # Rejected, pending or archived chunks must not remain searchable.
+        update["$set"]["indexStatus"] = "not_indexed"
+        update.setdefault("$unset", {}).update({"embedding": "", "indexedAt": ""})
+    if new_status in {"pending", "accepted", "rejected"}:
+        update.setdefault("$unset", {}).update(
+            {"deletedAt": "", "deletedBy": ""}
+        )
     await db.chunks.update_one(
         {"_id": chunk_object_id(chunk_id), "workspaceId": workspace_id}, update
     )
+
+
+async def soft_delete_chunk(
+    db: AsyncDatabase,
+    workspace_id: str,
+    chunk_id: str,
+    deleted_by: str,
+) -> bool:
+    result = await db.chunks.update_one(
+        {"_id": chunk_object_id(chunk_id), "workspaceId": workspace_id},
+        {
+            "$set": {
+                "status": "deleted",
+                "deletedAt": now(),
+                "deletedBy": deleted_by,
+                "indexStatus": "not_indexed",
+            },
+            "$unset": {"embedding": "", "indexedAt": ""},
+        },
+    )
+    return bool(result.modified_count)
 
 
 async def bulk_accept(
@@ -324,7 +387,15 @@ async def merge_chunks(
     await db.chunks.insert_one(merged)
     await db.chunks.update_many(
         {"_id": {"$in": [c["_id"] for c in chunks]}},
-        {"$set": {"status": "rejected", "reviewedAt": now(), "reviewedBy": reviewer_id}},
+        {
+            "$set": {
+                "status": "rejected",
+                "indexStatus": "not_indexed",
+                "reviewedAt": now(),
+                "reviewedBy": reviewer_id,
+            },
+            "$unset": {"embedding": "", "indexedAt": ""},
+        },
     )
     return merged
 
@@ -340,7 +411,16 @@ async def chunk_stats(
         {
             "$group": {
                 "_id": "$documentId",
-                "total": {"$sum": 1},
+                "total": {
+                    "$sum": {
+                        "$cond": [{"$ne": ["$status", "deleted"]}, 1, 0]
+                    }
+                },
+                "deleted": {
+                    "$sum": {
+                        "$cond": [{"$eq": ["$status", "deleted"]}, 1, 0]
+                    }
+                },
                 "pending": {
                     "$sum": {"$cond": [{"$eq": ["$status", "pending"]}, 1, 0]}
                 },
