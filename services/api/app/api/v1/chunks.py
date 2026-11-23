@@ -12,11 +12,13 @@ from app.models.schemas import (
     BulkAcceptIn,
     ChunkOut,
     ChunkUpdate,
+    HighlightOut,
     MergeIn,
     MessageOut,
     Page,
 )
 from app.repositories import content
+from app.services import files, highlights
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/chunks", tags=["chunks"])
 
@@ -26,6 +28,8 @@ async def list_chunks(
     workspace_id: str,
     documentId: str | None = Query(default=None),
     status: str | None = Query(default=None),
+    indexStatus: str | None = Query(default=None),
+    page: int | None = Query(default=None, ge=1),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     user: dict = Depends(get_current_user),
@@ -37,6 +41,8 @@ async def list_chunks(
         workspace_id,
         document_id=documentId,
         status=status,
+        index_status=indexStatus,
+        page=page,
         limit=limit,
         offset=offset,
     )
@@ -46,6 +52,28 @@ async def list_chunks(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/{chunk_id}/highlight", response_model=HighlightOut)
+async def chunk_highlight(
+    workspace_id: str,
+    chunk_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> HighlightOut:
+    await require_workspace_access(db, workspace_id, user)
+    chunk = await content.get_chunk(db, workspace_id, chunk_id)
+    if not chunk:
+        raise NotFound("Chunk not found")
+    document = await content.get_document(db, workspace_id, chunk["documentId"])
+    if not document or not document.get("storageKey"):
+        raise NotFound("Document file not found")
+    payload = highlights.highlight_chunk(
+        files.storage_path(document["storageKey"]),
+        int(chunk["page"]),
+        chunk["text"],
+    )
+    return HighlightOut(**payload)
 
 
 @router.patch("/{chunk_id}", response_model=ChunkOut)

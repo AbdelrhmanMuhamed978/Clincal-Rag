@@ -111,6 +111,26 @@ class MemberUpdate(APIModel):
 GuidelineStatus = Literal["final", "draft"]
 
 
+class JobSummaryOut(APIModel):
+    id: str
+    type: str
+    status: str
+    progress: int = 0
+    message: str | None = None
+    error: str | None = None
+
+
+class ChunkStatsOut(APIModel):
+    total: int = 0
+    pending: int = 0
+    accepted: int = 0
+    rejected: int = 0
+    indexed: int = 0
+    acceptedIndexed: int = 0
+    acceptedNotIndexed: int = 0
+    failed: int = 0
+
+
 class DocumentOut(APIModel):
     id: str
     workspaceId: str
@@ -122,6 +142,8 @@ class DocumentOut(APIModel):
     society: str | None = ""
     year: int | None = None
     guidelineStatus: GuidelineStatus = "final"
+    activeJob: JobSummaryOut | None = None
+    chunkStats: ChunkStatsOut | None = None
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
 
@@ -136,6 +158,20 @@ class PageOut(APIModel):
     id: str
     page: int
     text: str
+
+
+class HighlightRect(APIModel):
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+class HighlightOut(APIModel):
+    page: int
+    width: float
+    height: float
+    rects: list[HighlightRect]
 
 
 class JobRefOut(APIModel):

@@ -102,6 +102,38 @@ async def get_job(
     return await db.jobs.find_one({"_id": job_id, "workspaceId": workspace_id})
 
 
+async def active_jobs_for_documents(
+    db: AsyncDatabase, workspace_id: str, document_ids: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Return the newest queued/running job for each document."""
+    if not document_ids:
+        return {}
+    jobs = (
+        await db.jobs.find(
+            {
+                "workspaceId": workspace_id,
+                "documentId": {"$in": document_ids},
+                "status": {"$in": ["queued", "running"]},
+            }
+        )
+        .sort("createdAt", -1)
+        .to_list(length=None)
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for job in jobs:
+        document_id = job.get("documentId")
+        if document_id and document_id not in result:
+            result[document_id] = job
+    return result
+
+
+async def find_active_document_job(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> dict[str, Any] | None:
+    jobs = await active_jobs_for_documents(db, workspace_id, [document_id])
+    return jobs.get(document_id)
+
+
 async def list_jobs(
     db: AsyncDatabase, workspace_id: str, *, limit: int = 50
 ) -> list[dict[str, Any]]:

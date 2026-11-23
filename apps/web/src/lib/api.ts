@@ -104,3 +104,20 @@ export const del = <T>(path: string) => request<T>(path, { method: "DELETE" });
 
 export const postForm = <T>(path: string, body: FormData) =>
   request<T>(path, { method: "POST", body });
+
+export async function getBlob(path: string, retry = true): Promise<Blob> {
+  const headers = new Headers();
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers,
+    credentials: "include",
+  });
+  if (response.status === 401 && retry) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) return getBlob(path, false);
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, await errorMessage(response));
+  }
+  return response.blob();
+}

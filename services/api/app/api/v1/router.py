@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    admin,
     analyze,
     auth,
     chunks,
@@ -28,4 +29,5 @@ api_router.include_router(rules.router)
 api_router.include_router(tests.router)
 api_router.include_router(inference.router)
 api_router.include_router(analyze.router)
+api_router.include_router(admin.router)
 api_router.include_router(jobs.router)

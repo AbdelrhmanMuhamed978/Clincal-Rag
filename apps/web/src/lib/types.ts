@@ -33,6 +33,17 @@ export interface Member {
   joinedAt?: string | null;
 }
 
+export interface ChunkStats {
+  total: number;
+  pending: number;
+  accepted: number;
+  rejected: number;
+  indexed: number;
+  acceptedIndexed: number;
+  acceptedNotIndexed: number;
+  failed: number;
+}
+
 export interface DocumentItem {
   id: string;
   workspaceId: string;
@@ -44,6 +55,8 @@ export interface DocumentItem {
   society?: string;
   year?: number | null;
   guidelineStatus: GuidelineStatus;
+  activeJob?: Job | null;
+  chunkStats?: ChunkStats | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -151,6 +164,26 @@ export interface Job {
   documentId?: string | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface HighlightRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface ChunkHighlight {
+  page: number;
+  width: number;
+  height: number;
+  rects: HighlightRect[];
+}
+
+export interface PdfFileData {
+  fileName: string;
+  contentType: string;
+  data: string;
 }
 
 export interface Citation {

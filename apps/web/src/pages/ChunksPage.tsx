@@ -2,7 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowLeft, Check, CheckCheck, Merge, Pencil, X, Zap } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Merge,
+  Pencil,
+  X,
+  Zap,
+} from "lucide-react";
 import { get, patch, post } from "@/lib/api";
 import type { Chunk, DocumentItem, DocumentPage, Job, PageResult } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
@@ -19,14 +30,28 @@ interface JobRef {
   jobId: string;
 }
 
+const BUSY_STATUSES = new Set(["parsing", "chunking", "indexing"]);
+
+function isDocumentBusy(document?: DocumentItem): boolean {
+  if (!document) return false;
+  const job = document.activeJob;
+  return (
+    (job != null && (job.status === "queued" || job.status === "running")) ||
+    BUSY_STATUSES.has(document.status)
+  );
+}
+
 export function ChunksPage() {
   const { workspaceId, documentId } = useParams<{ workspaceId: string; documentId: string }>();
   const queryClient = useQueryClient();
-  const [selectedPage, setSelectedPage] = useState<number | null>(null);
+  const [selectedPage, setSelectedPage] = useState(1);
+  const [pageJump, setPageJump] = useState("1");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [chunkOffset, setChunkOffset] = useState(0);
+  const [chunkPageSize, setChunkPageSize] = useState(50);
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -34,22 +59,44 @@ export function ChunksPage() {
     queryKey: ["document", workspaceId, documentId],
     queryFn: () => get<DocumentItem>(`/workspaces/${workspaceId}/documents/${documentId}`),
     enabled: Boolean(workspaceId && documentId),
+    refetchInterval: (query) => (isDocumentBusy(query.state.data) ? 1500 : false),
   });
-  const pagesQuery = useQuery<DocumentPage[]>({
-    queryKey: ["pages", workspaceId, documentId],
-    queryFn: () => get<DocumentPage[]>(`/workspaces/${workspaceId}/documents/${documentId}/pages`),
-    enabled: Boolean(workspaceId && documentId),
+  const document = documentQuery.data;
+  const busy = isDocumentBusy(document);
+  const pageCount = document?.pageCount ?? 0;
+  const currentPage = Math.min(Math.max(selectedPage, 1), Math.max(pageCount, 1));
+
+  useEffect(() => {
+    setPageJump(String(currentPage));
+  }, [currentPage]);
+
+  useEffect(() => {
+    if (pageCount > 0 && selectedPage > pageCount) setSelectedPage(1);
+  }, [pageCount, selectedPage]);
+
+  const pageQuery = useQuery<DocumentPage>({
+    queryKey: ["page", workspaceId, documentId, currentPage],
+    queryFn: () =>
+      get<DocumentPage>(
+        `/workspaces/${workspaceId}/documents/${documentId}/pages/${currentPage}`,
+      ),
+    enabled: Boolean(workspaceId && documentId && pageCount > 0),
   });
+
+  const statusParam =
+    statusFilter === "all" ? "" : `&status=${encodeURIComponent(statusFilter)}`;
   const chunksQuery = useQuery<PageResult<Chunk>>({
-    queryKey: ["chunks", workspaceId, documentId],
+    queryKey: ["chunks", workspaceId, documentId, statusFilter, chunkOffset, chunkPageSize],
     queryFn: () =>
       get<PageResult<Chunk>>(
-        `/workspaces/${workspaceId}/chunks?documentId=${documentId}&limit=500`,
+        `/workspaces/${workspaceId}/chunks?documentId=${documentId}&limit=${chunkPageSize}&offset=${chunkOffset}${statusParam}`,
       ),
     enabled: Boolean(workspaceId && documentId),
   });
 
-  const job = useJob(workspaceId, activeJobId);
+  const effectiveJobId = activeJobId || document?.activeJob?.id || null;
+  const job = useJob(workspaceId, effectiveJobId);
+
   useEffect(() => {
     if (job.data?.status === "done") {
       toast.success("Index job completed");
@@ -59,6 +106,7 @@ export function ChunksPage() {
     }
     if (job.data?.status === "failed") {
       toast.error(job.data.error || "Index job failed");
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
       setActiveJobId(null);
     }
   }, [job.data?.status, job.data?.error, queryClient, workspaceId, documentId]);
@@ -66,7 +114,10 @@ export function ChunksPage() {
   const review = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) =>
       patch<Chunk>(`/workspaces/${workspaceId}/chunks/${id}`, { status }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+    },
     onError: (err) => setError(err instanceof Error ? err.message : "Review failed"),
   });
 
@@ -76,6 +127,7 @@ export function ChunksPage() {
     onSuccess: () => {
       setEditingId(null);
       queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
       toast.success("Chunk updated; it must be re-indexed");
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Update failed"),
@@ -86,6 +138,7 @@ export function ChunksPage() {
       post(`/workspaces/${workspaceId}/chunks/bulk-accept`, { documentId }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
       toast.success("Pending chunks accepted");
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Bulk accept failed"),
@@ -96,6 +149,7 @@ export function ChunksPage() {
     onSuccess: () => {
       setSelectedChunkIds([]);
       queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
       toast.success("Chunks merged");
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Merge failed"),
@@ -104,30 +158,32 @@ export function ChunksPage() {
   const index = useMutation({
     mutationFn: () =>
       post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/index`, {}),
-    onSuccess: (ref) => setActiveJobId(ref.jobId),
+    onSuccess: (ref) => {
+      setActiveJobId(ref.jobId);
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+    },
     onError: (err) => setError(err instanceof Error ? err.message : "Indexing failed"),
   });
 
-  const pages = pagesQuery.data || [];
   const chunks = chunksQuery.data?.items || [];
-  const visibleChunks = useMemo(
-    () => (statusFilter === "all" ? chunks : chunks.filter((c) => c.status === statusFilter)),
-    [chunks, statusFilter],
-  );
-  const pageText = useMemo(() => {
-    const page = pages.find((p) => p.page === selectedPage) || pages[0];
-    return page?.text || "";
-  }, [pages, selectedPage]);
+  const stats = document?.chunkStats;
+  const counts = {
+    total: stats?.total ?? chunksQuery.data?.total ?? 0,
+    pending: stats?.pending ?? 0,
+    accepted: stats?.accepted ?? 0,
+    rejected: stats?.rejected ?? 0,
+    acceptedNotIndexed: stats?.acceptedNotIndexed ?? 0,
+  };
+  const filteredTotal = chunksQuery.data?.total ?? 0;
+  const chunkPageCount = Math.max(1, Math.ceil(filteredTotal / chunkPageSize));
+  const chunkPageIndex = Math.floor(chunkOffset / chunkPageSize) + 1;
 
-  const counts = useMemo(
-    () => ({
-      total: chunks.length,
-      pending: chunks.filter((c) => c.status === "pending").length,
-      accepted: chunks.filter((c) => c.status === "accepted").length,
-      rejected: chunks.filter((c) => c.status === "rejected").length,
-    }),
-    [chunks],
-  );
+  const pageWindow = useMemo(() => {
+    if (!pageCount) return [];
+    const start = Math.max(1, currentPage - 5);
+    const end = Math.min(pageCount, currentPage + 5);
+    return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+  }, [pageCount, currentPage]);
 
   function toggleChunk(id: string) {
     setSelectedChunkIds((current) =>
@@ -135,11 +191,23 @@ export function ChunksPage() {
     );
   }
 
+  function applyPageJump() {
+    const value = Number.parseInt(pageJump, 10);
+    if (!Number.isFinite(value) || pageCount <= 0) return;
+    setSelectedPage(Math.min(Math.max(value, 1), pageCount));
+  }
+
+  const jobMessage =
+    job.data?.message ||
+    document?.activeJob?.message ||
+    (busy ? "Processing document…" : "");
+  const jobProgress = job.data?.progress ?? document?.activeJob?.progress ?? 0;
+
   return (
     <div>
       <PageHeader
         title="Chunk review"
-        description={documentQuery.data?.fileName || "Review the extracted passages before indexing."}
+        description={document?.fileName || "Review the extracted passages before indexing."}
         actions={
           <>
             <Button asChild variant="outline" size="sm">
@@ -147,18 +215,32 @@ export function ChunksPage() {
                 <ArrowLeft className="h-3.5 w-3.5" /> Documents
               </Link>
             </Button>
-            <Button variant="outline" size="sm" onClick={() => bulkAccept.mutate()} disabled={!counts.pending}>
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/w/${workspaceId}/documents/${documentId}/view?page=${currentPage}`}>
+                <Eye className="h-3.5 w-3.5" /> View source
+              </Link>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => bulkAccept.mutate()}
+              disabled={!counts.pending || busy || bulkAccept.isPending}
+            >
               <CheckCheck className="h-3.5 w-3.5" /> Accept all pending
             </Button>
             <Button
               variant="outline"
               size="sm"
               onClick={() => merge.mutate()}
-              disabled={selectedChunkIds.length < 2}
+              disabled={selectedChunkIds.length < 2 || busy || merge.isPending}
             >
               <Merge className="h-3.5 w-3.5" /> Merge selected ({selectedChunkIds.length})
             </Button>
-            <Button size="sm" onClick={() => index.mutate()} disabled={!counts.accepted || index.isPending}>
+            <Button
+              size="sm"
+              onClick={() => index.mutate()}
+              disabled={!counts.acceptedNotIndexed || busy || index.isPending}
+            >
               {index.isPending ? <Spinner /> : <Zap className="h-3.5 w-3.5" />}
               Index accepted
             </Button>
@@ -167,16 +249,18 @@ export function ChunksPage() {
       />
 
       <ErrorText>{error}</ErrorText>
-      {activeJobId && (
+      {(busy || effectiveJobId) && (
         <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
-          <div className="flex items-center justify-between text-xs font-medium text-sky-800">
-            <span>{job.data?.message || "Indexing"} · {job.data?.type || "job"}</span>
-            <span>{job.data?.progress ?? 0}%</span>
+          <div className="flex items-center justify-between gap-3 text-xs font-medium text-sky-800">
+            <span className="truncate">
+              {jobMessage || "Indexing"} · {job.data?.type || document?.activeJob?.type || "job"}
+            </span>
+            <span>{jobProgress}%</span>
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
             <div
               className="h-full rounded-full bg-sky-600 transition-all"
-              style={{ width: `${job.data?.progress ?? 5}%` }}
+              style={{ width: `${Math.max(5, jobProgress)}%` }}
             />
           </div>
         </div>
@@ -191,8 +275,12 @@ export function ChunksPage() {
         ].map(([label, value]) => (
           <Card key={String(label)}>
             <CardContent className="p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</div>
-              <div className="mt-1 text-2xl font-bold text-slate-900">{value}</div>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                {label}
+              </div>
+              <div className="mt-1 text-2xl font-bold text-slate-900">
+                {Number(value).toLocaleString()}
+              </div>
             </CardContent>
           </Card>
         ))}
@@ -202,36 +290,70 @@ export function ChunksPage() {
         <div className="lg:col-span-4">
           <Card className="sticky top-4">
             <CardHeader>
-              <CardTitle>Source pages</CardTitle>
+              <CardTitle>Parsed text</CardTitle>
             </CardHeader>
             <CardContent>
-              {pagesQuery.isLoading ? (
-                <div className="flex items-center gap-2 text-sm text-slate-500">
-                  <Spinner /> Loading pages…
-                </div>
-              ) : pages.length === 0 ? (
+              {pageCount === 0 ? (
                 <p className="text-sm text-slate-500">No pages available yet.</p>
               ) : (
                 <>
-                  <div className="mb-3 flex max-h-32 flex-wrap gap-1 overflow-y-auto">
-                    {pages.map((page) => (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={currentPage <= 1}
+                      onClick={() => setSelectedPage((page) => Math.max(1, page - 1))}
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <input
+                      className="input w-20"
+                      type="number"
+                      min={1}
+                      max={pageCount}
+                      value={pageJump}
+                      onChange={(event) => setPageJump(event.target.value)}
+                      onBlur={applyPageJump}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") applyPageJump();
+                      }}
+                      aria-label="Page number"
+                    />
+                    <span className="text-xs text-slate-500">of {pageCount}</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={currentPage >= pageCount}
+                      onClick={() => setSelectedPage((page) => Math.min(pageCount, page + 1))}
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <div className="mb-3 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                    {pageWindow.map((pageNumber) => (
                       <button
-                        key={page.id}
-                        onClick={() => setSelectedPage(page.page)}
+                        key={pageNumber}
+                        onClick={() => setSelectedPage(pageNumber)}
                         className={cn(
                           "rounded-md border px-2 py-1 text-xs font-medium",
-                          (selectedPage || pages[0]?.page) === page.page
+                          currentPage === pageNumber
                             ? "border-teal-300 bg-teal-50 text-teal-800"
                             : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
                         )}
                       >
-                        p.{page.page}
+                        p.{pageNumber}
                       </button>
                     ))}
                   </div>
-                  <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-700">
-                    {pageText}
-                  </pre>
+                  {pageQuery.isLoading ? (
+                    <div className="flex items-center gap-2 text-sm text-slate-500">
+                      <Spinner /> Loading page…
+                    </div>
+                  ) : (
+                    <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-700">
+                      {pageQuery.data?.text || ""}
+                    </pre>
+                  )}
                 </>
               )}
             </CardContent>
@@ -240,12 +362,24 @@ export function ChunksPage() {
 
         <div className="lg:col-span-8">
           <div className="mb-3 flex items-center justify-between">
-            <Tabs value={statusFilter} onValueChange={setStatusFilter}>
+            <Tabs
+              value={statusFilter}
+              onValueChange={(value) => {
+                setStatusFilter(value);
+                setChunkOffset(0);
+              }}
+            >
               <TabsList>
-                <TabsTrigger value="all">All ({counts.total})</TabsTrigger>
-                <TabsTrigger value="pending">Pending ({counts.pending})</TabsTrigger>
-                <TabsTrigger value="accepted">Accepted ({counts.accepted})</TabsTrigger>
-                <TabsTrigger value="rejected">Rejected ({counts.rejected})</TabsTrigger>
+                <TabsTrigger value="all">All ({counts.total.toLocaleString()})</TabsTrigger>
+                <TabsTrigger value="pending">
+                  Pending ({counts.pending.toLocaleString()})
+                </TabsTrigger>
+                <TabsTrigger value="accepted">
+                  Accepted ({counts.accepted.toLocaleString()})
+                </TabsTrigger>
+                <TabsTrigger value="rejected">
+                  Rejected ({counts.rejected.toLocaleString()})
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -254,114 +388,173 @@ export function ChunksPage() {
             <div className="flex items-center gap-2 text-sm text-slate-500">
               <Spinner /> Loading chunks…
             </div>
-          ) : visibleChunks.length === 0 ? (
+          ) : chunks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 p-8 text-center text-sm text-slate-500">
               No chunks in this view.
             </div>
           ) : (
-            <div className="space-y-3">
-              {visibleChunks.map((chunk) => {
-                const editing = editingId === chunk.id;
-                return (
-                  <Card key={chunk.id}>
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={selectedChunkIds.includes(chunk.id)}
-                          onChange={() => toggleChunk(chunk.id)}
-                          aria-label="Select chunk for merge"
-                        />
-                        <button
-                          className="text-xs font-semibold text-teal-700 hover:underline"
-                          onClick={() => setSelectedPage(chunk.page)}
-                        >
-                          p.{chunk.page}
-                        </button>
-                        <StatusBadge status={chunk.status} />
-                        <StatusBadge status={chunk.indexStatus} />
-                        {chunk.section && (
-                          <Badge tone="neutral" className="max-w-56 truncate">
-                            {chunk.section}
-                          </Badge>
-                        )}
-                        <Badge tone={chunk.guidelineStatus === "draft" ? "draft" : "success"}>
-                          {chunk.guidelineStatus}
-                        </Badge>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {!editing && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setEditingId(chunk.id);
-                              setEditText(chunk.text);
-                            }}
-                          >
-                            <Pencil className="h-3.5 w-3.5" /> Edit
-                          </Button>
-                        )}
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      {editing ? (
-                        <div className="space-y-2">
-                          <Textarea
-                            value={editText}
-                            onChange={(event) => setEditText(event.target.value)}
-                            rows={7}
-                            className="font-mono text-xs"
+            <>
+              <div className="space-y-3">
+                {chunks.map((chunk) => {
+                  const editing = editingId === chunk.id;
+                  return (
+                    <Card key={chunk.id}>
+                      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={selectedChunkIds.includes(chunk.id)}
+                            onChange={() => toggleChunk(chunk.id)}
+                            disabled={busy}
+                            aria-label="Select chunk for merge"
                           />
-                          <div className="flex gap-2">
+                          <button
+                            className="text-xs font-semibold text-teal-700 hover:underline"
+                            onClick={() => setSelectedPage(chunk.page)}
+                          >
+                            p.{chunk.page}
+                          </button>
+                          <StatusBadge status={chunk.status} />
+                          <StatusBadge status={chunk.indexStatus} />
+                          {chunk.section && (
+                            <Badge tone="neutral" className="max-w-56 truncate">
+                              {chunk.section}
+                            </Badge>
+                          )}
+                          <Badge tone={chunk.guidelineStatus === "draft" ? "draft" : "success"}>
+                            {chunk.guidelineStatus}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button asChild size="sm" variant="ghost">
+                            <Link
+                              to={`/w/${workspaceId}/documents/${documentId}/view?page=${chunk.page}&chunk=${chunk.id}`}
+                            >
+                              <Eye className="h-3.5 w-3.5" /> Locate
+                            </Link>
+                          </Button>
+                          {!editing && (
                             <Button
                               size="sm"
-                              onClick={() => saveText.mutate({ id: chunk.id, text: editText })}
-                              disabled={!editText.trim() || saveText.isPending}
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingId(chunk.id);
+                                setEditText(chunk.text);
+                              }}
                             >
-                              Save text
+                              <Pencil className="h-3.5 w-3.5" /> Edit
                             </Button>
-                            <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
-                              Cancel
+                          )}
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        {editing ? (
+                          <div className="space-y-2">
+                            <Textarea
+                              value={editText}
+                              onChange={(event) => setEditText(event.target.value)}
+                              rows={7}
+                              className="font-mono text-xs"
+                            />
+                            <div className="flex gap-2">
+                              <Button
+                                size="sm"
+                                onClick={() => saveText.mutate({ id: chunk.id, text: editText })}
+                                disabled={!editText.trim() || saveText.isPending || busy}
+                              >
+                                Save text
+                              </Button>
+                              <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-700">
+                            {chunk.text}
+                          </p>
+                        )}
+                        {!editing && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                review.mutate({ id: chunk.id, status: "accepted" })
+                              }
+                              disabled={chunk.status === "accepted" || busy}
+                            >
+                              <Check className="h-3.5 w-3.5" /> Accept
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                review.mutate({ id: chunk.id, status: "rejected" })
+                              }
+                              disabled={chunk.status === "rejected" || busy}
+                            >
+                              <X className="h-3.5 w-3.5" /> Reject
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => review.mutate({ id: chunk.id, status: "pending" })}
+                              disabled={busy}
+                            >
+                              Reset
                             </Button>
                           </div>
-                        </div>
-                      ) : (
-                        <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-700">
-                          {chunk.text}
-                        </p>
-                      )}
-                      {!editing && (
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Button
-                            size="sm"
-                            onClick={() => review.mutate({ id: chunk.id, status: "accepted" })}
-                            disabled={chunk.status === "accepted"}
-                          >
-                            <Check className="h-3.5 w-3.5" /> Accept
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => review.mutate({ id: chunk.id, status: "rejected" })}
-                            disabled={chunk.status === "rejected"}
-                          >
-                            <X className="h-3.5 w-3.5" /> Reject
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => review.mutate({ id: chunk.id, status: "pending" })}
-                          >
-                            Reset
-                          </Button>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-slate-500">
+                  Showing {filteredTotal === 0 ? 0 : chunkOffset + 1}–
+                  {Math.min(chunkOffset + chunkPageSize, filteredTotal)} of{" "}
+                  {filteredTotal.toLocaleString()}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={chunkOffset === 0 || chunksQuery.isFetching}
+                    onClick={() => setChunkOffset(Math.max(0, chunkOffset - chunkPageSize))}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <span className="text-xs text-slate-500">
+                    Page {chunkPageIndex} of {chunkPageCount}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      chunkOffset + chunkPageSize >= filteredTotal || chunksQuery.isFetching
+                    }
+                    onClick={() => setChunkOffset(chunkOffset + chunkPageSize)}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                  <select
+                    className="input w-24"
+                    value={chunkPageSize}
+                    onChange={(event) => {
+                      setChunkPageSize(Number(event.target.value));
+                      setChunkOffset(0);
+                    }}
+                    aria-label="Chunks per page"
+                  >
+                    <option value={25}>25 / page</option>
+                    <option value={50}>50 / page</option>
+                    <option value={100}>100 / page</option>
+                  </select>
+                </div>
+              </div>
+            </>
           )}
         </div>
       </div>

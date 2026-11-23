@@ -1,7 +1,10 @@
 """Document upload, page retrieval and parse/chunk/index job dispatch."""
 from __future__ import annotations
 
+import base64
+
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import FileResponse
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.api.v1.serializers import document_out, page_out
@@ -9,6 +12,7 @@ from app.core.deps import ensure_verified, get_current_user, require_workspace_a
 from app.core.errors import AppError, NotFound
 from app.db.mongo import get_db
 from app.models.schemas import (
+    ChunkStatsOut,
     DocumentOut,
     DocumentUpdate,
     JobRefOut,
@@ -17,10 +21,44 @@ from app.models.schemas import (
     PageOut,
 )
 from app.repositories import content
+from app.repositories import runs as runs_repo
 from app.repositories.common import new_id
 from app.services import files, jobs
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/documents", tags=["documents"])
+
+
+def _job_summary(job: dict) -> dict:
+    return {
+        "id": str(job["_id"]),
+        "type": job.get("type", ""),
+        "status": job.get("status", ""),
+        "progress": int(job.get("progress") or 0),
+        "message": job.get("message"),
+        "error": job.get("error"),
+    }
+
+
+async def _document_payloads(
+    db: AsyncDatabase, workspace_id: str, documents: list[dict]
+) -> list[DocumentOut]:
+    ids = [document["_id"] for document in documents]
+    jobs = await runs_repo.active_jobs_for_documents(db, workspace_id, ids)
+    stats = await content.chunk_stats(db, workspace_id, ids)
+    items: list[DocumentOut] = []
+    for document in documents:
+        payload = document_out(document) or {}
+        job = jobs.get(document["_id"])
+        payload["activeJob"] = _job_summary(job) if job else None
+        payload["chunkStats"] = stats.get(document["_id"]) or ChunkStatsOut().model_dump()
+        items.append(DocumentOut(**payload))
+    return items
+
+
+async def _document_response(
+    db: AsyncDatabase, workspace_id: str, document: dict
+) -> DocumentOut:
+    return (await _document_payloads(db, workspace_id, [document]))[0]
 
 
 @router.post("", response_model=DocumentOut, status_code=201)
@@ -58,7 +96,7 @@ async def upload_document(
         year=year,
         guideline_status=guidelineStatus,
     )
-    return DocumentOut(**document_out(document))
+    return await _document_response(db, workspace_id, document)
 
 
 @router.get("", response_model=Page[DocumentOut])
@@ -74,7 +112,7 @@ async def list_documents(
         db, workspace_id, limit=limit, offset=offset
     )
     return Page[DocumentOut](
-        items=[DocumentOut(**document_out(d)) for d in documents],
+        items=await _document_payloads(db, workspace_id, documents),
         total=total,
         limit=limit,
         offset=offset,
@@ -92,7 +130,7 @@ async def get_document(
     document = await content.get_document(db, workspace_id, document_id)
     if not document:
         raise NotFound("Document not found")
-    return DocumentOut(**document_out(document))
+    return await _document_response(db, workspace_id, document)
 
 
 @router.patch("/{document_id}", response_model=DocumentOut)
@@ -120,7 +158,7 @@ async def update_document(
     )
     updated = await content.get_document(db, workspace_id, document_id)
     assert updated is not None
-    return DocumentOut(**document_out(updated))
+    return await _document_response(db, workspace_id, updated)
 
 
 @router.delete("/{document_id}", response_model=MessageOut)
@@ -137,6 +175,9 @@ async def delete_document(
     document = await content.get_document(db, workspace_id, document_id)
     if not document:
         raise NotFound("Document not found")
+    active = await runs_repo.find_active_document_job(db, workspace_id, document_id)
+    if active:
+        raise AppError("A background job is running for this document")
     if document.get("storageKey"):
         files.delete_file(document["storageKey"])
     await content.delete_document(db, workspace_id, document_id)
@@ -158,6 +199,69 @@ async def list_pages(
     return [PageOut(**page_out(page)) for page in pages]
 
 
+@router.get("/{document_id}/pages/{page}", response_model=PageOut)
+async def get_page(
+    workspace_id: str,
+    document_id: str,
+    page: int,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> PageOut:
+    await require_workspace_access(db, workspace_id, user)
+    page_doc = await content.get_page(db, workspace_id, document_id, page)
+    if not page_doc:
+        raise NotFound("Page not found")
+    return PageOut(**page_out(page_doc))
+
+
+@router.get("/{document_id}/file")
+async def get_document_file(
+    workspace_id: str,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> FileResponse:
+    await require_workspace_access(db, workspace_id, user)
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    storage_key = document.get("storageKey")
+    if not storage_key:
+        raise NotFound("Stored document file not found")
+    path = files.storage_path(storage_key)
+    if not path.exists():
+        raise NotFound("Stored document file not found")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=document.get("fileName") or "document.pdf",
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/{document_id}/file-data")
+async def get_document_file_data(
+    workspace_id: str,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict[str, str]:
+    """Return PDF bytes as JSON for browser viewers that intercept PDF MIME types."""
+    await require_workspace_access(db, workspace_id, user)
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    storage_key = document.get("storageKey")
+    if not storage_key:
+        raise NotFound("Stored document file not found")
+    data = await files.read_bytes(storage_key)
+    return {
+        "fileName": document.get("fileName") or "document.pdf",
+        "contentType": "application/pdf",
+        "data": base64.b64encode(data).decode("ascii"),
+    }
+
+
 async def _enqueue_document_job(
     db: AsyncDatabase,
     *,
@@ -166,6 +270,9 @@ async def _enqueue_document_job(
     job_type: str,
     function: str,
 ) -> JobRefOut:
+    existing = await runs_repo.find_active_document_job(db, workspace_id, document_id)
+    if existing:
+        return JobRefOut(jobId=str(existing["_id"]), status=existing["status"])
     job = await jobs.enqueue(
         db,
         workspace_id=workspace_id,

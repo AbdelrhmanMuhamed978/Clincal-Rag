@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FileText, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
+import { Eye, FileText, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
 import { del, get, post, postForm } from "@/lib/api";
 import type { DocumentItem, Job, PageResult } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
@@ -17,6 +17,16 @@ import { formatBytes, formatDate } from "@/lib/utils";
 
 interface JobRef {
   jobId: string;
+}
+
+const BUSY_STATUSES = new Set(["parsing", "chunking", "indexing"]);
+
+function isDocumentBusy(document: DocumentItem): boolean {
+  const job = document.activeJob;
+  return (
+    (job != null && (job.status === "queued" || job.status === "running")) ||
+    BUSY_STATUSES.has(document.status)
+  );
 }
 
 export function DocumentsPage() {
@@ -34,6 +44,10 @@ export function DocumentsPage() {
     queryKey: ["documents", workspaceId],
     queryFn: () => get<PageResult<DocumentItem>>(`/workspaces/${workspaceId}/documents?limit=100`),
     enabled: Boolean(workspaceId),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items;
+      return items?.some(isDocumentBusy) ? 1500 : false;
+    },
   });
 
   const job = useJob(workspaceId, activeJobId);
@@ -83,14 +97,20 @@ export function DocumentsPage() {
   const parse = useMutation({
     mutationFn: (documentId: string) =>
       post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/parse`, {}),
-    onSuccess: (ref) => setActiveJobId(ref.jobId),
+    onSuccess: (ref) => {
+      setActiveJobId(ref.jobId);
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+    },
     onError: (err) => setError(err instanceof Error ? err.message : "Parse failed"),
   });
 
   const index = useMutation({
     mutationFn: (documentId: string) =>
       post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/index`, {}),
-    onSuccess: (ref) => setActiveJobId(ref.jobId),
+    onSuccess: (ref) => {
+      setActiveJobId(ref.jobId);
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+    },
     onError: (err) => setError(err instanceof Error ? err.message : "Indexing failed"),
   });
 
@@ -206,65 +226,122 @@ export function DocumentsPage() {
         </div>
       ) : (
         <div className="grid gap-4">
-          {(data?.items || []).map((document) => (
-            <Card key={document.id}>
-              <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
-                <div className="flex items-start gap-3">
-                  <FileText className="mt-0.5 h-5 w-5 text-slate-400" />
-                  <div>
-                    <CardTitle className="text-base">{document.fileName}</CardTitle>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <StatusBadge status={document.status} />
-                      {document.society && <span>{document.society}</span>}
-                      {document.year && <span>{document.year}</span>}
-                      <Badge tone={document.guidelineStatus === "draft" ? "draft" : "success"}>
-                        {document.guidelineStatus}
-                      </Badge>
-                      {document.pageCount != null && <span>{document.pageCount} pages</span>}
-                      <span>{formatBytes(document.size)}</span>
+          {(data?.items || []).map((document) => {
+            const busy = isDocumentBusy(document);
+            const stats = document.chunkStats;
+            const indexing =
+              document.activeJob?.type === "index" || document.status === "indexing";
+            return (
+              <Card key={document.id}>
+                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-3">
+                    <FileText className="mt-0.5 h-5 w-5 text-slate-400" />
+                    <div>
+                      <CardTitle className="text-base">{document.fileName}</CardTitle>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <StatusBadge status={document.status} />
+                        {document.society && <span>{document.society}</span>}
+                        {document.year && <span>{document.year}</span>}
+                        <Badge tone={document.guidelineStatus === "draft" ? "draft" : "success"}>
+                          {document.guidelineStatus}
+                        </Badge>
+                        {document.pageCount != null && <span>{document.pageCount} pages</span>}
+                        <span>{formatBytes(document.size)}</span>
+                        {stats && (
+                          <span>
+                            {stats.total.toLocaleString()} chunks ·{" "}
+                            {stats.acceptedIndexed.toLocaleString()} indexed
+                            {stats.acceptedNotIndexed > 0
+                              ? ` · ${stats.acceptedNotIndexed.toLocaleString()} to index`
+                              : ""}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="text-right text-[11px] text-slate-400">
-                  {formatDate(document.createdAt)}
-                </div>
-              </CardHeader>
-              <CardContent className="flex flex-wrap items-center gap-2">
-                {(document.status === "uploaded" || document.status === "failed") && (
-                  <Button size="sm" onClick={() => parse.mutate(document.id)}>
-                    <Zap className="h-3.5 w-3.5" /> Parse &amp; chunk
-                  </Button>
+                  <div className="text-right text-[11px] text-slate-400">
+                    {formatDate(document.createdAt)}
+                  </div>
+                </CardHeader>
+                {busy && (
+                  <CardContent className="pb-0">
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 p-3">
+                      <div className="flex items-center justify-between gap-3 text-xs font-medium text-sky-800">
+                        <span className="truncate">
+                          {document.activeJob?.message ||
+                            (document.status === "indexing" ? "Indexing…" : "Processing…")}{" "}
+                          · {document.activeJob?.type || document.status}
+                        </span>
+                        <span>{document.activeJob?.progress ?? 0}%</span>
+                      </div>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
+                        <div
+                          className="h-full rounded-full bg-sky-600 transition-all"
+                          style={{ width: `${document.activeJob?.progress ?? 5}%` }}
+                        />
+                      </div>
+                    </div>
+                  </CardContent>
                 )}
-                {(document.status === "review" || document.status === "indexed") && (
-                  <>
-                    <Button asChild size="sm" variant="outline">
-                      <Link to={`/w/${workspaceId}/documents/${document.id}/chunks`}>
+                <CardContent className="flex flex-wrap items-center gap-2">
+                  {!busy && (document.status === "uploaded" || document.status === "failed") && (
+                    <Button size="sm" onClick={() => parse.mutate(document.id)} disabled={parse.isPending}>
+                      <Zap className="h-3.5 w-3.5" /> Parse &amp; chunk
+                    </Button>
+                  )}
+                  {!busy && (document.status === "review" || document.status === "indexed") && (
+                    <>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/w/${workspaceId}/documents/${document.id}/chunks`}>
+                          Review chunks
+                        </Link>
+                      </Button>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/w/${workspaceId}/documents/${document.id}/view`}>
+                          <Eye className="h-3.5 w-3.5" /> View source
+                        </Link>
+                      </Button>
+                      {(!stats || stats.acceptedNotIndexed > 0) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => index.mutate(document.id)}
+                          disabled={index.isPending}
+                        >
+                          <Zap className="h-3.5 w-3.5" /> Index accepted chunks
+                        </Button>
+                      )}
+                      {stats && stats.acceptedNotIndexed === 0 && (
+                        <Badge tone="success">All accepted chunks indexed</Badge>
+                      )}
+                    </>
+                  )}
+                  {busy && (
+                    <>
+                      <Button size="sm" variant="outline" disabled>
                         Review chunks
-                      </Link>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => index.mutate(document.id)}
-                    >
-                      <Zap className="h-3.5 w-3.5" /> Index accepted chunks
-                    </Button>
-                  </>
-                )}
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={() => {
-                    if (window.confirm(`Delete ${document.fileName} and its chunks?`)) {
-                      remove.mutate(document.id);
-                    }
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
+                      </Button>
+                      <Button size="sm" variant="outline" disabled>
+                        <Zap className="h-3.5 w-3.5" /> {indexing ? "Indexing…" : "Processing…"}
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={busy || remove.isPending}
+                    onClick={() => {
+                      if (window.confirm(`Delete ${document.fileName} and its chunks?`)) {
+                        remove.mutate(document.id);
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </Button>
+                </CardContent>
+              </Card>
+            );
+          })}
           {data?.items.length === 0 && (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 p-8 text-center">
               <p className="text-sm font-medium text-slate-700">No documents yet</p>

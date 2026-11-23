@@ -4,9 +4,20 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+from bson import ObjectId
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.repositories.common import new_id, now
+
+
+def chunk_object_id(value: str) -> Any:
+    """Chunk IDs are BSON ObjectIds; API paths carry their string form."""
+    if isinstance(value, ObjectId):
+        return value
+    try:
+        return ObjectId(value)
+    except Exception:
+        return value
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +173,14 @@ async def list_pages(
     )
 
 
+async def get_page(
+    db: AsyncDatabase, workspace_id: str, document_id: str, page: int
+) -> dict[str, Any] | None:
+    return await db.document_pages.find_one(
+        {"workspaceId": workspace_id, "documentId": document_id, "page": int(page)}
+    )
+
+
 # ---------------------------------------------------------------------------
 # Chunks
 # ---------------------------------------------------------------------------
@@ -186,6 +205,8 @@ async def list_chunks(
     *,
     document_id: str | None = None,
     status: str | None = None,
+    index_status: str | None = None,
+    page: int | None = None,
     limit: int = 100,
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -194,6 +215,10 @@ async def list_chunks(
         query["documentId"] = document_id
     if status:
         query["status"] = status
+    if index_status:
+        query["indexStatus"] = index_status
+    if page is not None:
+        query["page"] = int(page)
     total = await db.chunks.count_documents(query)
     items = (
         await db.chunks.find(query)
@@ -208,7 +233,9 @@ async def list_chunks(
 async def get_chunk(
     db: AsyncDatabase, workspace_id: str, chunk_id: str
 ) -> dict[str, Any] | None:
-    return await db.chunks.find_one({"_id": chunk_id, "workspaceId": workspace_id})
+    return await db.chunks.find_one(
+        {"_id": chunk_object_id(chunk_id), "workspaceId": workspace_id}
+    )
 
 
 async def update_chunk(
@@ -228,7 +255,7 @@ async def update_chunk(
         update["$set"]["indexStatus"] = "not_indexed"
         update["$unset"] = {"embedding": "", "indexedAt": ""}
     await db.chunks.update_one(
-        {"_id": chunk_id, "workspaceId": workspace_id}, update
+        {"_id": chunk_object_id(chunk_id), "workspaceId": workspace_id}, update
     )
 
 
@@ -258,8 +285,9 @@ async def bulk_accept(
 async def merge_chunks(
     db: AsyncDatabase, workspace_id: str, chunk_ids: list[str], reviewer_id: str
 ) -> dict[str, Any] | None:
+    object_ids = [chunk_object_id(chunk_id) for chunk_id in chunk_ids]
     chunks = (
-        await db.chunks.find({"_id": {"$in": chunk_ids}, "workspaceId": workspace_id})
+        await db.chunks.find({"_id": {"$in": object_ids}, "workspaceId": workspace_id})
         .sort("chunkIndex", 1)
         .to_list(length=None)
     )
@@ -299,6 +327,63 @@ async def merge_chunks(
         {"$set": {"status": "rejected", "reviewedAt": now(), "reviewedBy": reviewer_id}},
     )
     return merged
+
+
+async def chunk_stats(
+    db: AsyncDatabase, workspace_id: str, document_ids: list[str]
+) -> dict[str, dict[str, int]]:
+    """Return per-document chunk counts without loading the chunks."""
+    if not document_ids:
+        return {}
+    pipeline: list[dict[str, Any]] = [
+        {"$match": {"workspaceId": workspace_id, "documentId": {"$in": document_ids}}},
+        {
+            "$group": {
+                "_id": "$documentId",
+                "total": {"$sum": 1},
+                "pending": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "pending"]}, 1, 0]}
+                },
+                "accepted": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "accepted"]}, 1, 0]}
+                },
+                "rejected": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "rejected"]}, 1, 0]}
+                },
+                "indexed": {
+                    "$sum": {"$cond": [{"$eq": ["$indexStatus", "indexed"]}, 1, 0]}
+                },
+                "acceptedIndexed": {
+                    "$sum": {
+                        "$cond": [
+                            {
+                                "$and": [
+                                    {"$eq": ["$status", "accepted"]},
+                                    {"$eq": ["$indexStatus", "indexed"]},
+                                ]
+                            },
+                            1,
+                            0,
+                        ]
+                    }
+                },
+                "failed": {
+                    "$sum": {"$cond": [{"$eq": ["$indexStatus", "failed"]}, 1, 0]}
+                },
+            }
+        },
+        {
+            "$addFields": {
+                "acceptedNotIndexed": {"$subtract": ["$accepted", "$acceptedIndexed"]}
+            }
+        },
+    ]
+    cursor = await db.chunks.aggregate(pipeline)
+    rows = await cursor.to_list(length=None)
+    return {
+        str(row["_id"]): {k: int(v) for k, v in row.items() if k != "_id"}
+        for row in rows
+    }
 
 
 async def accepted_chunks(
