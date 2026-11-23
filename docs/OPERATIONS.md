@@ -194,6 +194,8 @@ version that produced it.
   tokens, 158 tiny chunks after the table-aware re-chunk.
 - Advanced HIV: 216 chunks, 208 accepted, 8 rejected, 35 table chunks, average
   241 tokens, 0 oversized.
+- HPV: 93 chunks, 93 accepted and indexed, manual section-aware plan with
+  front matter excluded.
 - Hybrid search ON: 7/7 gold cases passed (all six covered questions returned
   verified citations and an LLM summary; the stroke question returned a
   deterministic not-covered summary).
