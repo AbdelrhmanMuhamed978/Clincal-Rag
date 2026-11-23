@@ -168,9 +168,13 @@ version that produced it.
   241 tokens, 0 oversized.
 - Hybrid search ON: 7/7 gold cases passed (all six covered questions returned
   verified citations and an LLM summary; the stroke question returned a
-  deterministic not-covered summary). Keep hybrid ON unless a complete
-  vector-only comparison beats it.
-- The gold-set run uses the live external LLM and the Colab embedding tunnel.
+  deterministic not-covered summary).
+- Vector-only (hybrid OFF): also 7/7. Both modes retrieved eight sources for
+  every covered question, and top rerank scores were within 0.01 on all six.
+  Hybrid ON found four verified items instead of three for HIV ART initiation
+  and returned more summary citations for ART and cryptococcal meningitis, so
+  it stays enabled. No retrieval defaults were changed.
+- The gold-set runs use the live external LLM and the Colab embedding tunnel.
   If the tunnel drops mid-run, fix the tunnel and re-run; failed runs are not
   evidence about retrieval quality.
 
