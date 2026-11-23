@@ -115,7 +115,7 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://localhost:8000/api/v1")
     parser.add_argument("--email", default="demo@clinicalrag.app")
     parser.add_argument("--password", default="DemoPass123!")
-    parser.add_argument("--workspace", default="Clinical Guidelines")
+    parser.add_argument("--workspace", default="Live Verification Demo")
     parser.add_argument("--gold", type=Path, default=DEFAULT_GOLD)
     parser.add_argument("--tag", default=None)
     parser.add_argument("--provider", choices=["colab", "external"], default=None)
