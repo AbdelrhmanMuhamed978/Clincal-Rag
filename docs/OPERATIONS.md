@@ -116,6 +116,70 @@ db.audit_events.find({ action: "chunk.bulk_accepted" }).sort({ createdAt: -1 })
 The collection is append-only from application code. Do not edit events during
 normal operations; use the database audit trail when investigating changes.
 
+## Assistant mode
+
+`/w/{workspace}/assistant` is the conversational mode. It stores conversations
+and messages in Mongo, includes a rolling conversation summary in the prompt,
+and streams status, tool activity and the final message over SSE.
+
+Supported assistant tools:
+
+- `rag_search`, `open_chunk`, `data_health`, `web_search` (read-only)
+- `archive`, `merge`, `split`, `chunk_edit`, `reparse`, `rechunk` (proposal only)
+
+Mutating tools never change the corpus directly. They create a proposal in the
+Pending proposals panel; an owner/editor must approve or reject it. Approval
+writes an audit event and the resulting chunk change/index reset.
+
+Assistant answers label guideline-verified content separately from general
+medical information and external web results. A general answer is never cited
+as guideline evidence.
+
+## Models, reasoning and speed
+
+`GET /workspaces/{id}/models` fetches the provider's `/models` endpoint and
+returns the live catalogue: model IDs and display names, context window,
+maximum output, supported reasoning efforts, tool/structured-output support,
+input/output/cache pricing and the provider API base. The result is cached for
+five minutes. If the provider is unreachable, a conservative fallback profile
+is used.
+
+`EXTERNAL_LLM_MODELS` is optional. Leave it empty to expose every chat model the
+provider advertises; set a comma-separated list only when you want a smaller
+allowlist. `EXTERNAL_MODEL_PROFILES` is only a fallback override and is not
+needed when the provider catalogue is available.
+
+Selectors exist in both Ask (consultant) and Assistant. The selected model ID
+is validated against the live catalogue before a run is queued. Reasoning
+levels are shown exactly as advertised by the selected model; unsupported
+levels are not offered, and a rejected level falls back to the closest
+supported level. Context usage, token counts and estimated cost are recorded
+per run/message.
+
+Speed profiles:
+
+- **Quick** — fewer planned queries, lower reasoning, deterministic answer
+  composition, same evidence depth and verifier.
+- **Moderate** — default: facet queries, reranking and the structured answer
+  composer.
+- **Thinker** — more queries/evidence, higher reasoning and a larger problem
+  budget.
+
+Workspace retrieval config is still a hard ceiling; speed mode can only reduce
+the work, not exceed the configured limits.
+
+## Lab interpretation
+
+`CaseSnapshot` labs are normalised for common unit variants (platelets/WBC per
+µL vs ×10³/µL, haemoglobin g/L vs g/dL, creatinine µmol/L vs mg/dL, bilirubin
+µmol/L vs mg/dL, glucose mmol/L vs mg/dL). `interpret_labs` flags low/high and
+critical values, calculates albumin-corrected calcium and anion gap, and links
+drugs to relevant labs (for example amphotericin B → potassium, magnesium and
+creatinine).
+
+The Ask page shows a Lab interpretation table. Reference ranges are adult
+ranges; confirm pediatric, pregnancy and local laboratory ranges before use.
+
 ## PHI controls
 
 - Treat the Mongo database, uploads, runs and backups as PHI-bearing.

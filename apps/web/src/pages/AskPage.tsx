@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  ArrowRight,
   Brain,
   CheckCircle2,
   ChevronDown,
@@ -17,7 +18,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { get, post } from "@/lib/api";
 import type {
   AnalyzeResult,
@@ -26,6 +27,8 @@ import type {
   Citation,
   InferenceHealth,
   InferenceSettings,
+  LabInterpretation,
+  ModelCatalog,
   PageResult,
   PatientSnapshot,
   Problem,
@@ -58,6 +61,8 @@ export function AskPage() {
   const [provider, setProvider] = useState<ProviderName | "">("");
   const [model, setModel] = useState("");
   const [includeDraft, setIncludeDraft] = useState(false);
+  const [speedMode, setSpeedMode] = useState("moderate");
+  const [reasoningEffort, setReasoningEffort] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
@@ -75,6 +80,11 @@ export function AskPage() {
     queryFn: () => get<InferenceHealth>(`/workspaces/${workspaceId}/inference/health`),
     enabled: Boolean(workspaceId),
     staleTime: 30_000,
+  });
+  const catalogQuery = useQuery<ModelCatalog>({
+    queryKey: ["models", workspaceId],
+    queryFn: () => get<ModelCatalog>(`/workspaces/${workspaceId}/models`),
+    enabled: Boolean(workspaceId),
   });
   const recentQuery = useQuery<PageResult<Run>>({
     queryKey: ["runs", workspaceId],
@@ -100,8 +110,16 @@ export function AskPage() {
 
   const selectedProvider = (provider || settingsQuery.data?.provider || "colab") as ProviderName;
   const externalModels = settingsQuery.data?.externalModels || [];
+  const catalog = catalogQuery.data;
   const selectedModel =
-    model || settingsQuery.data?.model || (externalModels.length ? externalModels[0] : "");
+    model ||
+    catalog?.defaultModel ||
+    settingsQuery.data?.model ||
+    (externalModels.length ? externalModels[0] : "");
+  const activeModel = catalog?.models.find((item) => item.id === selectedModel);
+  const reasoningOptions = activeModel?.reasoningEfforts?.length
+    ? activeModel.reasoningEfforts
+    : ["low", "default", "high", "max"];
   const isCase = message.trim().split(/\s+/).filter(Boolean).length >= CASE_MODE_WORDS;
 
   const extract = useMutation({
@@ -127,6 +145,8 @@ export function AskPage() {
         model: selectedProvider === "external" ? selectedModel : undefined,
         includeDraft,
         caseSnapshot: payload.caseSnapshot ?? undefined,
+        speedMode,
+        reasoningEffort: reasoningEffort || undefined,
       }),
     onSuccess: (data) => {
       setRunId(data.runId);
@@ -173,6 +193,11 @@ export function AskPage() {
             <Badge tone={healthQuery.data?.external.ok ? "info" : "neutral"}>
               External LLM: {healthQuery.data?.external.ok ? "configured" : "not configured"}
             </Badge>
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/w/${workspaceId}/assistant`}>
+                Assistant mode <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
           </div>
         }
       />
@@ -224,7 +249,10 @@ export function AskPage() {
                   id="model"
                   className="input"
                   value={selectedModel}
-                  onChange={(event) => setModel(event.target.value)}
+                  onChange={(event) => {
+                    setModel(event.target.value);
+                    setReasoningEffort("");
+                  }}
                 >
                   {externalModels.map((name) => (
                     <option key={name} value={name}>
@@ -234,6 +262,35 @@ export function AskPage() {
                 </select>
               </div>
             )}
+            <div className="min-w-36">
+              <Label htmlFor="speed">Speed</Label>
+              <select
+                id="speed"
+                className="input"
+                value={speedMode}
+                onChange={(event) => setSpeedMode(event.target.value)}
+              >
+                <option value="quick">Quick</option>
+                <option value="moderate">Moderate</option>
+                <option value="thinker">Thinker</option>
+              </select>
+            </div>
+            <div className="min-w-36">
+              <Label htmlFor="reasoning">Reasoning</Label>
+              <select
+                id="reasoning"
+                className="input"
+                value={reasoningEffort}
+                onChange={(event) => setReasoningEffort(event.target.value)}
+              >
+                <option value="">Auto</option>
+                {reasoningOptions.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
+            </div>
             <label className="flex items-center gap-2 pb-2 text-xs text-slate-600">
               <input
                 type="checkbox"
@@ -424,6 +481,16 @@ function ResultView({
             <Badge tone="neutral">config v{result.configVersion}</Badge>
           )}
           <Badge tone="neutral">pipeline {result.version}</Badge>
+          {result.speedMode && <Badge tone="neutral">speed: {result.speedMode}</Badge>}
+          {result.reasoningEffort && (
+            <Badge tone="neutral">reasoning: {result.reasoningEffort}</Badge>
+          )}
+          {result.usage?.totalTokens != null && (
+            <Badge tone="neutral">{Number(result.usage.totalTokens).toLocaleString()} tokens</Badge>
+          )}
+          {result.usage?.estimatedCost != null && (
+            <Badge tone="neutral">${Number(result.usage.estimatedCost).toFixed(4)}</Badge>
+          )}
           {run?.timings?.seconds != null && (
             <Badge tone="neutral">{String(run.timings.seconds)} s</Badge>
           )}
@@ -468,6 +535,10 @@ function ResultView({
       )}
 
       {result.caseSnapshot && <CaseSnapshotCard snapshot={result.caseSnapshot} />}
+
+      {result.labInterpretation && result.labInterpretation.length > 0 && (
+        <LabPanel labs={result.labInterpretation} />
+      )}
 
       {result.facts && (
         <details className="rounded-xl border border-slate-200 bg-white p-4">
@@ -595,6 +666,56 @@ function AnswerCard({
                     citations={citations}
                     onCitation={onCitation}
                   />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {answer.medications && answer.medications.length > 0 && (
+          <section>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Medications and doses
+            </h3>
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-left text-slate-500">
+                  <tr>
+                    <th className="p-2">Drug</th>
+                    <th className="p-2">Dose</th>
+                    <th className="p-2">Route</th>
+                    <th className="p-2">Frequency</th>
+                    <th className="p-2">Duration</th>
+                    <th className="p-2">Monitoring</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {answer.medications.map((medication, index) => (
+                    <tr key={`${medication.drug}-${index}`} className="border-t border-slate-100">
+                      <td className="p-2 font-medium text-slate-800">{medication.drug}</td>
+                      <td className="p-2">{medication.dose || "not specified"}</td>
+                      <td className="p-2">{medication.route || "not specified"}</td>
+                      <td className="p-2">{medication.frequency || "not specified"}</td>
+                      <td className="p-2">{medication.duration || "not specified"}</td>
+                      <td className="p-2 text-slate-600">{medication.monitoring || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {answer.empiricTherapy && answer.empiricTherapy.length > 0 && (
+          <section className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-800">
+              Empiric therapy
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-amber-900">
+              {answer.empiricTherapy.map((item, index) => (
+                <li key={`${item.text}-${index}`}>
+                  <CitationText text={item.text} citations={citations} onCitation={onCitation} />
+                  <span className="ml-1 text-[10px] uppercase opacity-70">({item.label.replaceAll("_", " ")})</span>
                 </li>
               ))}
             </ul>
@@ -1117,8 +1238,72 @@ function SummaryCard({ result }: { result: AnalyzeResult }) {
   );
 }
 
-function CaseSnapshotCard({ snapshot }: { snapshot: CaseSnapshot }) {
+function LabPanel({ labs }: { labs: LabInterpretation[] }) {
   return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Stethoscope className="h-4 w-4 text-teal-600" /> Lab interpretation
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead className="text-left text-slate-500">
+            <tr>
+              <th className="py-1 pr-3">Test</th>
+              <th className="py-1 pr-3">Value</th>
+              <th className="py-1 pr-3">Range</th>
+              <th className="py-1 pr-3">Flag</th>
+              <th className="py-1">Interpretation / drug link</th>
+            </tr>
+          </thead>
+          <tbody>
+            {labs.map((lab, index) => (
+              <tr key={`${lab.test}-${index}`} className="border-t border-slate-100">
+                <td className="py-1 pr-3 font-medium text-slate-800">{lab.label}</td>
+                <td className="py-1 pr-3">
+                  {lab.value} {lab.unit}
+                </td>
+                <td className="py-1 pr-3 text-slate-500">
+                  {lab.referenceLow != null && lab.referenceHigh != null
+                    ? `${lab.referenceLow}–${lab.referenceHigh}`
+                    : "—"}
+                </td>
+                <td className="py-1 pr-3">
+                  <Badge
+                    tone={
+                      lab.critical
+                        ? "danger"
+                        : lab.flag === "normal"
+                          ? "success"
+                          : "warning"
+                    }
+                  >
+                    {lab.flag}
+                  </Badge>
+                </td>
+                <td className="py-1 text-slate-600">
+                  {lab.interpretation || "Within the reference range."}
+                  {lab.drugLinks.length > 0 && (
+                    <span className="block text-[11px] text-amber-700">
+                      {lab.drugLinks.join("; ")}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[11px] text-slate-400">
+          Reference ranges are adult ranges; confirm pediatric, pregnancy and laboratory-specific
+          ranges locally.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function CaseSnapshotCard({ snapshot }: { snapshot: CaseSnapshot }) {  return (
     <details className="rounded-xl border border-teal-200 bg-teal-50/40 p-4">
       <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-teal-900">
         <Stethoscope className="h-4 w-4" /> Confirmed case understanding

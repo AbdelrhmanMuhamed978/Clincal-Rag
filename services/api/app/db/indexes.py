@@ -71,6 +71,9 @@ async def ensure_regular_indexes(db) -> None:
     await db.workspace_settings.create_index("workspaceId", unique=True)
     await db.audit_events.create_index([("workspaceId", 1), ("createdAt", -1)])
     await db.audit_events.create_index([("workspaceId", 1), ("entityId", 1)])
+    await db.conversations.create_index([("workspaceId", 1), ("userId", 1), ("updatedAt", -1)])
+    await db.messages.create_index([("conversationId", 1), ("createdAt", 1)])
+    await db.proposals.create_index([("workspaceId", 1), ("status", 1), ("createdAt", -1)])
 
     # Non-blocking schema validation (warn-only so prototype data is not rejected).
     validators = {

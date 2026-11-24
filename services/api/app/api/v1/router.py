@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin,
     analyze,
+    assistant,
     auth,
     chunks,
     config,
@@ -13,6 +14,7 @@ from app.api.v1 import (
     health,
     inference,
     jobs,
+    models,
     rules,
     tests,
     workspaces,
@@ -29,5 +31,7 @@ api_router.include_router(rules.router)
 api_router.include_router(tests.router)
 api_router.include_router(inference.router)
 api_router.include_router(analyze.router)
+api_router.include_router(assistant.router)
 api_router.include_router(admin.router)
+api_router.include_router(models.router)
 api_router.include_router(jobs.router)

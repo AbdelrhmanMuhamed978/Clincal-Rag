@@ -47,6 +47,8 @@ async def start_analysis(
         model=body.model,
         include_draft=body.includeDraft,
         case_snapshot=body.caseSnapshot,
+        speed_mode=body.speedMode,
+        reasoning_effort=body.reasoningEffort,
     )
     try:
         job = await jobs.enqueue(

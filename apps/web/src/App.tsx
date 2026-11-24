@@ -11,6 +11,7 @@ import { ChunksPage } from "@/pages/ChunksPage";
 import { DocumentViewerPage } from "@/pages/DocumentViewerPage";
 import { DocumentPlanPage } from "@/pages/DocumentPlanPage";
 import { AskPage } from "@/pages/AskPage";
+import { AssistantPage } from "@/pages/AssistantPage";
 import { WorkflowPage } from "@/pages/WorkflowPage";
 import { RulesPage } from "@/pages/RulesPage";
 import { TestsPage } from "@/pages/TestsPage";
@@ -32,6 +33,7 @@ export function App() {
           <Route path="/workspaces" element={<WorkspacesPage />} />
           <Route path="/w/:workspaceId" element={<Navigate to="documents" replace />} />
           <Route path="/w/:workspaceId/ask" element={<AskPage />} />
+          <Route path="/w/:workspaceId/assistant" element={<AssistantPage />} />
           <Route path="/w/:workspaceId/documents" element={<DocumentsPage />} />
           <Route
             path="/w/:workspaceId/documents/:documentId/chunks"

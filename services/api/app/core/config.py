@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     external_llm_api_key: str = ""
     external_llm_model: str = "gpt-4.1-mini"
     external_llm_models: str = "gpt-4.1-mini,gpt-4.1,gpt-4o-mini"
+    external_model_profiles: str = ""
     external_llm_timeout_seconds: float = 90.0
     external_llm_session: str = ""
     external_llm_max_tokens: int = 16000
@@ -101,6 +102,7 @@ class Settings(BaseSettings):
     verifier_locked: bool = True
     min_quote_match: float = 0.88
     phi_redaction_enabled: bool = True
+    web_search_api_url: str = "https://api.duckduckgo.com/"
 
     @property
     def is_dev(self) -> bool:

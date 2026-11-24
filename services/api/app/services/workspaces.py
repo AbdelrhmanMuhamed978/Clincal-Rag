@@ -9,6 +9,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import get_settings
 from app.core.errors import AppError, Conflict, NotFound
+from app.rag import model_registry
 from app.repositories import content, users, workspaces
 from app.services.files import delete_file
 
@@ -85,16 +86,15 @@ async def get_inference_settings(
     doc = await workspaces.get_settings(db, workspace_id)
     llm = (doc or {}).get("llm", {})
     provider = llm.get("provider") or settings.llm_provider
-    model = llm.get("model") or (
-        settings.external_llm_model if provider == "external" else None
-    )
+    available = await model_registry.get_models(settings) if provider == "external" else []
+    model = llm.get("model") or (available[0].id if available else None)
     return {
         "provider": provider,
         "model": model,
         "availableProviders": ["colab", "external"],
         "externalConfigured": settings.external_configured,
         "colabConfigured": bool(settings.colab_base_url),
-        "externalModels": settings.external_models,
+        "externalModels": [profile.id for profile in available],
     }
 
 
@@ -114,8 +114,11 @@ async def update_inference_settings(
             raise AppError(
                 "External LLM is not configured on the server. Set EXTERNAL_LLM_API_KEY first."
             )
-        if model and model not in settings.external_models:
-            raise AppError("Model is not in EXTERNAL_LLM_MODELS")
+        available = await model_registry.get_models(settings)
+        available_ids = {profile.id for profile in available}
+        if model and model not in available_ids:
+            raise AppError("Model is not available from the configured provider")
+        model = model or (available[0].id if available else settings.external_llm_model)
     if provider == "colab" and not settings.colab_base_url:
         raise AppError("Colab inference URL is not configured")
     await workspaces.upsert_llm_settings(

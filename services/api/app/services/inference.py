@@ -227,6 +227,20 @@ class ExternalLLMProvider:
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
                     response = await client.post(url, headers=headers, json=payload)
                     if response.status_code >= 400:
+                        if (
+                            response.status_code == 400
+                            and payload.get("reasoning_effort")
+                            and attempt == 0
+                        ):
+                            log.warning(
+                                "external_llm_reasoning_fallback",
+                                requested=payload.get("reasoning_effort"),
+                                status=response.status_code,
+                            )
+                            payload.pop("reasoning_effort", None)
+                            if meta is not None:
+                                meta["reasoning_fallback"] = True
+                            continue
                         raise InferenceError(
                             f"External LLM returned HTTP {response.status_code}: {response.text[:300]}"
                         )
@@ -239,6 +253,7 @@ class ExternalLLMProvider:
                     content = (message.get("content") or "").strip()
                     usage = data.get("usage") or {}
                     details = usage.get("completion_tokens_details") or {}
+                    prompt_details = usage.get("prompt_tokens_details") or {}
                     finish_reason = choice.get("finish_reason")
                     reasoning_tokens = details.get("reasoning_tokens")
                     if meta is not None:
@@ -247,6 +262,9 @@ class ExternalLLMProvider:
                                 "finish_reason": finish_reason,
                                 "reasoning_tokens": reasoning_tokens,
                                 "completion_tokens": usage.get("completion_tokens"),
+                                "prompt_tokens": usage.get("prompt_tokens"),
+                                "cached_tokens": prompt_details.get("cached_tokens"),
+                                "total_tokens": usage.get("total_tokens"),
                                 "content_chars": len(content),
                                 "empty": not content,
                             }

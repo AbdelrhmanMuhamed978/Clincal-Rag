@@ -319,8 +319,132 @@ export interface StructuredAnswer {
   missingData: string[];
   nextSteps: string[];
   citations: string[];
+  medications?: MedicationPlan[];
+  empiricTherapy?: EmpiricItem[];
   source: string;
   meta?: Record<string, unknown>;
+}
+
+export interface MedicationPlan {
+  drug: string;
+  dose?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  duration?: string | null;
+  population?: string | null;
+  monitoring?: string | null;
+  citations: string[];
+}
+
+export interface EmpiricItem {
+  text: string;
+  citations: string[];
+  label: string;
+}
+
+export interface LabInterpretation {
+  test: string;
+  label: string;
+  value: number;
+  unit: string;
+  referenceLow?: number | null;
+  referenceHigh?: number | null;
+  flag: string;
+  critical: boolean;
+  interpretation: string;
+  drugLinks: string[];
+}
+
+export interface ModelProfile {
+  id: string;
+  name: string;
+  provider: string;
+  contextWindow: number;
+  maxOutput: number;
+  reasoningEfforts: string[];
+  supportsTools: boolean;
+  supportsStreaming: boolean;
+  inputCostPerM: number;
+  outputCostPerM: number;
+  latencyClass: string;
+  enabled: boolean;
+}
+
+export interface SpeedProfile {
+  id: string;
+  name: string;
+  description: string;
+  maxQueriesPerProblem: number;
+  maxTotalQueries: number;
+  vectorCandidates: number;
+  candidateLimit: number;
+  topK: number;
+  maxChunks: number;
+  reasoningEffort: string;
+}
+
+export interface ModelCatalog {
+  models: ModelProfile[];
+  speeds: SpeedProfile[];
+  defaultModel: string;
+  externalConfigured: boolean;
+}
+
+export interface UsageSummary {
+  llmCalls?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  reasoningTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+  estimatedCost?: number;
+}
+
+export interface Conversation {
+  id: string;
+  workspaceId: string;
+  title: string;
+  model?: string | null;
+  speedMode?: string;
+  reasoningEffort?: string | null;
+  summary?: string;
+  tokenCount?: number;
+  messageCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ToolCall {
+  tool: string;
+  args?: Record<string, unknown>;
+  status: string;
+  summary?: string;
+  result?: Record<string, unknown>;
+}
+
+export interface AssistantMessage {
+  id: string;
+  conversationId: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[];
+  answer?: StructuredAnswer | null;
+  toolCalls: ToolCall[];
+  usage: UsageSummary;
+  meta?: Record<string, unknown>;
+  createdAt?: string;
+}
+
+export interface Proposal {
+  id: string;
+  type: string;
+  status: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  conversationId?: string | null;
+  createdAt?: string;
+  resolvedAt?: string | null;
 }
 
 export interface PatientNote {
@@ -387,7 +511,12 @@ export interface AnalyzeResult {
   answer?: StructuredAnswer | null;
   citations?: Citation[];
   caseSnapshot?: CaseSnapshot | null;
+  labInterpretation?: LabInterpretation[];
   evidenceSummary?: Record<string, unknown>;
+  usage?: UsageSummary;
+  speedMode?: string;
+  reasoningEffort?: string | null;
+  modelProfile?: ModelProfile | null;
   summary?: string;
   summary_citations?: string[];
   summary_source?: string;

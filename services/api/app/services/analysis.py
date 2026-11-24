@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import sha256_hex
+from app.rag import model_registry as models
 from app.rag import phi, pipeline
 from app.rag.case_snapshot import CaseSnapshot
 from app.repositories import content
@@ -35,6 +36,8 @@ class AtlasRetriever:
         include_draft: bool,
         min_score: float,
         top_k: int,
+        num_candidates: int | None = None,
+        candidate_limit: int | None = None,
     ) -> None:
         self.db = db
         self.inference = inference
@@ -42,6 +45,8 @@ class AtlasRetriever:
         self.include_draft = include_draft
         self.min_score = min_score
         self.top_k = max(1, min(top_k, 20))
+        self.num_candidates = num_candidates
+        self.candidate_limit = candidate_limit
 
     def _filter(self) -> dict[str, Any]:
         status = {"$in": ["final", "draft"]} if self.include_draft else "final"
@@ -53,13 +58,15 @@ class AtlasRetriever:
 
     async def _vector_search(self, query_vector: list[float]) -> list[dict[str, Any]]:
         settings = get_settings()
+        num_candidates = self.num_candidates or settings.vector_num_candidates
+        candidate_limit = self.candidate_limit or settings.vector_candidate_limit
         stage = {
             "$vectorSearch": {
                 "index": settings.vector_index_name,
                 "path": "embedding",
                 "queryVector": query_vector,
-                "numCandidates": settings.vector_num_candidates,
-                "limit": settings.vector_candidate_limit,
+                "numCandidates": num_candidates,
+                "limit": candidate_limit,
                 "filter": self._filter(),
             }
         }
@@ -82,7 +89,7 @@ class AtlasRetriever:
         }
         try:
             cursor = await self.db.chunks.aggregate([stage, project])
-            return await cursor.to_list(length=settings.vector_candidate_limit)
+            return await cursor.to_list(length=candidate_limit)
         except Exception as exc:
             raise pipeline.BackendError(
                 "Vector search failed. Confirm the Atlas Local image is running and "
@@ -91,6 +98,7 @@ class AtlasRetriever:
 
     async def _text_search(self, query: str) -> list[dict[str, Any]]:
         settings = get_settings()
+        candidate_limit = self.candidate_limit or settings.vector_candidate_limit
         if not settings.hybrid_search_enabled:
             return []
         filters = [
@@ -131,7 +139,7 @@ class AtlasRetriever:
         }
         try:
             cursor = await self.db.chunks.aggregate([stage, project])
-            return await cursor.to_list(length=settings.vector_candidate_limit)
+            return await cursor.to_list(length=candidate_limit)
         except Exception as exc:
             log.warning("atlas_text_search_failed", error=str(exc))
             return []
@@ -220,11 +228,13 @@ class AnalysisBackend:
         inference: InferenceService,
         provider: str,
         model: str | None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.retriever = retriever
         self.inference = inference
         self.provider = provider
         self.model = model
+        self.reasoning_effort = reasoning_effort
         self.last_generation_meta: dict[str, Any] = {}
 
     async def retrieve(self, query: str) -> dict[str, Any]:
@@ -248,7 +258,7 @@ class AnalysisBackend:
                 temperature=0.0,
                 model=self.model,
                 meta=self.last_generation_meta,
-                reasoning_effort=reasoning_effort,
+                reasoning_effort=reasoning_effort or self.reasoning_effort,
             )
         except InferenceError as exc:
             raise pipeline.BackendError(str(exc)) from exc
@@ -272,6 +282,7 @@ class LlmOnlyBackend:
         self.inference = inference
         self.provider = provider
         self.model = model
+        self.reasoning_effort: str | None = None
         self.last_generation_meta: dict[str, Any] = {}
 
     async def generate(
@@ -289,7 +300,7 @@ class LlmOnlyBackend:
                 temperature=0.0,
                 model=self.model,
                 meta=self.last_generation_meta,
-                reasoning_effort=reasoning_effort,
+                reasoning_effort=reasoning_effort or self.reasoning_effort,
             )
         except InferenceError as exc:
             raise pipeline.BackendError(str(exc)) from exc
@@ -342,8 +353,13 @@ async def resolve_inference_choice(
                 "External LLM is not configured on the server. Configure EXTERNAL_LLM_API_KEY or use Colab."
             )
         selected_model = selected_model or settings.external_llm_model
-        if selected_model not in settings.external_models:
-            raise AppError("External model is not allowed by EXTERNAL_LLM_MODELS")
+        available = await models.get_models(settings)
+        available_ids = {profile.id for profile in available}
+        if selected_model not in available_ids:
+            if available:
+                selected_model = available[0].id
+            else:
+                raise AppError("External model list is unavailable from the provider")
     else:
         selected_model = None
     return selected_provider, selected_model
@@ -360,6 +376,8 @@ async def prepare_run(
     include_draft: bool | None = None,
     test_case_id: str | None = None,
     case_snapshot: CaseSnapshot | None = None,
+    speed_mode: str = "moderate",
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     selected_provider, selected_model = await resolve_inference_choice(
@@ -386,6 +404,8 @@ async def prepare_run(
         llm_text=llm_text,
         phi_redactions=redactions,
         case_snapshot=case_snapshot.model_dump() if case_snapshot else None,
+        speed_mode=speed_mode,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -423,6 +443,19 @@ async def run_analysis(
     max_total_queries = max(1, min(int(retrieval.get("maxTotalQueries") or 24), 60))
     max_problems = int(retrieval.get("maxProblems", 8))
     include_draft = bool(run.get("includeDraft") or retrieval.get("includeDraft", False))
+    speed = models.speed_profile(run.get("speedMode"))
+    try:
+        model_profile = await models.get_model(get_settings(), model)
+    except ValueError:
+        model_profile = (await models.get_models(get_settings()))[0]
+    reasoning_effort = models.normalize_reasoning(
+        model_profile, run.get("reasoningEffort"), speed
+    )
+    top_k = max(1, min(top_k, speed.topK))
+    max_chunks = max(1, min(max_chunks, speed.maxChunks))
+    max_queries_per_problem = max(1, min(max_queries_per_problem, speed.maxQueriesPerProblem))
+    max_total_queries = max(1, min(max_total_queries, speed.maxTotalQueries))
+    max_problems = max(1, min(max_problems, speed.maxProblems))
     try:
         case_snapshot = (
             CaseSnapshot.model_validate(run["caseSnapshot"])
@@ -466,12 +499,15 @@ async def run_analysis(
         include_draft=include_draft,
         min_score=min_score,
         top_k=top_k,
+        num_candidates=speed.vectorCandidates,
+        candidate_limit=speed.candidateLimit,
     )
     backend = AnalysisBackend(
         retriever=retriever,
         inference=inference,
         provider=provider,
         model=model,
+        reasoning_effort=reasoning_effort,
     )
 
     try:
@@ -487,6 +523,7 @@ async def run_analysis(
             max_chunks=max_chunks,
             min_score=min_score,
             case_snapshot=case_snapshot,
+            compose=speed.composeAnswer,
         )
     except Exception as exc:
         elapsed = round(time.monotonic() - started, 2)
@@ -503,11 +540,21 @@ async def run_analysis(
         raise
 
     elapsed = round(time.monotonic() - started, 2)
+    usage = result.get("usage") or {}
+    cost = (
+        float(usage.get("promptTokens") or 0) / 1_000_000 * model_profile.inputCostPerM
+        + float(usage.get("completionTokens") or 0) / 1_000_000 * model_profile.outputCostPerM
+    )
+    usage["estimatedCost"] = round(cost, 6)
     result = {
         **result,
         "runId": run_id,
         "provider": provider,
         "model": model,
+        "speedMode": speed.id,
+        "reasoningEffort": reasoning_effort,
+        "modelProfile": model_profile.model_dump(),
+        "usage": usage,
         "configVersion": config_doc.get("version"),
         "timings": {"seconds": elapsed},
     }
@@ -520,6 +567,7 @@ async def run_analysis(
             "progress": 100,
             "result": result,
             "timings": {"seconds": elapsed},
+            "usage": usage,
             "error": None,
         },
     )

@@ -7,6 +7,7 @@ import {
   FileText,
   FlaskConical,
   LogOut,
+  MessageSquare,
   Settings,
   ShieldCheck,
   Workflow,
@@ -18,7 +19,8 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui/feedback";
 
 const NAV = [
-  { to: "ask", label: "Ask", icon: Brain },
+  { to: "ask", label: "Consultant", icon: Brain },
+  { to: "assistant", label: "Assistant", icon: MessageSquare },
   { to: "documents", label: "Documents", icon: FileText },
   { to: "workflow", label: "Workflow", icon: Workflow },
   { to: "rules", label: "Rules", icon: ShieldCheck },

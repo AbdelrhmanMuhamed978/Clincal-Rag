@@ -406,6 +406,8 @@ class AnalyzeIn(APIModel):
     provider: ProviderName | None = None
     model: str | None = None
     caseSnapshot: CaseSnapshot | None = None
+    speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
+    reasoningEffort: str | None = None
 
 
 class CaseExtractIn(APIModel):
@@ -417,6 +419,23 @@ class CaseExtractIn(APIModel):
 class AnalyzeStartOut(APIModel):
     runId: str
     jobId: str
+
+
+class AssistantChatIn(APIModel):
+    conversationId: str | None = None
+    message: str = Field(min_length=1)
+    provider: ProviderName | None = None
+    model: str | None = None
+    speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
+    reasoningEffort: str | None = None
+    webSearch: bool = False
+
+
+class ConversationCreateIn(APIModel):
+    title: str = Field(default="New conversation", max_length=160)
+    model: str | None = None
+    speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
+    reasoningEffort: str | None = None
 
 
 class RunOut(APIModel):

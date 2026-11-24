@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.rag import facts as F
+from app.rag.drugs import DRUG_WORDS
 
 SNAPSHOT_PROMPT = """You are a clinical case parser. Build a structured snapshot for every patient described in the case.
 Rules:
@@ -23,6 +24,7 @@ Rules:
 - Capture sex at birth and gender identity separately when stated. Capture pregnancy or postpartum status when stated.
 - Vitals: use canonical units (temperature in Celsius, SpO2 percent, GCS total).
 - Labs: use canonical units where stated; put non-standard labs in "other" as "name: value unit".
+- Capture phosphate, calcium, albumin, bicarbonate, chloride, BUN, liver enzymes, bilirubin and INR when present.
 - Medications: include name, dose, route, frequency and indication only when stated.
 - "conditions" means active diagnoses or syndromes explicitly stated or directly described (for example "confirmed cryptococcal meningitis"). If the case describes a syndrome that strongly supports a diagnosis but does not confirm it, include a separate condition prefixed with "suspected " (for example "suspected cryptococcal meningitis"). Never present a suspected diagnosis as confirmed.
 - "symptoms" means the patient's reported symptoms or abnormal findings (for example poor weight gain, persistent cough, headache, neck stiffness). Do not put symptoms in conditions unless the text explicitly labels them as a diagnosis.
@@ -82,8 +84,18 @@ class LabValues(BaseModel):
     potassium: float | None = None
     magnesium: float | None = None
     sodium: float | None = None
+    bicarbonate: float | None = None
+    chloride: float | None = None
+    phosphate: float | None = None
+    calcium: float | None = None
+    albumin: float | None = None
+    bun: float | None = None
     glucose: float | None = None
     lactate: float | None = None
+    ast: float | None = None
+    alt: float | None = None
+    bilirubin: float | None = None
+    inr: float | None = None
     other: dict[str, str] = Field(default_factory=dict)
 
 
@@ -232,6 +244,23 @@ def age_band(value: float | None, unit: str = "years") -> str | None:
     return "older_adult"
 
 
+def normalize_labs(labs: LabValues) -> LabValues:
+    """Normalise common unit variants before interpretation."""
+    if labs.platelets is not None and labs.platelets > 1000:
+        labs.platelets = labs.platelets / 1000
+    if labs.wbc is not None and labs.wbc > 1000:
+        labs.wbc = labs.wbc / 1000
+    if labs.hemoglobin is not None and labs.hemoglobin > 25:
+        labs.hemoglobin = labs.hemoglobin / 10
+    if labs.creatinine is not None and labs.creatinine > 20:
+        labs.creatinine = labs.creatinine / 88.4
+    if labs.bilirubin is not None and labs.bilirubin > 20:
+        labs.bilirubin = labs.bilirubin / 17.1
+    if labs.glucose is not None and 1.0 <= labs.glucose < 30:
+        labs.glucose = labs.glucose * 18
+    return labs
+
+
 def _patient_from_facts(text: str) -> PatientSnapshot:
     fx = F.analyze_facts(text)
     values = fx["values"]
@@ -261,6 +290,21 @@ def _patient_from_facts(text: str) -> PatientSnapshot:
         glucose=values.get("glucose"),
         lactate=values.get("lactate"),
     )
+    for key, pattern in {
+        "phosphate": r"\b(?:phosphate|phosphorus|po4)\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "calcium": r"\b(?:calcium|ca)\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "albumin": r"\balbumin\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "bicarbonate": r"\b(?:bicarbonate|bicarb|hco3)\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "chloride": r"\b(?:chloride|cl)\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "bun": r"\b(?:bun|blood urea nitrogen)\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "ast": r"\bast\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "alt": r"\balt\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "bilirubin": r"\b(?:bilirubin|t\.?\s?bil)\s*[:=]?\s*(\d+(?:\.\d+)?)",
+        "inr": r"\binr\s*[:=]?\s*(\d+(?:\.\d+)?)",
+    }.items():
+        match = re.search(pattern, text, re.I)
+        if match:
+            setattr(labs, key, float(match[1]))
     cd4 = re.search(
         r"\bcd4(?:\s*(?:count|cell count))?\s*(?:of\s*)?[:=]?\s*(\d{1,4})\b",
         text,
@@ -289,6 +333,9 @@ def _patient_from_facts(text: str) -> PatientSnapshot:
         re.I,
     ):
         name = match.group(1)
+        words = set(re.findall(r"[a-z]+", name.lower()))
+        if not (words & DRUG_WORDS):
+            continue
         if name.lower() in known_meds or name.lower() in {
             "blood",
             "pressure",
@@ -308,6 +355,7 @@ def _patient_from_facts(text: str) -> PatientSnapshot:
     age_value = values.get("age")
     band = age_band(age_value) if age_value is not None else None
     sex = {"F": "female", "M": "male"}.get(values.get("sex"), None)
+    normalize_labs(labs)
     return PatientSnapshot(
         label="Patient 1",
         age=AgeInfo(value=age_value, unit="years", band=band),
@@ -505,9 +553,58 @@ async def extract_case_snapshot(text: str, backend: Any) -> CaseSnapshot:
                 patient.age.band = age_band(patient.age.value, patient.age.unit)
             if patient.age.band not in AGE_BANDS:
                 patient.age.band = age_band(patient.age.value, patient.age.unit)
+            normalize_labs(patient.labs)
             patient.confidence = patient.confidence or 0.8
         if len(snapshot.patients) == 1:
             patient = snapshot.patients[0]
+            deterministic = _patient_from_facts(text)
+            for field in (
+                "phosphate",
+                "calcium",
+                "albumin",
+                "bicarbonate",
+                "chloride",
+                "bun",
+                "ast",
+                "alt",
+                "bilirubin",
+                "inr",
+                "potassium",
+                "magnesium",
+                "sodium",
+                "glucose",
+                "lactate",
+                "creatinine",
+                "hemoglobin",
+                "wbc",
+                "platelets",
+                "cd4",
+                "viralLoad",
+            ):
+                if getattr(patient.labs, field) is None and getattr(deterministic.labs, field) is not None:
+                    setattr(patient.labs, field, getattr(deterministic.labs, field))
+            for field in (
+                "bloodPressure",
+                "systolic",
+                "diastolic",
+                "meanArterialPressure",
+                "heartRate",
+                "respiratoryRate",
+                "temperatureC",
+                "spo2",
+                "gcs",
+            ):
+                if getattr(patient.vitals, field) is None and getattr(deterministic.vitals, field) is not None:
+                    setattr(patient.vitals, field, getattr(deterministic.vitals, field))
+            if patient.age.value is None and deterministic.age.value is not None:
+                patient.age = deterministic.age
+            if patient.sexAtBirth is None and deterministic.sexAtBirth is not None:
+                patient.sexAtBirth = deterministic.sexAtBirth
+            known_meds = {med.name.lower() for med in patient.medications}
+            for medication in deterministic.medications:
+                if medication.name.lower() not in known_meds:
+                    patient.medications.append(medication)
+            normalize_labs(patient.labs)
             if not patient.availableResources:
                 patient.availableResources = _available_resources(text)
             if patient.careContext is None:
