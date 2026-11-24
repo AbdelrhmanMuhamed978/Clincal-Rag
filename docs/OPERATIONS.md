@@ -286,6 +286,23 @@ version that produced it.
   If the tunnel drops mid-run, fix the tunnel and re-run; failed runs are not
   evidence about retrieval quality.
 
+### Model and assistant baseline (2026-11-24)
+
+- The provider catalogue returned 31 chat models. For
+  `deepseek-v4.1-flash`: 1,000,000 context, 384,000 max output, reasoning
+  `low/high/max`, $0.15/$0.60 per 1M input/output tokens. The UI reads these
+  values from the provider; there is no hard-coded model list.
+- Assistant quick mode returned a verified induction answer in about 60–110
+  seconds with one LLM call; consultant quick for a multi-problem case took
+  about 3–4 minutes. Moderate/thinker modes take longer because they add
+  planning, extraction and composition passes.
+- Lab interpretation was verified with potassium, phosphate, calcium,
+  albumin, magnesium, creatinine and platelet values; unit normalization now
+  converts `85,000/uL` platelets to `85 ×10³/uL` and flags it low.
+- Empiric therapy is reported as not covered unless a verified guideline item
+  or a local protocol explicitly contains it. No local empiric protocol is
+  loaded in this deployment.
+
 ## Incident notes
 
 - **Vector index not queryable**: wait for the Atlas Local `mongot` process;
