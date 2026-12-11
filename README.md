@@ -125,11 +125,14 @@ docker compose -f infra/docker-compose.yml --env-file .env restart api worker
 
 ```text
 Upload PDF
-  -> parse (PyMuPDF) + deterministic chunking
+  -> parse (PyMuPDF) + LLM chunking plan (kept across profiling outages)
+  -> deterministic chunking + optional LLM semantics/population per chunk
   -> review / accept chunks
   -> index accepted chunks (PubMedBERT embeddings -> Atlas)
   -> Ask -> plan -> retrieve -> rerank -> draft -> verify
 ```
+
+Metadata edited after upload (**Documents -> Metadata**, including profile suggestions) is copied to every chunk at once, so citation labels, draft/superseded handling and retrieval filters change without re-embedding. A failed indexing run records its error; provider outages (429/5xx/timeout) are marked retryable and can be retried from the document card.
 
 The **Ask** screen shows:
 
@@ -192,6 +195,23 @@ EXTERNAL_LLM_MODELS=gpt-4.1-mini,gpt-4.1,gpt-4o-mini
 ```
 
 Restart `api` and `worker`, then choose **External LLM** in workspace **Settings** or on the **Ask** screen. The provider and model are recorded on every run. API keys never reach the browser. If Colab is offline, external generation alone cannot retrieve sources.
+
+---
+
+## Groq option
+
+Groq is a second generation-only provider that speaks the OpenAI chat-completions API. Retrieval still uses Colab embeddings and reranking.
+
+Set on the server:
+
+```env
+GROQ_BASE_URL=https://api.groq.com/openai/v1
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_MODELS=openai/gpt-oss-120b,openai/gpt-oss-20b,llama-3.3-70b-versatile
+```
+
+Restart `api` and `worker`, then choose **Groq** in workspace **Settings**, the **Ask** screen, or the assistant. The model list is read live from the provider's `GET /models` (cached five minutes); `GROQ_MODELS` only pins the preferred order and is the fallback when the provider is unreachable. `INFERENCE_MODE=on_prem` blocks Groq the same way it blocks the external LLM.
 
 ---
 
@@ -304,6 +324,10 @@ npm run lint
 npm run build
 ```
 
+CI (`.github/workflows/ci.yml`) runs pytest, ruff, mypy, `tsc --noEmit`,
+`vitest run`, `vite build`, plus an integration job with Atlas Local, Redis,
+the API, the worker, fake inference and `scripts/live_test.py`.
+
 Current backend suite covers:
 
 - deterministic facts, derived scores, flags, drug normalisation
@@ -338,7 +362,13 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 | `MIN_RERANK`, `TOP_K`, `MAX_CHUNKS`, `QUERIES_PER_PROBLEM`, `MAX_PROBLEMS` | RAG defaults (published config can override) |
 | `INCLUDE_DRAFT_DEFAULT` | Include draft guidelines by default |
 | `CHUNK_MAX_TOKENS` | Deterministic chunk size |
+| `CHUNK_SEMANTIC_ENABLED` | One-sentence LLM meaning + stated population per chunk (reranker only) |
 | `INFERENCE_TOKEN`, `USE_VLLM`, `OLLAMA_BASE_URL` | Inference server |
+| `INFERENCE_MODE` | `hybrid` (default) or `on_prem` (external LLM disabled) |
+| `SEMANTIC_GATE_ENABLED` | NLI/LLM second gate (reject-only) |
+| `PHI_REDACTION_ENABLED`, `PHI_NER_ENABLED` | Identifier redaction before inference |
+| `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | Retention windows |
+| `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | OpenTelemetry traces/metrics (needs the `otel` extra) |
 
 ---
 
@@ -346,14 +376,24 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 
 1. Every recommendation must cite a retrieved source.
 2. The quote must be a normalised verbatim substring of the cited source.
-3. Every number in the recommendation must appear in the source.
+3. Every number in the recommendation must appear in the source, or be an exact
+   unit conversion of a source number (`2 g` ↔ `2000 mg`). Cross-dimension
+   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches.
 4. Wording must not be stronger than the source (`suggest` cannot become `must`).
-5. Negations, populations, qualifiers and conditions must not be dropped or flipped.
+5. Negations, populations, qualifiers and conditions must not be dropped or flipped
+   (including pediatric-only quotes reused for adults and vice versa).
 6. Citation label, section, page, strength and draft status come from source metadata, never from the LLM.
 7. Rejected statements are shown separately; problems with no verified statement become “not covered”.
 8. Draft guidelines are excluded by default and marked DRAFT when explicitly included.
-9. The verifier is code-only and cannot be disabled by config.
-10. An LLM judge may be added later as a second gate, never as a replacement.
+9. Superseded guideline versions are excluded from retrieval and cannot be indexed.
+10. The verifier is code-only and cannot be disabled by config.
+11. A semantic (NLI/LLM) second gate may reject items the code verifier accepted;
+    it can never admit an item the code rejected. Both decisions are logged
+    (`verifier_decisions`, `semantic_gate_decisions`).
+12. Empiric therapy may only come from a `local_policy` document; it is labeled
+    “Local protocol, not guideline evidence” and never presented as guideline evidence.
+13. When two verified sources take opposite positions on the same drug, the answer
+    lists the conflict explicitly instead of choosing one silently.
 
 ---
 
@@ -365,7 +405,20 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 - Colab requires `X-Inference-Token`; it must never be exposed without it.
 - External LLM keys are server-side only.
 - Do not expose MongoDB or Redis publicly.
-- For real patient data: use TLS, disk encryption, backups, audit logging, and a compliant inference/email provider. Colab is not a HIPAA-covered service; de-identify or use an approved environment.
+- `INFERENCE_MODE=on_prem` keeps every request (prompts and PHI) on Colab/local
+  inference and rejects external-provider selection server-side.
+- `PHI_NER_ENABLED=true` adds Presidio PERSON detection to redaction (install the
+  `phi` extra). Structured identifiers (EMAIL, URL, SSN, MRN, PHONE) are always
+  redacted, and every structured log line is scrubbed before rendering.
+- Retention is enforced by a daily ARQ cron (03:15 UTC): terminal runs and jobs,
+  stale conversations/messages/memory and old audit events are deleted according
+  to `RETENTION_*_DAYS`.
+- Encryption at rest is a deployment responsibility: enable Atlas/Atlas Local
+  encryption plus encrypted disks and encrypted backups. TLS is required between
+  browser, API, MongoDB, Redis and inference in production.
+- This project is **not** a HIPAA-certified product and makes no HIPAA claim.
+  Using PHI requires a signed BAA with every processor (hosting, email, inference)
+  and an appropriate deployment review.
 - `REQUIRE_EMAIL_VERIFICATION` should be `true` outside local development.
 
 ---
@@ -378,11 +431,17 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 **`Vector search failed`**
 Check that `chunks_vector` exists, `EMBEDDING_DIM` matches the model (768), and chunks have `indexStatus=indexed`.
 
+**`Indexing failed`**
+The document card shows the provider error. Outages (HTTP 429/5xx, timeout, connection error) are marked retryable; **Retry indexing** re-embeds only the chunks that are not indexed yet.
+
 **Colab 401**
 `COLAB_TOKEN` must match `INFERENCE_TOKEN` in the notebook.
 
 **External LLM option disabled**
 Set `EXTERNAL_LLM_API_KEY` on the server and restart the API. The browser never sees the key.
+
+**Groq option disabled**
+Set `GROQ_API_KEY` on the server and restart the API. The browser never sees the key.
 
 **Upload parses but Ask returns “not covered”**
 Index accepted chunks first. Review chunks, accept them, then click **Index accepted**.
@@ -394,24 +453,32 @@ Use the Vite proxy or deploy the SPA and API under the same site. `COOKIE_SECURE
 
 ## Legacy code
 
-The v1 ASP.NET/EF/SQL/Firebase/Next.js implementation is kept for reference in `backend/`, `frontend/`, `colab/`, and the root Python files. It is not part of the v2 runtime. The active v2 application is:
+The v1 Python/Colab implementation, the old SQL schema and an earlier duplicate
+repository snapshot are in `legacy/` and are **not part of the runtime**. The
+retired ASP.NET/Next.js trees are preserved in Git history. See
+[`legacy/README.md`](legacy/README.md) for the path mapping.
+
+The active v2 application is:
 
 ```text
-apps/web          React SPA
-services/api      FastAPI backend + ARQ worker
+apps/web           React SPA
+services/api       FastAPI backend + ARQ worker
 services/inference Colab/local model server
-infra             Docker Compose + Caddy
+infra              Docker Compose topology
 ```
 
-The Git baseline commit `legacy baseline before v2 migration` preserves the original state.
+[`ACTIVE_RUNTIME.md`](ACTIVE_RUNTIME.md) is the canonical map of modules and
+startup commands. The Git baseline commit `legacy baseline before v2 migration`
+preserves the original state.
 
 ---
 
 ## Current limitations
 
-- The Ask screen uses polling; the backend also exposes SSE at `/analyze/{runId}/events`.
-- No embedded PDF viewer; page text is shown beside chunks.
+- Case analyses can take several minutes; single questions are usually under a minute.
 - No email invitations; an owner adds an existing registered user by email.
-- No test-case delete endpoint yet.
-- No CI pipeline or production TLS configuration yet.
-- Atlas Local is development-only; for production use Atlas or self-managed `mongot`.
+- SSE carries status, progress and the final message; it is not token-by-token streaming.
+- Atlas Local is development-only; production needs Atlas or self-managed `mongot`.
+- External generation providers receive case and guideline text. Use
+  `INFERENCE_MODE=on_prem` when PHI cannot leave the environment.
+- This project is not a validated medical device and makes no HIPAA claim.

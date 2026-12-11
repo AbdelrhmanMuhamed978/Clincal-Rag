@@ -23,6 +23,9 @@ data/
 *.db
 *.sqlite
 
+# legacy duplicate snapshot (large, may contain its own .env)
+legacy/project/
+
 # secrets and local environment
 .env
 .env.local

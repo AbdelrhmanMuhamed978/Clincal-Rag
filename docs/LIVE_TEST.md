@@ -275,6 +275,10 @@ The index must be `READY` and chunks must be `indexStatus=indexed`.
 
 Set `EXTERNAL_LLM_API_KEY` server-side and restart. The browser never receives the key.
 
+**Groq option disabled**
+
+Set `GROQ_API_KEY` server-side and restart. The browser never receives the key.
+
 **Port 6379 conflict**
 
 The Compose Redis uses host port `6380`. Native API can keep using the existing local Redis on `6379`; the Compose API uses `redis://redis:6379/0` internally.

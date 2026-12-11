@@ -36,7 +36,10 @@
 - `app.py`, `config.py`, root `pipeline.py` (superseded by `services/api/app/rag/`)
 - SQL Server and Firebase dependencies
 
-The old code remains in the repository for reference and in the `legacy baseline before v2 migration` Git commit.
+The old code now lives under `legacy/` for reference only (see
+`legacy/README.md`) and remains available in the
+`legacy baseline before v2 migration` Git commit. Nothing in the active runtime
+imports it.
 
 ## Data migration
 

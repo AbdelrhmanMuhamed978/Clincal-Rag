@@ -14,7 +14,9 @@ docker compose -f infra/docker-compose.yml ps
 ```
 
 The API image contains `app`, the worker uses the same image with the ARQ
-command. The web image is a Vite build proxied by Caddy inside the container.
+command. The web image runs the Vite development server on port 5173; Vite
+proxies `/api` to the API service. Compose is a local-development topology, not
+a production web server.
 After changing `.env`, recreate the API and worker:
 
 ```powershell
