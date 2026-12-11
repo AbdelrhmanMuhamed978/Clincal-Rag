@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, FlaskConical, Play, XCircle } from "lucide-react";
-import { get, post } from "@/lib/api";
+import { CheckCircle2, FlaskConical, Play, Trash2, XCircle } from "lucide-react";
+import { del, get, post } from "@/lib/api";
 import type { TestCase, TestRunRef } from "@/lib/types";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -64,6 +64,15 @@ export function TestsPage() {
       toast.success(`Queued ${data.runs.length} test run(s)`);
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Run failed"),
+  });
+
+  const remove = useMutation({
+    mutationFn: (testId: string) => del(`/workspaces/${workspaceId}/tests/${testId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["tests", workspaceId] });
+      toast.success("Test case deleted");
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Delete failed"),
   });
 
   return (
@@ -148,9 +157,23 @@ export function TestsPage() {
                         <span className="text-slate-500">Created {formatDate(test.createdAt)}</span>
                       </div>
                     </div>
-                    <Button size="sm" variant="outline" onClick={() => run.mutate([test.id])} disabled={run.isPending}>
-                      <Play className="h-3.5 w-3.5" /> Run
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="outline" onClick={() => run.mutate([test.id])} disabled={run.isPending}>
+                        <Play className="h-3.5 w-3.5" /> Run
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={remove.isPending}
+                        onClick={() => {
+                          if (window.confirm(`Delete test case “${test.name}”?`)) {
+                            remove.mutate(test.id);
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </Button>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-2 text-sm text-slate-600">
                     <p className="font-mono text-xs text-slate-500">{truncate(test.inputText, 220)}</p>

@@ -53,11 +53,18 @@ export function SettingsPage() {
   });
 
   useEffect(() => {
-    if (settingsQuery.data) {
-      setProvider(settingsQuery.data.provider);
-      setModel(settingsQuery.data.model || settingsQuery.data.externalModels[0] || "");
-    }
+    if (!settingsQuery.data) return;
+    const saved = settingsQuery.data;
+    const models =
+      (saved.provider === "groq" ? saved.groqModels : saved.externalModels) || [];
+    setProvider(saved.provider);
+    setModel(
+      saved.model && models.includes(saved.model) ? saved.model : models[0] || "",
+    );
   }, [settingsQuery.data]);
+
+  const modelsFor = (name: ProviderName) =>
+    (name === "groq" ? settingsQuery.data?.groqModels : settingsQuery.data?.externalModels) || [];
 
   const canEdit = workspaceQuery.data?.role === "owner" || workspaceQuery.data?.role === "editor";
   const isOwner = workspaceQuery.data?.role === "owner";
@@ -66,9 +73,10 @@ export function SettingsPage() {
     mutationFn: () =>
       patch<InferenceSettings>(`/workspaces/${workspaceId}/settings/inference`, {
         provider,
-        model: provider === "external" ? model : undefined,
+        model: provider !== "colab" ? model : undefined,
       }),
     onSuccess: () => {
+      setError("");
       toast.success("Inference settings saved");
       queryClient.invalidateQueries({ queryKey: ["inference-settings", workspaceId] });
     },
@@ -80,6 +88,7 @@ export function SettingsPage() {
       post<Member>(`/workspaces/${workspaceId}/members`, { email, role }),
     onSuccess: () => {
       setEmail("");
+      setError("");
       queryClient.invalidateQueries({ queryKey: ["members", workspaceId] });
       toast.success("Member added");
     },
@@ -123,16 +132,26 @@ export function SettingsPage() {
                 <select
                   className="input"
                   value={provider}
-                  onChange={(event) => setProvider(event.target.value as ProviderName)}
+                  onChange={(event) => {
+                    const next = event.target.value as ProviderName;
+                    setProvider(next);
+                    setError("");
+                    if (next !== "colab") {
+                      setModel(modelsFor(next)[0] || "");
+                    }
+                  }}
                   disabled={!canEdit}
                 >
                   <option value="colab">Colab (default)</option>
                   <option value="external" disabled={!settingsQuery.data?.externalConfigured}>
                     External LLM {settingsQuery.data?.externalConfigured ? "" : "(not configured)"}
                   </option>
+                  <option value="groq" disabled={!settingsQuery.data?.groqConfigured}>
+                    Groq {settingsQuery.data?.groqConfigured ? "" : "(not configured)"}
+                  </option>
                 </select>
               </div>
-              {provider === "external" && (
+              {provider !== "colab" && (
                 <div>
                   <Label>Model</Label>
                   <select
@@ -141,7 +160,7 @@ export function SettingsPage() {
                     onChange={(event) => setModel(event.target.value)}
                     disabled={!canEdit}
                   >
-                    {(settingsQuery.data?.externalModels || []).map((name) => (
+                    {modelsFor(provider).map((name) => (
                       <option key={name} value={name}>
                         {name}
                       </option>
@@ -165,7 +184,7 @@ export function SettingsPage() {
               <CardTitle>Provider health</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2">
-              {(["colab", "external"] as const).map((name) => {
+              {(["colab", "external", "groq"] as const).map((name) => {
                 const health = healthQuery.data?.[name];
                 return (
                   <div key={name} className="rounded-lg border border-slate-200 p-3">

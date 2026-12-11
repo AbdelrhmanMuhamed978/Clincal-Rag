@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { get, post } from "@/lib/api";
+import { get, post, streamGet } from "@/lib/api";
 import type {
   AnalyzeResult,
   AnswerItem,
@@ -36,6 +36,9 @@ import type {
   Run,
 } from "@/lib/types";
 import { PageHeader } from "@/components/PageHeader";
+import { AbbreviationCard } from "@/components/AbbreviationCard";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { normalizeAnswer } from "@/lib/answer";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,6 +55,28 @@ const SAMPLE_CASE =
   "Labs: Hb 9.5 g/dL, WBC 22,000/µL, platelets 25,000/µL, creatinine 2.5 mg/dL, potassium 3.0 mmol/L, magnesium 1.6 mg/dL, albumin 2.5 g/dL.";
 
 const CASE_MODE_WORDS = 25;
+
+function requestKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+const LAB_FIELDS: Array<[string, string]> = [
+  ["cd4", "CD4 (cells/µL)"],
+  ["viralLoad", "Viral load (copies/mL)"],
+  ["hemoglobin", "Hemoglobin (g/dL)"],
+  ["wbc", "WBC (/µL)"],
+  ["platelets", "Platelets (/µL)"],
+  ["creatinine", "Creatinine (mg/dL)"],
+  ["eGFR", "eGFR (mL/min)"],
+  ["potassium", "Potassium (mmol/L)"],
+  ["magnesium", "Magnesium (mg/dL)"],
+  ["sodium", "Sodium (mmol/L)"],
+  ["glucose", "Glucose (mg/dL)"],
+  ["lactate", "Lactate (mmol/L)"],
+];
 
 export function AskPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
@@ -95,11 +120,36 @@ export function AskPage() {
     queryKey: ["run", workspaceId, runId],
     queryFn: () => get<Run>(`/workspaces/${workspaceId}/analyze/${runId}`),
     enabled: Boolean(workspaceId && runId),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "done" || status === "failed" ? false : 1500;
-    },
   });
+  const runStreamRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!workspaceId || !runId) return;
+    const controller = new AbortController();
+    runStreamRef.current?.abort();
+    runStreamRef.current = controller;
+    streamGet(
+      `/workspaces/${workspaceId}/analyze/${runId}/events`,
+      (event, data) => {
+        if (event === "update" && data && typeof data === "object") {
+          queryClient.setQueryData(["run", workspaceId, runId], data as Run);
+        } else if (
+          event === "error" &&
+          data &&
+          typeof data === "object" &&
+          "detail" in data
+        ) {
+          setError(String((data as { detail: unknown }).detail || "Analysis stream failed"));
+        }
+      },
+      controller.signal,
+    ).catch((err) => {
+      if ((err as Error)?.name !== "AbortError") {
+        setError(err instanceof Error ? err.message : "Analysis stream failed");
+      }
+    });
+    return () => controller.abort();
+  }, [runId, workspaceId, queryClient]);
 
   useEffect(() => {
     if (runQuery.data?.status === "done") {
@@ -110,12 +160,15 @@ export function AskPage() {
 
   const selectedProvider = (provider || settingsQuery.data?.provider || "colab") as ProviderName;
   const externalModels = settingsQuery.data?.externalModels || [];
+  const groqModels = settingsQuery.data?.groqModels || [];
+  const providerModels = selectedProvider === "groq" ? groqModels : externalModels;
   const catalog = catalogQuery.data;
   const selectedModel =
     model ||
+    (providerModels.length ? providerModels[0] : "") ||
     catalog?.defaultModel ||
     settingsQuery.data?.model ||
-    (externalModels.length ? externalModels[0] : "");
+    "";
   const activeModel = catalog?.models.find((item) => item.id === selectedModel);
   const reasoningOptions = activeModel?.reasoningEfforts?.length
     ? activeModel.reasoningEfforts
@@ -127,7 +180,7 @@ export function AskPage() {
       post<CaseSnapshot>(`/workspaces/${workspaceId}/analyze/extract`, {
         message,
         provider: selectedProvider,
-        model: selectedProvider === "external" ? selectedModel : undefined,
+        model: selectedProvider !== "colab" ? selectedModel : undefined,
       }),
     onSuccess: (data) => {
       setSnapshot(data);
@@ -139,14 +192,15 @@ export function AskPage() {
 
   const start = useMutation({
     mutationFn: (payload: { message: string; caseSnapshot?: CaseSnapshot | null }) =>
-      post<{ runId: string; jobId: string }>(`/workspaces/${workspaceId}/analyze`, {
+      post<{ runId: string; jobId?: string | null }>(`/workspaces/${workspaceId}/analyze`, {
         message: payload.message,
         provider: selectedProvider,
-        model: selectedProvider === "external" ? selectedModel : undefined,
+        model: selectedProvider !== "colab" ? selectedModel : undefined,
         includeDraft,
         caseSnapshot: payload.caseSnapshot ?? undefined,
         speedMode,
         reasoningEffort: reasoningEffort || undefined,
+        idempotencyKey: requestKey(),
       }),
     onSuccess: (data) => {
       setRunId(data.runId);
@@ -155,6 +209,18 @@ export function AskPage() {
       queryClient.invalidateQueries({ queryKey: ["runs", workspaceId] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Analysis failed to start"),
+  });
+
+  const cancelRun = useMutation({
+    mutationFn: () => {
+      if (!runId) throw new Error("No analysis run to cancel");
+      return post<Run>(`/workspaces/${workspaceId}/analyze/${runId}/cancel`, {});
+    },
+    onSuccess: (data) => {
+      if (runId) queryClient.setQueryData(["run", workspaceId, runId], data);
+      toast("Analysis canceled");
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Could not cancel the run"),
   });
 
   const handleAnalyze = () => {
@@ -192,6 +258,9 @@ export function AskPage() {
             </Badge>
             <Badge tone={healthQuery.data?.external.ok ? "info" : "neutral"}>
               External LLM: {healthQuery.data?.external.ok ? "configured" : "not configured"}
+            </Badge>
+            <Badge tone={healthQuery.data?.groq?.ok ? "info" : "neutral"}>
+              Groq: {healthQuery.data?.groq?.ok ? "configured" : "not configured"}
             </Badge>
             <Button asChild variant="outline" size="sm">
               <Link to={`/w/${workspaceId}/assistant`}>
@@ -234,17 +303,24 @@ export function AskPage() {
                 id="provider"
                 className="input"
                 value={selectedProvider}
-                onChange={(event) => setProvider(event.target.value as ProviderName)}
+                onChange={(event) => {
+                  setProvider(event.target.value as ProviderName);
+                  setModel("");
+                  setReasoningEffort("");
+                }}
               >
                 <option value="colab">Colab (default)</option>
                 <option value="external" disabled={!settingsQuery.data?.externalConfigured}>
                   External LLM {settingsQuery.data?.externalConfigured ? "" : "(not configured)"}
                 </option>
+                <option value="groq" disabled={!settingsQuery.data?.groqConfigured}>
+                  Groq {settingsQuery.data?.groqConfigured ? "" : "(not configured)"}
+                </option>
               </select>
             </div>
-            {selectedProvider === "external" && (
+            {selectedProvider !== "colab" && (
               <div className="min-w-48">
-                <Label htmlFor="model">External model</Label>
+                <Label htmlFor="model">{selectedProvider === "groq" ? "Groq model" : "External model"}</Label>
                 <select
                   id="model"
                   className="input"
@@ -254,7 +330,7 @@ export function AskPage() {
                     setReasoningEffort("");
                   }}
                 >
-                  {externalModels.map((name) => (
+                  {providerModels.map((name) => (
                     <option key={name} value={name}>
                       {name}
                     </option>
@@ -337,10 +413,27 @@ export function AskPage() {
             <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3">
               <div className="flex items-center justify-between text-xs font-medium text-sky-800">
                 <span className="flex items-center gap-1">
-                  {run.status === "failed" ? <XCircle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+                  {run.status === "failed" || run.status === "canceled" ? (
+                    <XCircle className="h-3.5 w-3.5" />
+                  ) : (
+                    <Clock className="h-3.5 w-3.5" />
+                  )}
                   {run.stage || run.status}
                 </span>
-                <span>{run.progress}%</span>
+                <span className="flex items-center gap-2">
+                  {run.progress}%
+                  {run.status === "queued" || run.status === "running" ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() => cancelRun.mutate()}
+                      disabled={cancelRun.isPending}
+                    >
+                      {cancelRun.isPending ? <Spinner /> : "Cancel"}
+                    </Button>
+                  ) : null}
+                </span>
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
                 <div
@@ -511,12 +604,26 @@ function ResultView({
       )}
 
       {result.answer ? (
-        <AnswerCard
-          result={result}
-          citations={citations}
-          onCitation={onCitation}
-          onGoToCitation={onGoToCitation}
-        />
+        <ErrorBoundary
+          label="answer-card"
+          resetKey={`${run?.id ?? ""}:${result.answer.source ?? ""}`}
+          fallback={
+            <Card className="border-rose-200">
+              <CardContent className="pt-4 text-sm text-rose-700">
+                The structured answer could not be rendered. The verified problem-level evidence
+                below is still complete and can be used directly.
+              </CardContent>
+            </Card>
+          }
+        >
+          <AnswerCard
+            result={result}
+            workspaceId={workspaceId}
+            citations={citations}
+            onCitation={onCitation}
+            onGoToCitation={onGoToCitation}
+          />
+        </ErrorBoundary>
       ) : (
         result.summary && <SummaryCard result={result} />
       )}
@@ -564,7 +671,7 @@ function ResultView({
         </details>
       )}
 
-      {result.problems.map((problem) => (
+      {(result.problems || []).map((problem) => (
         <ProblemView
           key={problem.title}
           problem={problem}
@@ -606,25 +713,32 @@ function ResultView({
 
 function AnswerCard({
   result,
+  workspaceId,
   citations,
   onCitation,
   onGoToCitation,
 }: {
   result: AnalyzeResult;
+  workspaceId: string;
   citations: Citation[];
   onCitation: (citation: Citation) => void;
   onGoToCitation: (citationId: string) => void;
 }) {
-  const answer = result.answer!;
+  const answer = normalizeAnswer(result.answer);
+  if (!answer) return null;
   return (
     <Card className="border-teal-200">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2 text-base">
           <Sparkles className="h-4 w-4 text-teal-600" /> Clinical answer
         </CardTitle>
-        <Badge tone={answer.source === "llm" ? "success" : "warning"}>
-          {answer.source === "llm" ? "evidence-grounded" : "deterministic fallback"}
-        </Badge>
+        <span className="flex flex-wrap items-center gap-2">
+          {result.degraded && <Badge tone="warning">degraded ranking</Badge>}
+          {answer.mode === "lookup" && <Badge tone="info">verified quote</Badge>}
+          <Badge tone={answer.source === "llm" ? "success" : "warning"}>
+            {answer.source === "llm" ? "evidence-grounded" : "deterministic fallback"}
+          </Badge>
+        </span>
       </CardHeader>
       <CardContent className="space-y-4">
         <section>
@@ -715,12 +829,68 @@ function AnswerCard({
               {answer.empiricTherapy.map((item, index) => (
                 <li key={`${item.text}-${index}`}>
                   <CitationText text={item.text} citations={citations} onCitation={onCitation} />
-                  <span className="ml-1 text-[10px] uppercase opacity-70">({item.label.replaceAll("_", " ")})</span>
+                  <span className="ml-1 text-[10px] uppercase opacity-70">
+                    ({item.label.replaceAll("_", " ")})
+                  </span>
+                  {item.evidenceType === "local_policy" ? (
+                    <span className="ml-1 rounded bg-amber-200 px-1 text-[10px] font-semibold uppercase text-amber-900">
+                      Local policy
+                    </span>
+                  ) : null}
+                  {item.condition ? (
+                    <span className="ml-1 block text-[10px] text-amber-800">
+                      Condition: {item.condition}
+                    </span>
+                  ) : null}
+                  {item.sourceTitle ? (
+                    <span className="ml-1 block text-[10px] text-amber-700">
+                      {item.sourceTitle}
+                      {item.section ? ` · ${item.section}` : ""}
+                      {item.page ? ` · p.${item.page}` : ""}
+                    </span>
+                  ) : null}
+                  {item.sourceNote ? (
+                    <span className="ml-1 block text-[10px] italic text-amber-700">
+                      {item.sourceNote}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
+            <p className="mt-2 text-[10px] text-amber-800">
+              Susceptibility, formulary, allergy, renal/hepatic function and local resistance may change the choice.
+            </p>
           </section>
         )}
+
+        {answer.conflicts && answer.conflicts.length > 0 && (
+          <section className="rounded-lg border border-rose-200 bg-rose-50 p-3">
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-rose-800">
+              Guideline conflicts
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-rose-900">
+              {answer.conflicts.map((conflict, index) => (
+                <li key={`${conflict.topic}-${index}`}>
+                  <span className="font-medium">{conflict.topic}</span>
+                  {conflict.problem ? ` · ${conflict.problem}` : ""}
+                  <span className="block text-[10px]">
+                    Supports: {conflict.supports.recommendation}
+                    {conflict.supports.citation ? ` [${conflict.supports.citation}]` : ""}
+                  </span>
+                  <span className="block text-[10px]">
+                    Opposes: {conflict.opposes.recommendation}
+                    {conflict.opposes.citation ? ` [${conflict.opposes.citation}]` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[10px] text-rose-800">
+              Both passages passed verification. Resolve using the newer, more specific guideline and local protocol.
+            </p>
+          </section>
+        )}
+
+        <AbbreviationCard entries={answer.abbreviations} workspaceId={workspaceId} />
 
         {answer.uncertainty.length > 0 && (
           <section className="rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -818,12 +988,12 @@ function CitationText({
   onCitation,
   className,
 }: {
-  text: string;
+  text: unknown;
   citations: Citation[];
   onCitation: (citation: Citation) => void;
   className?: string;
 }) {
-  const parts = text.split(/(\[C\d+\])/g);
+  const parts = String(text ?? "").split(/(\[C\d+\])/g);
   return (
     <span className={cn("whitespace-pre-wrap", className)}>
       {parts.map((part, index) => {
@@ -1212,6 +1382,17 @@ function SummaryCard({ result }: { result: AnalyzeResult }) {
       : source === "deterministic"
         ? "Not covered summary"
         : "Fallback summary";
+  const verifiedItems = result.problems.reduce(
+    (total, problem) => total + (problem.items?.length || 0),
+    0,
+  );
+  const rejectedItems = result.problems.reduce(
+    (total, problem) => total + (problem.unverified?.length || 0),
+    0,
+  );
+  const coveredProblems = result.problems.filter(
+    (problem) => problem.status === "ok" || problem.status === "partial",
+  ).length;
   return (
     <Card className={source === "llm" ? "border-teal-200" : "border-amber-200"}>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
@@ -1224,6 +1405,18 @@ function SummaryCard({ result }: { result: AnalyzeResult }) {
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
           {result.summary}
         </p>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <Badge tone={coveredProblems === result.problems.length ? "success" : "warning"}>
+            Problems covered: {coveredProblems}/{result.problems.length}
+          </Badge>
+          <Badge tone="success">Verified items: {verifiedItems}</Badge>
+          <Badge tone={rejectedItems > 0 ? "danger" : "neutral"}>
+            Rejected by verifier: {rejectedItems}
+          </Badge>
+          {result.citations && (
+            <Badge tone="info">Cited sources: {result.citations.length}</Badge>
+          )}
+        </div>
         {result.summary_citations && result.summary_citations.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {result.summary_citations.map((citation) => (
@@ -1610,18 +1803,128 @@ function CaseSnapshotEditor({
                   disabled={busy}
                 />
               </Field>
-              <Field label="CD4">
-                <Input
-                  type="number"
-                  value={String(patient.labs.cd4 ?? "")}
-                  onChange={(event) =>
+              {LAB_FIELDS.map(([key, label]) => (
+                <Field key={key} label={label}>
+                  <Input
+                    type="number"
+                    step="any"
+                    value={patient.labs[key] == null ? "" : String(patient.labs[key])}
+                    onChange={(event) =>
+                      updatePatient(index, (item) => {
+                        item.labs[key] =
+                          event.target.value === "" ? null : Number(event.target.value);
+                      })
+                    }
+                    disabled={busy}
+                  />
+                </Field>
+              ))}
+            </div>
+            <div className="mt-4">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Medications
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-[11px]"
+                  onClick={() =>
                     updatePatient(index, (item) => {
-                      item.labs.cd4 = event.target.value === "" ? null : Number(event.target.value);
+                      item.medications.push({
+                        name: "",
+                        dose: null,
+                        route: null,
+                        frequency: null,
+                        indication: null,
+                        confidence: "manual",
+                      });
                     })
                   }
                   disabled={busy}
-                />
-              </Field>
+                >
+                  Add medication
+                </Button>
+              </div>
+              {(patient.medications || []).length === 0 ? (
+                <p className="text-xs text-slate-400">No medications extracted.</p>
+              ) : (
+                <div className="space-y-2">
+                  {(patient.medications || []).map((medication, medIndex) => (
+                    <div
+                      key={`${medication.name}-${medIndex}`}
+                      className="grid gap-2 rounded-md border border-slate-100 p-2 sm:grid-cols-2 lg:grid-cols-5"
+                    >
+                      <Input
+                        value={medication.name}
+                        placeholder="Drug"
+                        onChange={(event) =>
+                          updatePatient(index, (item) => {
+                            item.medications[medIndex].name = event.target.value;
+                          })
+                        }
+                        disabled={busy}
+                      />
+                      <Input
+                        value={medication.dose || ""}
+                        placeholder="Dose"
+                        onChange={(event) =>
+                          updatePatient(index, (item) => {
+                            item.medications[medIndex].dose = event.target.value || null;
+                          })
+                        }
+                        disabled={busy}
+                      />
+                      <Input
+                        value={medication.route || ""}
+                        placeholder="Route"
+                        onChange={(event) =>
+                          updatePatient(index, (item) => {
+                            item.medications[medIndex].route = event.target.value || null;
+                          })
+                        }
+                        disabled={busy}
+                      />
+                      <Input
+                        value={medication.frequency || ""}
+                        placeholder="Frequency"
+                        onChange={(event) =>
+                          updatePatient(index, (item) => {
+                            item.medications[medIndex].frequency = event.target.value || null;
+                          })
+                        }
+                        disabled={busy}
+                      />
+                      <div className="flex gap-2">
+                        <Input
+                          value={medication.indication || ""}
+                          placeholder="Indication"
+                          onChange={(event) =>
+                            updatePatient(index, (item) => {
+                              item.medications[medIndex].indication =
+                                event.target.value || null;
+                            })
+                          }
+                          disabled={busy}
+                        />
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-9 px-2 text-[11px] text-rose-600"
+                          onClick={() =>
+                            updatePatient(index, (item) => {
+                              item.medications.splice(medIndex, 1);
+                            })
+                          }
+                          disabled={busy}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <Field label="Conditions (comma separated)">
@@ -1743,8 +2046,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function splitList(value: string): string[] {
-  return value
+function splitList(value: string): string[] {  return value
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);

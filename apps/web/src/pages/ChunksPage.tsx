@@ -12,10 +12,18 @@ import {
   ListChecks,
   Merge,
   Play,
+  Wrench,
   Zap,
 } from "lucide-react";
 import { get, post } from "@/lib/api";
-import type { Chunk, ChunkQA, DocumentItem, DocumentPage, PageResult } from "@/lib/types";
+import type {
+  Chunk,
+  ChunkQA,
+  ChunkQAIssue,
+  DocumentItem,
+  DocumentPage,
+  PageResult,
+} from "@/lib/types";
 import { useJob } from "@/lib/useJob";
 import { useChunkActions } from "@/lib/useChunkActions";
 import { ChunkActions } from "@/components/ChunkActions";
@@ -163,6 +171,23 @@ export function ChunksPage() {
       post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/chunk-qa`, {}),
     onSuccess: (ref) => setQaJobId(ref.jobId),
     onError: (err) => setError(err instanceof Error ? err.message : "Chunk QA failed"),
+  });
+
+  const fixIssue = useMutation({
+    mutationFn: (issue: ChunkQAIssue) =>
+      post(`/workspaces/${workspaceId}/documents/${documentId}/chunk-qa/fix`, {
+        type: issue.type,
+        chunkIds: issue.chunkIds,
+        suggestion: issue.suggestion,
+        reason: issue.reason,
+      }),
+    onSuccess: () => {
+      toast.success("Chunk fix applied");
+      queryClient.invalidateQueries({ queryKey: ["chunk-qa", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Chunk fix failed"),
   });
 
   const bulkAccept = useMutation({
@@ -405,12 +430,28 @@ export function ChunksPage() {
                       key={`${issue.type}-${index}`}
                       className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"
                     >
-                      <span className="font-semibold uppercase">{issue.type}</span>
-                      {issue.suggestion ? ` · ${issue.suggestion}` : ""}
-                      {issue.chunkIds.length > 0
-                        ? ` · ${issue.chunkIds.length} chunk(s)`
-                        : ""}
-                      <div className="mt-0.5 text-amber-800">{issue.reason}</div>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <span className="font-semibold uppercase">{issue.type}</span>
+                          {issue.suggestion ? ` · ${issue.suggestion}` : ""}
+                          {issue.chunkIds.length > 0
+                            ? ` · ${issue.chunkIds.length} chunk(s)`
+                            : ""}
+                          <div className="mt-0.5 text-amber-800">{issue.reason}</div>
+                        </div>
+                        {issue.fixable ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 shrink-0 border-amber-300 bg-white text-amber-900"
+                            onClick={() => fixIssue.mutate(issue)}
+                            disabled={fixIssue.isPending}
+                          >
+                            {fixIssue.isPending ? <Spinner /> : <Wrench className="h-3.5 w-3.5" />}
+                            Fix
+                          </Button>
+                        ) : null}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -617,9 +658,22 @@ export function ChunksPage() {
                             </div>
                           </div>
                         ) : (
-                          <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-700">
-                            {chunk.text}
-                          </p>
+                          <div className="space-y-1">
+                            {chunk.contextHeader ? (
+                              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                                {chunk.contextHeader}
+                              </p>
+                            ) : null}
+                            {chunk.semantic ? (
+                              <p className="rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-800">
+                                <span className="font-semibold">LLM meaning:</span>{" "}
+                                {chunk.semantic}
+                              </p>
+                            ) : null}
+                            <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-700">
+                              {chunk.text}
+                            </p>
+                          </div>
                         )}
                         {!editing && (
                           <div className="mt-3">

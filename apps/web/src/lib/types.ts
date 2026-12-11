@@ -1,6 +1,6 @@
 export type Role = "owner" | "editor" | "viewer";
 export type GuidelineStatus = "final" | "draft";
-export type ProviderName = "colab" | "external";
+export type ProviderName = "colab" | "external" | "groq";
 
 export interface User {
   id: string;
@@ -78,6 +78,8 @@ export interface DocumentProfile {
   confidence?: number | null;
   risks: string[];
   llmMeta: Record<string, unknown>;
+  profileStale?: boolean;
+  profileError?: string | null;
   createdAt?: string;
 }
 
@@ -86,6 +88,7 @@ export interface ChunkQAIssue {
   chunkIds: string[];
   suggestion: string;
   reason: string;
+  fixable?: boolean;
 }
 
 export interface ChunkQA {
@@ -108,10 +111,20 @@ export interface DocumentItem {
   society?: string;
   year?: number | null;
   guidelineStatus: GuidelineStatus;
+  documentType?: "guideline" | "local_policy";
+  version?: string | null;
+  publicationDate?: string | null;
+  supersedes?: string | null;
+  supersededBy?: string | null;
+  superseded?: boolean;
   activeJob?: Job | null;
   chunkStats?: ChunkStats | null;
   hasPlan?: boolean;
   planSource?: string | null;
+  planError?: string | null;
+  profileStale?: boolean;
+  indexError?: string | null;
+  indexErrorRetryable?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -129,6 +142,8 @@ export interface Chunk {
   page: number;
   section?: string | null;
   text: string;
+  contextHeader?: string | null;
+  semantic?: string | null;
   chunkIndex: number;
   status: string;
   strength?: string;
@@ -191,8 +206,10 @@ export interface InferenceSettings {
   model?: string | null;
   availableProviders: ProviderName[];
   externalConfigured: boolean;
+  groqConfigured?: boolean;
   colabConfigured: boolean;
   externalModels: string[];
+  groqModels?: string[];
 }
 
 export interface ProviderHealth {
@@ -205,6 +222,7 @@ export interface ProviderHealth {
 export interface InferenceHealth {
   colab: ProviderHealth;
   external: ProviderHealth;
+  groq?: ProviderHealth;
 }
 
 export interface Job {
@@ -321,8 +339,26 @@ export interface StructuredAnswer {
   citations: string[];
   medications?: MedicationPlan[];
   empiricTherapy?: EmpiricItem[];
+  conflicts?: ConflictItem[];
+  abbreviations?: AbbreviationItem[];
   source: string;
+  mode?: string | null;
   meta?: Record<string, unknown>;
+}
+
+export interface ConflictSource {
+  recommendation: string;
+  citation?: string | null;
+  label?: string | null;
+  documentType?: "guideline" | "local_policy";
+}
+
+export interface ConflictItem {
+  problem: string;
+  topic: string;
+  kind: string;
+  supports: ConflictSource;
+  opposes: ConflictSource;
 }
 
 export interface MedicationPlan {
@@ -340,6 +376,48 @@ export interface EmpiricItem {
   text: string;
   citations: string[];
   label: string;
+  evidenceType?: "guideline" | "local_policy";
+  sourceNote?: string | null;
+  condition?: string | null;
+  sourceTitle?: string | null;
+  section?: string | null;
+  page?: string | number | null;
+  problem?: string | null;
+}
+
+export interface AbbreviationItem {
+  abbr: string;
+  expansion: string;
+  documentId?: string | null;
+  documentLabel?: string | null;
+  chunkId?: string | null;
+  page?: string | number | null;
+  section?: string | null;
+  method?: string;
+  ambiguous?: boolean;
+  alternatives?: string[];
+}
+
+export interface ConversationMemoryFact {
+  key: string;
+  category: string;
+  label: string;
+  display: string;
+  value?: unknown;
+  confidence?: string;
+  pinnedBy?: string;
+  sourceMessageId?: string | null;
+  status?: string;
+  updatedAt?: string | null;
+}
+
+export interface ConversationMemory {
+  conversationId: string;
+  facts: ConversationMemoryFact[];
+  active: ConversationMemoryFact[];
+  conflicts: Array<{ key: string; current: string; earlier: string[] }>;
+  context: string;
+  updatedAt?: string | null;
 }
 
 export interface LabInterpretation {
@@ -387,7 +465,9 @@ export interface ModelCatalog {
   models: ModelProfile[];
   speeds: SpeedProfile[];
   defaultModel: string;
+  provider?: string;
   externalConfigured: boolean;
+  groqConfigured?: boolean;
 }
 
 export interface UsageSummary {
@@ -398,6 +478,7 @@ export interface UsageSummary {
   cachedTokens?: number;
   totalTokens?: number;
   estimatedCost?: number;
+  billing?: "self_hosted" | "metered" | string;
 }
 
 export interface Conversation {
@@ -410,6 +491,10 @@ export interface Conversation {
   summary?: string;
   tokenCount?: number;
   messageCount?: number;
+  contextTokens?: number;
+  contextWindow?: number;
+  summaryThrough?: string | null;
+  compactionCount?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -507,6 +592,9 @@ export interface AnalyzeResult {
   problems: Problem[];
   not_covered: string[];
   warnings: string[];
+  degraded?: boolean;
+  rerankFailed?: boolean;
+  answerMode?: string;
   disclaimer: string;
   answer?: StructuredAnswer | null;
   citations?: Citation[];

@@ -100,10 +100,88 @@ export const patch = <T>(path: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+export const put = <T>(path: string, body?: unknown) =>
+  request<T>(path, {
+    method: "PUT",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
 export const del = <T>(path: string) => request<T>(path, { method: "DELETE" });
 
 export const postForm = <T>(path: string, body: FormData) =>
   request<T>(path, { method: "POST", body });
+
+const SSE_BOUNDARY = /\r\n\r\n|\n\n|\r\r/;
+
+async function readSse(
+  response: Response,
+  onEvent: (event: string, data: unknown) => void,
+): Promise<void> {
+  if (!response.body) throw new ApiError(500, "Streaming response has no body");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const dispatch = (block: string) => {
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split(/\r\n|\r|\n/)) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        event = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const value = line.slice(5);
+        dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+      }
+    }
+    if (dataLines.length === 0) return;
+    const data = dataLines.join("\n");
+    try {
+      onEvent(event, JSON.parse(data));
+    } catch {
+      onEvent(event, data);
+    }
+  };
+  const flush = (final: boolean) => {
+    const blocks = buffer.split(SSE_BOUNDARY);
+    buffer = blocks.pop() ?? "";
+    for (const block of blocks) dispatch(block);
+    if (final && buffer.trim()) {
+      dispatch(buffer);
+      buffer = "";
+    }
+  };
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    flush(false);
+  }
+  buffer += decoder.decode();
+  flush(true);
+}
+
+export async function streamGet(
+  path: string,
+  onEvent: (event: string, data: unknown) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers = new Headers({ Accept: "text/event-stream" });
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  const request = () =>
+    fetch(`${API_BASE}${path}`, { headers, credentials: "include", signal });
+  let response = await request();
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      headers.set("Authorization", `Bearer ${accessToken}`);
+      response = await request();
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, await errorMessage(response));
+  }
+  await readSse(response, onEvent);
+}
 
 export async function streamPost(
   path: string,
@@ -136,31 +214,7 @@ export async function streamPost(
   if (!response.ok) {
     throw new ApiError(response.status, await errorMessage(response));
   }
-  if (!response.body) throw new ApiError(500, "Streaming response has no body");
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const blocks = buffer.split(/\r?\n\r?\n/);
-    buffer = blocks.pop() || "";
-    for (const block of blocks) {
-      let event = "message";
-      let data = "";
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        if (line.startsWith("data:")) data += line.slice(5).trim();
-      }
-      if (!data) continue;
-      try {
-        onEvent(event, JSON.parse(data));
-      } catch {
-        onEvent(event, data);
-      }
-    }
-  }
+  await readSse(response, onEvent);
 }
 
 export async function getBlob(path: string, retry = true): Promise<Blob> {

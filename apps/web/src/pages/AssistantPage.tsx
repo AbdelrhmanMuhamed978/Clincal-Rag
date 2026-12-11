@@ -14,16 +14,20 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { get, post, del, streamPost } from "@/lib/api";
+import { get, post, put, del, streamPost } from "@/lib/api";
+import { splitCitationText } from "@/lib/citations";
 import type {
   AssistantMessage,
   Citation,
   Conversation,
+  ConversationMemory,
   ModelCatalog,
   Proposal,
+  ProviderName,
   ToolCall,
 } from "@/lib/types";
 import { PageHeader } from "@/components/PageHeader";
+import { AbbreviationCard } from "@/components/AbbreviationCard";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,8 +48,19 @@ export function AssistantPage() {
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("");
   const [liveTools, setLiveTools] = useState<ToolCall[]>([]);
+  const [liveContext, setLiveContext] = useState<{
+    used: number;
+    window: number;
+    percent: number;
+    summaryTokens: number;
+    compactions: number;
+    model: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
+  const [memoryKey, setMemoryKey] = useState("");
+  const [memoryDisplay, setMemoryDisplay] = useState("");
+  const [memoryCategory, setMemoryCategory] = useState("demographics");
 
   const catalogQuery = useQuery<ModelCatalog>({
     queryKey: ["models", workspaceId],
@@ -64,11 +79,20 @@ export function AssistantPage() {
   });
 
   const catalog = catalogQuery.data;
+  const visibleModels = useMemo(
+    () =>
+      (catalog?.models || []).filter(
+        (item) => !catalog?.provider || item.provider === catalog.provider,
+      ),
+    [catalog],
+  );
   const activeModel = useMemo(
-    () => catalog?.models.find((item) => item.id === (model || catalog.defaultModel)),
-    [catalog, model],
+    () => visibleModels.find((item) => item.id === (model || catalog?.defaultModel)),
+    [visibleModels, model, catalog],
   );
   const selectedModel = model || catalog?.defaultModel || "";
+  const activeProvider: ProviderName =
+    activeModel?.provider === "groq" ? "groq" : activeModel?.provider === "colab" ? "colab" : "external";
   const reasoningOptions = activeModel?.reasoningEfforts?.length
     ? activeModel.reasoningEfforts
     : ["low", "default", "high", "max"];
@@ -104,6 +128,22 @@ export function AssistantPage() {
       );
       setActiveId(id);
       setMessages(data.messages);
+      setLiveContext(
+        data.conversation.contextWindow
+          ? {
+              used: Number(data.conversation.contextTokens || 0),
+              window: Number(data.conversation.contextWindow),
+              percent: data.conversation.contextWindow
+                ? (Number(data.conversation.contextTokens || 0) /
+                    Number(data.conversation.contextWindow)) *
+                  100
+                : 0,
+              summaryTokens: 0,
+              compactions: Number(data.conversation.compactionCount || 0),
+              model: "",
+            }
+          : null,
+      );
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load conversation");
@@ -116,6 +156,7 @@ export function AssistantPage() {
     setInput("");
     setError("");
     setLiveTools([]);
+    setLiveContext(null);
   };
 
   const removeConversation = async (id: string) => {
@@ -152,9 +193,11 @@ export function AssistantPage() {
         {
           conversationId: activeId,
           message: text,
-          model: selectedModel,
+          provider: activeProvider,
+          model: activeProvider !== "colab" ? selectedModel : undefined,
           speedMode,
-          reasoningEffort: reasoningEffort || undefined,
+          reasoningEffort:
+            activeProvider !== "colab" ? reasoningEffort || undefined : undefined,
           webSearch,
         },
         (event, data) => {
@@ -175,6 +218,15 @@ export function AssistantPage() {
                 result: payload.result as Record<string, unknown> | undefined,
               },
             ]);
+          } else if (event === "context") {
+            setLiveContext({
+              used: Number(payload.used || 0),
+              window: Number(payload.window || 0),
+              percent: Number(payload.percent || 0),
+              summaryTokens: Number(payload.summaryTokens || 0),
+              compactions: Number(payload.compactions || 0),
+              model: String(payload.model || ""),
+            });
           } else if (event === "message") {
             setMessages((current) => [...current, payload as unknown as AssistantMessage]);
             setLiveTools([]);
@@ -201,6 +253,13 @@ export function AssistantPage() {
     (sum, message) => sum + Number(message.usage?.estimatedCost || 0),
     0,
   );
+  const selfHosted =
+    activeProvider === "colab" ||
+    messages.some((message) => message.usage?.billing === "self_hosted");
+  const contextWindow = liveContext?.window || activeModel?.contextWindow || 0;
+  const contextUsed = liveContext?.used ?? 0;
+  const contextPercent = liveContext?.percent ?? (contextWindow ? (contextUsed / contextWindow) * 100 : 0);
+  const sessionModel = liveContext?.model || activeModel?.name || selectedModel;
 
   return (
     <div>
@@ -266,13 +325,15 @@ export function AssistantPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-1 text-[11px] text-slate-600">
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span>Model</span>
-                <span className="truncate font-medium text-slate-800">{selectedModel}</span>
+                <span className="truncate font-medium text-slate-800" title={sessionModel}>
+                  {sessionModel || "—"}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Context limit</span>
-                <span>{activeModel?.contextWindow?.toLocaleString() || "—"}</span>
+                <span>{contextWindow ? contextWindow.toLocaleString() : "—"}</span>
               </div>
               <div className="flex justify-between">
                 <span>Total tokens</span>
@@ -281,14 +342,24 @@ export function AssistantPage() {
               <div className="flex justify-between">
                 <span>Context usage</span>
                 <span>
-                  {activeModel?.contextWindow
-                    ? `${((totalUsage / activeModel.contextWindow) * 100).toFixed(2)}%`
+                  {contextWindow
+                    ? `${contextUsed.toLocaleString()} · ${contextPercent.toFixed(1)}%`
                     : "—"}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span>Estimated cost</span>
-                <span>${totalCost.toFixed(4)}</span>
+              {liveContext && liveContext.compactions > 0 && (
+                <div className="flex justify-between">
+                  <span>Summarized</span>
+                  <span>
+                    {liveContext.compactions}× · {liveContext.summaryTokens.toLocaleString()} tok
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span>Cost</span>
+                <span className="text-right">
+                  {selfHosted ? "Self-hosted · no API cost" : `$${totalCost.toFixed(4)}`}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Messages</span>
@@ -352,7 +423,7 @@ export function AssistantPage() {
             </CardTitle>
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
               <select className="input h-8 w-44 text-xs" value={selectedModel} onChange={(e) => { setModel(e.target.value); setReasoningEffort(""); }}>
-                {catalog?.models.map((item) => (
+                {visibleModels.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}
                   </option>
@@ -363,7 +434,12 @@ export function AssistantPage() {
                 <option value="moderate">Moderate</option>
                 <option value="thinker">Thinker</option>
               </select>
-              <select className="input h-8 w-28 text-xs" value={reasoningEffort} onChange={(e) => setReasoningEffort(e.target.value)}>
+              <select
+                className="input h-8 w-28 text-xs"
+                value={reasoningEffort}
+                onChange={(e) => setReasoningEffort(e.target.value)}
+                disabled={activeProvider === "colab" || !activeModel?.reasoningEfforts?.length}
+              >
                 <option value="">Auto</option>
                 {reasoningOptions.map((level) => (
                   <option key={level} value={level}>
@@ -506,9 +582,18 @@ function ChatMessage({
             <span className="font-semibold">Empiric therapy: </span>
             {message.answer.empiricTherapy.map((item, index) => (
               <span key={`${item.text}-${index}`}>
-                {item.text} ({item.label.replaceAll("_", " ")}){" "}
+                {item.text} ({item.label.replaceAll("_", " ")})
+                {item.evidenceType === "local_policy" ? " [local policy, not guideline evidence]" : ""}{" "}
               </span>
             ))}
+          </div>
+        )}
+        {message.answer?.conflicts && message.answer.conflicts.length > 0 && (
+          <div className="mt-2 rounded border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-900">
+            <span className="font-semibold">Guideline conflict: </span>
+            {message.answer.conflicts
+              .map((conflict) => `${conflict.topic} (supports [${conflict.supports.citation ?? "?"}], opposes [${conflict.opposes.citation ?? "?"}])`)
+              .join("; ")}
           </div>
         )}
         {message.toolCalls && message.toolCalls.length > 0 && (
@@ -542,22 +627,39 @@ function CitationText({
   citations: Citation[];
   onCitation: (citation: Citation) => void;
 }) {
-  const parts = text.split(/(\[C\d+\])/g);
   return (
     <span className="whitespace-pre-wrap">
-      {parts.map((part, index) => {
-        const match = /^\[(C\d+)\]$/.exec(part);
-        if (!match) return <span key={index}>{part}</span>;
-        const citation = citations.find((item) => item.id === match[1]);
-        if (!citation) return <span key={index} className="text-rose-600">{part}</span>;
+      {splitCitationText(text).map((part, index) => {
+        if ("text" in part) return <span key={index}>{part.text}</span>;
         return (
-          <button
-            key={index}
-            className="mx-0.5 inline-flex rounded bg-teal-100 px-1 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-200"
-            onClick={() => onCitation(citation)}
-          >
-            {match[1]}
-          </button>
+          <span key={index}>
+            {part.ids.map((id) => {
+              const citation = citations.find((item) => item.id === id);
+              if (!citation) {
+                return (
+                  <span
+                    key={`${index}-${id}`}
+                    className="mx-0.5 inline-flex rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold text-slate-500"
+                    title="Source not attached to this response"
+                  >
+                    {id}
+                  </span>
+                );
+              }
+              return (
+                <button
+                  key={`${index}-${id}`}
+                  className="mx-0.5 inline-flex rounded bg-teal-100 px-1 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-200"
+                  onClick={() => onCitation(citation)}
+                  title={[citation.label, citation.section, citation.page ? `p.${citation.page}` : ""]
+                    .filter(Boolean)
+                    .join(" · ")}
+                >
+                  {id}
+                </button>
+              );
+            })}
+          </span>
         );
       })}
     </span>

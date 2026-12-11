@@ -41,6 +41,7 @@ export function WorkflowPage() {
   const [maxTotalQueries, setMaxTotalQueries] = useState(24);
   const [maxProblems, setMaxProblems] = useState(8);
   const [includeDraft, setIncludeDraft] = useState(false);
+  const [baseConfig, setBaseConfig] = useState<Record<string, unknown>>({});
   const [error, setError] = useState("");
 
   const publishedQuery = useQuery<ConfigVersion>({
@@ -57,8 +58,10 @@ export function WorkflowPage() {
   const published = publishedQuery.data;
   useEffect(() => {
     if (!published) return;
-    const prompts = (published.config.prompts || {}) as Record<string, string | null>;
-    const retrieval = (published.config.retrieval || {}) as RetrievalConfig;
+    const config = (published.config || {}) as Record<string, unknown>;
+    setBaseConfig(config);
+    const prompts = (config.prompts || {}) as Record<string, string | null>;
+    const retrieval = (config.retrieval || {}) as RetrievalConfig;
     setPlanPrompt(prompts.plan || "");
     setAnswerPrompt(prompts.answer || "");
     setRewritePrompt(prompts.rewrite || "");
@@ -74,8 +77,21 @@ export function WorkflowPage() {
     setIncludeDraft(Boolean(retrieval.includeDraft));
   }, [published]);
 
-  const configObject = useMemo(
-    () => ({
+  const configObject = useMemo(() => {
+    // Preserve per-workspace fields this form does not edit (chunking, safety)
+    // instead of overwriting them with template defaults on every draft.
+    const chunking =
+      (baseConfig.chunking as Record<string, unknown> | undefined) ?? {
+        maxTokens: 500,
+        llmEnabled: false,
+      };
+    const safety =
+      (baseConfig.safety as Record<string, unknown> | undefined) ?? {
+        verifierLocked: true,
+        minQuoteMatch: 0.88,
+      };
+    return {
+      ...baseConfig,
       prompts: {
         plan: planPrompt || null,
         answer: answerPrompt || null,
@@ -91,11 +107,23 @@ export function WorkflowPage() {
         maxProblems: Number(maxProblems),
         includeDraft,
       },
-      chunking: { maxTokens: 500, llmEnabled: false },
-      safety: { verifierLocked: true, minQuoteMatch: 0.88 },
-    }),
-    [planPrompt, answerPrompt, rewritePrompt, minRerank, topK, maxChunks, queriesPerProblem, maxQueriesPerProblem, maxTotalQueries, maxProblems, includeDraft],
-  );
+      chunking,
+      safety,
+    };
+  }, [
+    baseConfig,
+    planPrompt,
+    answerPrompt,
+    rewritePrompt,
+    minRerank,
+    topK,
+    maxChunks,
+    queriesPerProblem,
+    maxQueriesPerProblem,
+    maxTotalQueries,
+    maxProblems,
+    includeDraft,
+  ]);
 
   const saveDraft = useMutation({
     mutationFn: () => post<ConfigVersion>(`/workspaces/${workspaceId}/config/draft`, { config: configObject }),
@@ -108,7 +136,9 @@ export function WorkflowPage() {
 
   const publish = useMutation({
     mutationFn: (configId: string) =>
-      post<ConfigVersion>(`/workspaces/${workspaceId}/config/${configId}/publish`, {}),
+      post<ConfigVersion>(`/workspaces/${workspaceId}/config/${configId}/publish`, {
+        expectedPublishedId: published?.id ?? null,
+      }),
     onSuccess: () => {
       toast.success("Config published");
       queryClient.invalidateQueries({ queryKey: ["configs", workspaceId] });

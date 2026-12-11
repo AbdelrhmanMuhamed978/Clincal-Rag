@@ -17,6 +17,7 @@ import type { Workspace } from "@/lib/types";
 import { useAuth } from "@/providers/AuthProvider";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui/feedback";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 const NAV = [
   { to: "ask", label: "Consultant", icon: Brain },
@@ -123,7 +124,9 @@ export function AppLayout() {
               <Spinner /> Loading workspace…
             </div>
           )}
-          <Outlet />
+          <ErrorBoundary label="route" resetKey={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </main>
     </div>

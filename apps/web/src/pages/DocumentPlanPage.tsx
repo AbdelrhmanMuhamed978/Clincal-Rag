@@ -300,10 +300,16 @@ export function DocumentPlanPage() {
                   {profile.model && <span className="ml-2 text-xs">{profile.model}</span>}
                   {profile.confidence != null && (
                     <span className="ml-2 text-xs">
-                      confidence {profile.confidence.toFixed(2)}
+                      model self-rated confidence {profile.confidence.toFixed(2)}
                     </span>
                   )}
                 </div>
+                {profile.profileStale && (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+                    Re-profiling failed, so the last LLM plan is kept.{" "}
+                    {profile.profileError ? `Reason: ${profile.profileError}` : ""}
+                  </div>
+                )}
                 <div className="text-xs text-slate-400">
                   Sample pages: {profile.samplePages.join(", ") || "none"}
                 </div>

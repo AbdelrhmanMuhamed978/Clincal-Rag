@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Eye, FileText, ListChecks, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
-import { del, get, post, postForm } from "@/lib/api";
-import type { DocumentItem, Job, PageResult } from "@/lib/types";
+import { Eye, FileText, ListChecks, Pencil, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
+import { del, get, patch, post, postForm } from "@/lib/api";
+import type { DocumentItem, DocumentProfile, Job, PageResult } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,26 @@ interface JobRef {
 }
 
 const BUSY_STATUSES = new Set(["parsing", "chunking", "indexing"]);
+
+interface MetadataDraft {
+  society: string;
+  year: string;
+  guidelineStatus: "final" | "draft";
+  documentType: "guideline" | "local_policy";
+  version: string;
+  publicationDate: string;
+}
+
+function metadataDraft(document: DocumentItem): MetadataDraft {
+  return {
+    society: document.society || "",
+    year: document.year ? String(document.year) : "",
+    guidelineStatus: document.guidelineStatus,
+    documentType: document.documentType || "guideline",
+    version: document.version || "",
+    publicationDate: document.publicationDate ? document.publicationDate.slice(0, 10) : "",
+  };
+}
 
 function isDocumentBusy(document: DocumentItem): boolean {
   const job = document.activeJob;
@@ -37,8 +57,14 @@ export function DocumentsPage() {
   const [society, setSociety] = useState("");
   const [year, setYear] = useState("");
   const [guidelineStatus, setGuidelineStatus] = useState<"final" | "draft">("final");
+  const [documentType, setDocumentType] = useState<"guideline" | "local_policy">("guideline");
+  const [version, setVersion] = useState("");
+  const [publicationDate, setPublicationDate] = useState("");
+  const [supersedes, setSupersedes] = useState("");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [metaDraft, setMetaDraft] = useState<MetadataDraft | null>(null);
 
   const { data, isLoading } = useQuery<PageResult<DocumentItem>>({
     queryKey: ["documents", workspaceId],
@@ -74,6 +100,10 @@ export function DocumentsPage() {
       if (society) form.append("society", society);
       if (year) form.append("year", year);
       form.append("guidelineStatus", guidelineStatus);
+      form.append("documentType", documentType);
+      if (version.trim()) form.append("version", version.trim());
+      if (publicationDate) form.append("publicationDate", publicationDate);
+      if (supersedes) form.append("supersedes", supersedes);
       const document = await postForm<DocumentItem>(
         `/workspaces/${workspaceId}/documents`,
         form,
@@ -87,6 +117,9 @@ export function DocumentsPage() {
     onSuccess: ({ jobRef }) => {
       setActiveJobId(jobRef.jobId);
       setFile(null);
+      setVersion("");
+      setPublicationDate("");
+      setSupersedes("");
       if (fileRef.current) fileRef.current.value = "";
       queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
       toast.success("Uploaded. Parsing and chunking started.");
@@ -114,6 +147,17 @@ export function DocumentsPage() {
     onError: (err) => setError(err instanceof Error ? err.message : "Indexing failed"),
   });
 
+  const rechunk = useMutation({
+    mutationFn: (documentId: string) =>
+      post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/chunk`, {}),
+    onSuccess: (ref) => {
+      setActiveJobId(ref.jobId);
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+      toast.success("Rebuilding chunks with the saved plan");
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Rebuild failed"),
+  });
+
   const remove = useMutation({
     mutationFn: (documentId: string) =>
       del(`/workspaces/${workspaceId}/documents/${documentId}`),
@@ -123,6 +167,50 @@ export function DocumentsPage() {
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Delete failed"),
   });
+
+  const editProfile = useQuery<DocumentProfile>({
+    queryKey: ["document-profile", workspaceId, editingId],
+    queryFn: () =>
+      get<DocumentProfile>(`/workspaces/${workspaceId}/documents/${editingId}/profile`),
+    enabled: Boolean(workspaceId && editingId),
+    retry: false,
+  });
+  const suggested = editProfile.data?.metadata?.suggested;
+
+  const saveMetadata = useMutation({
+    mutationFn: (documentId: string) => {
+      if (!metaDraft) throw new Error("No metadata draft");
+      const body: Record<string, unknown> = {
+        guidelineStatus: metaDraft.guidelineStatus,
+        documentType: metaDraft.documentType,
+      };
+      if (metaDraft.society.trim()) body.society = metaDraft.society.trim();
+      if (metaDraft.year.trim()) body.year = Number(metaDraft.year);
+      if (metaDraft.version.trim()) body.version = metaDraft.version.trim();
+      if (metaDraft.publicationDate) {
+        body.publicationDate = `${metaDraft.publicationDate}T00:00:00Z`;
+      }
+      return patch<DocumentItem>(`/workspaces/${workspaceId}/documents/${documentId}`, body);
+    },
+    onSuccess: () => {
+      setEditingId(null);
+      setMetaDraft(null);
+      setError("");
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+      toast.success("Metadata saved and copied to chunks");
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Metadata update failed"),
+  });
+
+  function startEditing(document: DocumentItem) {
+    setEditingId(document.id);
+    setMetaDraft(metadataDraft(document));
+    setError("");
+  }
+
+  function updateDraft(values: Partial<MetadataDraft>) {
+    setMetaDraft((current) => (current ? { ...current, ...values } : current));
+  }
 
   return (
     <div>
@@ -190,13 +278,68 @@ export function DocumentsPage() {
               </select>
             </div>
           </div>
+          <div className="mt-3 grid gap-4 md:grid-cols-12">
+            <div className="md:col-span-3">
+              <Label htmlFor="documentType">Document type</Label>
+              <select
+                id="documentType"
+                className="input"
+                value={documentType}
+                onChange={(event) =>
+                  setDocumentType(event.target.value as "guideline" | "local_policy")
+                }
+              >
+                <option value="guideline">Guideline</option>
+                <option value="local_policy">Local protocol</option>
+              </select>
+            </div>
+            <div className="md:col-span-3">
+              <Label htmlFor="version">Version</Label>
+              <Input
+                id="version"
+                placeholder="2026.1"
+                maxLength={60}
+                value={version}
+                onChange={(event) => setVersion(event.target.value)}
+              />
+            </div>
+            <div className="md:col-span-3">
+              <Label htmlFor="publicationDate">Publication date</Label>
+              <Input
+                id="publicationDate"
+                type="date"
+                value={publicationDate}
+                onChange={(event) => setPublicationDate(event.target.value)}
+              />
+            </div>
+            <div className="md:col-span-3">
+              <Label htmlFor="supersedes">Supersedes</Label>
+              <select
+                id="supersedes"
+                className="input"
+                value={supersedes}
+                onChange={(event) => setSupersedes(event.target.value)}
+              >
+                <option value="">Nothing</option>
+                {(data?.items || [])
+                  .filter((item) => !item.superseded && !item.supersededBy)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.fileName}
+                      {item.version ? ` · v${item.version}` : ""}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
           <div className="mt-4 flex items-center gap-3">
             <Button onClick={() => upload.mutate()} disabled={!file || upload.isPending}>
               {upload.isPending ? <Spinner /> : <Upload className="h-4 w-4" />}
               Upload, parse &amp; chunk
             </Button>
             <span className="text-xs text-slate-500">
-              Draft guidelines are excluded from answers by default.
+              Draft guidelines are excluded from answers by default. Superseded versions stay
+              stored but leave retrieval immediately.
             </span>
           </div>
           <div className="mt-3">
@@ -245,6 +388,16 @@ export function DocumentsPage() {
                         <Badge tone={document.guidelineStatus === "draft" ? "draft" : "success"}>
                           {document.guidelineStatus}
                         </Badge>
+                        {document.documentType === "local_policy" && (
+                          <Badge tone="warning">local policy</Badge>
+                        )}
+                        {document.version && <span>v{document.version}</span>}
+                        {document.publicationDate && (
+                          <span>pub. {formatDate(document.publicationDate)}</span>
+                        )}
+                        {(document.superseded || document.supersededBy) && (
+                          <Badge tone="danger">superseded</Badge>
+                        )}
                         {document.pageCount != null && <span>{document.pageCount} pages</span>}
                         <span>{formatBytes(document.size)}</span>
                         {stats && (
@@ -257,9 +410,13 @@ export function DocumentsPage() {
                           </span>
                         )}
                         {document.planSource && (
-                          <Badge tone={document.planSource === "llm" ? "success" : "neutral"}>
-                            plan: {document.planSource}
-                          </Badge>
+                          <span title={document.planError || undefined}>
+                            <Badge
+                              tone={document.planSource === "llm" ? "success" : "warning"}
+                            >
+                              plan: {document.planSource}
+                            </Badge>
+                          </span>
                         )}
                       </div>
                     </div>
@@ -268,6 +425,149 @@ export function DocumentsPage() {
                     {formatDate(document.createdAt)}
                   </div>
                 </CardHeader>
+                {editingId === document.id && metaDraft && (
+                  <CardContent className="border-t border-slate-200">
+                    <div className="grid gap-3 md:grid-cols-12">
+                      <div className="md:col-span-4">
+                        <Label htmlFor={`society-${document.id}`}>Society / publisher</Label>
+                        <Input
+                          id={`society-${document.id}`}
+                          value={metaDraft.society}
+                          onChange={(event) => updateDraft({ society: event.target.value })}
+                        />
+                      </div>
+                      <div className="md:col-span-2">
+                        <Label htmlFor={`year-${document.id}`}>Year</Label>
+                        <Input
+                          id={`year-${document.id}`}
+                          type="number"
+                          min={1900}
+                          max={2200}
+                          value={metaDraft.year}
+                          onChange={(event) => updateDraft({ year: event.target.value })}
+                        />
+                      </div>
+                      <div className="md:col-span-2">
+                        <Label htmlFor={`status-${document.id}`}>Status</Label>
+                        <select
+                          id={`status-${document.id}`}
+                          className="input"
+                          value={metaDraft.guidelineStatus}
+                          onChange={(event) =>
+                            updateDraft({
+                              guidelineStatus: event.target.value as "final" | "draft",
+                            })
+                          }
+                        >
+                          <option value="final">Final</option>
+                          <option value="draft">Draft</option>
+                        </select>
+                      </div>
+                      <div className="md:col-span-2">
+                        <Label htmlFor={`type-${document.id}`}>Document type</Label>
+                        <select
+                          id={`type-${document.id}`}
+                          className="input"
+                          value={metaDraft.documentType}
+                          onChange={(event) =>
+                            updateDraft({
+                              documentType: event.target.value as
+                                | "guideline"
+                                | "local_policy",
+                            })
+                          }
+                        >
+                          <option value="guideline">Guideline</option>
+                          <option value="local_policy">Local protocol</option>
+                        </select>
+                      </div>
+                      <div className="md:col-span-2">
+                        <Label htmlFor={`version-${document.id}`}>Version</Label>
+                        <Input
+                          id={`version-${document.id}`}
+                          maxLength={60}
+                          value={metaDraft.version}
+                          onChange={(event) => updateDraft({ version: event.target.value })}
+                        />
+                      </div>
+                      <div className="md:col-span-3">
+                        <Label htmlFor={`pubdate-${document.id}`}>Publication date</Label>
+                        <Input
+                          id={`pubdate-${document.id}`}
+                          type="date"
+                          value={metaDraft.publicationDate}
+                          onChange={(event) =>
+                            updateDraft({ publicationDate: event.target.value })
+                          }
+                        />
+                      </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => saveMetadata.mutate(document.id)}
+                        disabled={saveMetadata.isPending}
+                      >
+                        Save metadata
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditingId(null);
+                          setMetaDraft(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      {suggested && (suggested.society || suggested.year) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            updateDraft({
+                              society: suggested.society || metaDraft.society,
+                              year: suggested.year ? String(suggested.year) : metaDraft.year,
+                            })
+                          }
+                        >
+                          Use profile suggestions
+                          {suggested.society ? ` · ${suggested.society}` : ""}
+                          {suggested.year ? ` · ${suggested.year}` : ""}
+                        </Button>
+                      )}
+                      <span className="text-xs text-slate-500">
+                        Saved values update citations and retrieval filters immediately.
+                      </span>
+                    </div>
+                  </CardContent>
+                )}
+                {document.indexError && (
+                  <CardContent className="pb-0">
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                      <span className="font-semibold">
+                        {document.indexErrorRetryable
+                          ? "Indexing stopped because the embedding provider was unavailable."
+                          : "Indexing failed."}
+                      </span>{" "}
+                      {document.indexError}
+                    </div>
+                  </CardContent>
+                )}
+                {document.planSource === "fallback" && document.planError && (
+                  <CardContent className="pb-0">
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                      <span className="font-semibold">Chunk plan used the deterministic fallback.</span>{" "}
+                      {document.planError}
+                      <Link
+                        to={`/w/${workspaceId}/documents/${document.id}/plan`}
+                        className="ml-1 font-semibold underline"
+                      >
+                        Re-profile
+                      </Link>
+                    </div>
+                  </CardContent>
+                )}
                 {busy && (
                   <CardContent className="pb-0">
                     <div className="rounded-lg border border-sky-200 bg-sky-50 p-3">
@@ -289,9 +589,16 @@ export function DocumentsPage() {
                   </CardContent>
                 )}
                 <CardContent className="flex flex-wrap items-center gap-2">
-                  {!busy && (document.status === "uploaded" || document.status === "failed") && (
+                  {!busy && !document.superseded && !document.supersededBy &&
+                    !document.indexError &&
+                    (document.status === "uploaded" || document.status === "failed") && (
                     <Button size="sm" onClick={() => parse.mutate(document.id)} disabled={parse.isPending}>
                       <Zap className="h-3.5 w-3.5" /> Parse &amp; chunk
+                    </Button>
+                  )}
+                  {!busy && document.indexError && !document.superseded && !document.supersededBy && (
+                    <Button size="sm" onClick={() => index.mutate(document.id)} disabled={index.isPending}>
+                      <Zap className="h-3.5 w-3.5" /> Retry indexing
                     </Button>
                   )}
                   {!busy && (document.status === "review" || document.status === "indexed") && (
@@ -311,7 +618,17 @@ export function DocumentsPage() {
                           <ListChecks className="h-3.5 w-3.5" /> Chunking plan
                         </Link>
                       </Button>
-                      {(!stats || stats.acceptedNotIndexed > 0) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => rechunk.mutate(document.id)}
+                        disabled={rechunk.isPending}
+                        title="Re-split stored pages with the saved plan and drop duplicate table fragments"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Rebuild chunks
+                      </Button>
+                      {(!stats || stats.acceptedNotIndexed > 0) &&
+                        !document.superseded && !document.supersededBy && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -321,8 +638,13 @@ export function DocumentsPage() {
                           <Zap className="h-3.5 w-3.5" /> Index accepted chunks
                         </Button>
                       )}
-                      {stats && stats.acceptedNotIndexed === 0 && (
+                      {stats && stats.acceptedNotIndexed === 0 && stats.acceptedIndexed > 0 && (
                         <Badge tone="success">All accepted chunks indexed</Badge>
+                      )}
+                      {stats && stats.pending > 0 && (
+                        <Badge tone="warning">
+                          {stats.pending.toLocaleString()} awaiting review
+                        </Badge>
                       )}
                     </>
                   )}
@@ -336,6 +658,14 @@ export function DocumentsPage() {
                       </Button>
                     </>
                   )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => startEditing(document)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Metadata
+                  </Button>
                   <Button
                     size="sm"
                     variant="danger"
