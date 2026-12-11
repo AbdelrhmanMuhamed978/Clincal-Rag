@@ -35,9 +35,13 @@ in the working tree; they are listed in the appendix, not re-reviewed here.
 
 ## Settings changes
 
-These are runtime defaults, not just documentation. `services/api/tests/test_env_example.py`
-now fails if a Tier 1 value drifts, and `test_config_external_models.py` covers
-the external model list.
+These fields are part of the pre-existing feature work recorded in this commit,
+not Phase 0 fixes. The table is included because they change runtime defaults.
+Tier 1 values are guarded by `services/api/tests/test_env_example.py`; external
+model parsing is covered by `test_config_external_models.py`. Feature tests for
+retrieval, chunking, semantic gate, PHI, retention and providers are listed in
+the appendix. The optional OTEL path is disabled by default and has no dedicated
+test yet; that is an open item, not a tested Phase 0 change.
 
 | Setting | Before | After | Effect |
 |---|---|---|---|
