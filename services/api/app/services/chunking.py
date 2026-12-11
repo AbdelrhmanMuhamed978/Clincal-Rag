@@ -160,7 +160,14 @@ async def chunk_document(
 
     if progress:
         await progress(10, "Splitting pages into candidate chunks")
-    plan = plan or {}
+    plan = dict(plan or {})
+    plan.setdefault(
+        "boilerplateBandRatio", settings.chunk_boilerplate_band_ratio
+    )
+    plan.setdefault("boilerplateMinPages", settings.chunk_boilerplate_min_pages)
+    plan.setdefault(
+        "boilerplatePageRatio", settings.chunk_boilerplate_page_ratio
+    )
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     # PubMedBERT and the BGE reranker are both capped at 512 tokens.
     max_tokens = max(100, min(max_tokens, 500))
@@ -253,6 +260,8 @@ async def chunk_document(
             "contextHeader": chunk.get("contextHeader") or "",
             "semantic": chunk.get("semantic") or "",
             "embeddingText": chunker.embedding_text(chunk),
+            "boilerplateKeys": list(chunk.get("boilerplateKeys") or []),
+            "chunkerVersion": chunker.CHUNKER_VERSION,
             "chunkIndex": index,
             "status": "pending",
             "strength": chunk.get("grade") or "",

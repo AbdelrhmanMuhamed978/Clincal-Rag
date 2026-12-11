@@ -9,6 +9,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
 from app.core.errors import Conflict
+from app.rag import chunker
 from app.repositories.common import new_id, now
 
 
@@ -289,6 +290,8 @@ async def replace_pages(
             "text": page["text"],
             "blocks": page.get("blocks") or [],
             "tables": page.get("tables") or [],
+            "width": page.get("width"),
+            "height": page.get("height"),
         }
         for page in pages
     ]
@@ -486,6 +489,7 @@ async def merge_chunks(
         "text": "\n\n".join(c["text"] for c in chunks),
         "contextHeader": chunks[0].get("contextHeader") or "",
         "semantic": "",
+        "chunkerVersion": chunker.CHUNKER_VERSION,
         "chunkIndex": next_index,
         "status": "accepted",
         "strength": chunks[0].get("strength", ""),

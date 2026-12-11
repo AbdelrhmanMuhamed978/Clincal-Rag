@@ -7,11 +7,20 @@ is slow, expensive and must never be allowed to alter source text.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from typing import Any
 
 MAX_TOKENS_DEFAULT = 400
 WORDS_PER_TOKEN = 0.75
+# Bump whenever chunk boundaries or chunk metadata semantics change. The value
+# is stored on every chunk so a re-index can compare generations.
+CHUNKER_VERSION = "2"
+BOILERPLATE_BAND_RATIO = 0.12
+BOILERPLATE_MIN_PAGES = 3
+BOILERPLATE_PAGE_RATIO = 0.30
+
+
 def is_heading(line: str) -> bool:
     """Conservative heading detector.
 
@@ -72,6 +81,125 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _boilerplate_key(text: str) -> str:
+    """Normalize a line for cross-page comparison (digits collapse)."""
+    return re.sub(r"\d+", "#", normalize(text).lower())
+
+
+def _page_height(page: dict[str, Any]) -> float:
+    """Page height from extraction; infer from blocks or fall back to letter."""
+    try:
+        height = float(page.get("height") or 0)
+    except (TypeError, ValueError):
+        height = 0.0
+    if height > 0:
+        return height
+    bottoms: list[float] = []
+    for block in page.get("blocks") or []:
+        bbox = block.get("bbox") or []
+        if len(bbox) >= 4:
+            try:
+                bottoms.append(float(bbox[3]))
+            except (TypeError, ValueError):
+                continue
+    if bottoms and max(bottoms) >= 200:
+        return max(bottoms)
+    return 792.0
+
+
+def _is_boilerplate(line: str, keys: set[str]) -> bool:
+    return bool(keys) and _boilerplate_key(line) in keys
+
+
+def _detect_boilerplate(
+    pages: list[dict[str, Any]],
+    *,
+    band_ratio: float,
+    min_pages: int,
+    page_ratio: float,
+) -> set[str]:
+    """Find repeated lines that sit mostly in a page's top or bottom band.
+
+    A line qualifies when it occurs on at least
+    ``max(min_pages, page_ratio * page_count)`` pages and a majority of those
+    occurrences are in the top/bottom band. Digits are collapsed, so
+    ``Page 1``/``Page 2`` share one key.
+    """
+    if not pages:
+        return set()
+    threshold = max(min_pages, math.ceil(page_ratio * len(pages)))
+    occurrences: dict[str, set[int]] = {}
+    band_occurrences: dict[str, set[int]] = {}
+    for page in pages:
+        page_number = int(page.get("page") or 0)
+        height = _page_height(page)
+        band = max(1.0, height * band_ratio)
+        for block in page.get("blocks") or []:
+            bbox = block.get("bbox") or []
+            if len(bbox) < 4:
+                continue
+            try:
+                center_y = (float(bbox[1]) + float(bbox[3])) / 2
+            except (TypeError, ValueError):
+                continue
+            in_band = center_y <= band or center_y >= height - band
+            for line in str(block.get("text") or "").splitlines():
+                if not line.strip():
+                    continue
+                key = _boilerplate_key(line)
+                if not key:
+                    continue
+                occurrences.setdefault(key, set()).add(page_number)
+                if in_band:
+                    band_occurrences.setdefault(key, set()).add(page_number)
+    return {
+        key
+        for key, page_numbers in occurrences.items()
+        if len(page_numbers) >= threshold
+        and len(band_occurrences.get(key, set())) * 2 > len(page_numbers)
+    }
+
+
+def _without_boilerplate(text: str, keys: set[str]) -> str:
+    """Drop boilerplate lines from a derived embedding input, never from text."""
+    if not keys:
+        return text
+    lines = [line for line in text.splitlines() if not _is_boilerplate(line, keys)]
+    return "\n".join(lines).strip()
+
+
+def _only_boilerplate(lines: list[str], keys: set[str]) -> bool:
+    meaningful = [line for line in lines if line.strip()]
+    return bool(meaningful) and all(_is_boilerplate(line, keys) for line in meaningful)
+
+
+def _merge_boilerplate_blocks(blocks: list[str], keys: set[str]) -> list[str]:
+    """Keep boilerplate in the page's content chunk instead of a lone chunk.
+
+    A header/footer-only block is joined to the next block (or the previous one
+    when it is last). The lines and their order are preserved, so chunk text
+    stays verbatim; only the boundary moves.
+    """
+    if not keys:
+        return blocks
+    merged: list[str] = []
+    pending: list[str] = []
+    for block in blocks:
+        if _only_boilerplate(block.splitlines(), keys):
+            pending.append(block)
+            continue
+        if pending:
+            block = "\n".join([*pending, block])
+            pending = []
+        merged.append(block)
+    if pending:
+        if merged:
+            merged[-1] = "\n".join([merged[-1], *pending])
+        else:
+            merged = pending
+    return merged
+
+
 def context_header(document: dict[str, Any], chunk: dict[str, Any]) -> str:
     """Short, deterministic context prepended to the embedded text.
 
@@ -102,12 +230,15 @@ def embedding_text(chunk: dict[str, Any]) -> str:
     """Reranker input: header + optional semantics + verbatim text.
 
     Only the last segment is the source text; the first two are index-time
-    annotations and are never shown as guideline evidence.
+    annotations and are never shown as guideline evidence. Running headers and
+    footers are omitted from this derived input; ``chunk["text"]`` is unchanged.
     """
+    keys = set(chunk.get("boilerplateKeys") or [])
+    text = _without_boilerplate(str(chunk.get("text") or "").strip(), keys)
     parts = [
         str(chunk.get("contextHeader") or "").strip(),
         str(chunk.get("semantic") or "").strip(),
-        str(chunk.get("text") or "").strip(),
+        text,
     ]
     return "\n".join(part for part in parts if part)
 
@@ -116,9 +247,12 @@ def embedding_input(chunk: dict[str, Any], *, include_header: bool = True) -> st
     """Vector-search input: verbatim text, optionally prefixed by the header.
 
     The LLM summary stays out of the vector so generic clinical wording does
-    not pull loosely related passages ahead of the verbatim match.
+    not pull loosely related passages ahead of the verbatim match. Running
+    headers and footers are omitted from this derived input; stored text is
+    unchanged.
     """
-    text = str(chunk.get("text") or "").strip()
+    keys = set(chunk.get("boilerplateKeys") or [])
+    text = _without_boilerplate(str(chunk.get("text") or "").strip(), keys)
     header = str(chunk.get("contextHeader") or "").strip() if include_header else ""
     return "\n".join(part for part in (header, text) if part)
 
@@ -133,10 +267,16 @@ def _section_from_line(line: str) -> str:
     return line.strip().lstrip("#").strip().rstrip(":").strip()
 
 
-def _merge_sections(block: str, previous: str | None) -> tuple[str, str | None]:
-    first = block.splitlines()[0].strip() if block.splitlines() else ""
-    if is_heading(first):
-        section = _section_from_line(first) or previous
+def _merge_sections(
+    block: str,
+    previous: str | None,
+    boilerplate_keys: set[str] | None = None,
+) -> tuple[str, str | None]:
+    keys = boilerplate_keys or set()
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    candidate = next((line for line in lines if not _is_boilerplate(line, keys)), "")
+    if candidate and is_heading(candidate):
+        section = _section_from_line(candidate) or previous
         return block, section
     return block, previous
 
@@ -245,6 +385,11 @@ def _merge_small_chunks(
             previous["text"] = (
                 previous["text"].rstrip() + "\n" + chunk["text"].lstrip()
             )
+            keys = set(previous.get("boilerplateKeys") or []) | set(
+                chunk.get("boilerplateKeys") or []
+            )
+            if keys:
+                previous["boilerplateKeys"] = sorted(keys)
             if not previous.get("section") and chunk.get("section"):
                 previous["section"] = chunk["section"]
             if not previous.get("recommendation") and chunk.get("recommendation"):
@@ -270,13 +415,16 @@ def _inside_table(block_bbox: list[float], table_bboxes: list[list[float]]) -> b
 
 
 def _table_section(
-    blocks: list[dict[str, Any]], table_bbox: list[float]
+    blocks: list[dict[str, Any]],
+    table_bbox: list[float],
+    boilerplate_keys: set[str] | None = None,
 ) -> str:
+    keys = boilerplate_keys or set()
     candidates: list[str] = []
     for block in blocks:
         bbox = block.get("bbox") or []
         text = str(block.get("text") or "").strip()
-        if len(bbox) < 4 or not text:
+        if len(bbox) < 4 or not text or _is_boilerplate(text, keys):
             continue
         if bbox[3] <= table_bbox[1] + 5 and is_heading(text):
             candidates.append(text)
@@ -462,8 +610,10 @@ def split_page(
     min_tokens: int = 80,
     detect_headings: bool = True,
     overlap_tokens: int = 0,
+    boilerplate_keys: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Split one page into deterministic chunks with a section label."""
+    keys = boilerplate_keys or set()
     lines = page_text.splitlines()
     if detect_headings:
         blocks: list[str] = []
@@ -479,11 +629,12 @@ def split_page(
     else:
         blocks = [page_text.strip()] if page_text.strip() else []
     blocks = [b for b in blocks if b]
+    blocks = _merge_boilerplate_blocks(blocks, keys)
 
     out: list[dict[str, Any]] = []
     section: str | None = None
     for block in blocks:
-        block, section = _merge_sections(block, section)
+        block, section = _merge_sections(block, section, keys)
         for segment, rec in _recommendation_segments(block):
             pieces: list[dict[str, Any]] = []
             if _tok(segment) <= max_tokens:
@@ -534,6 +685,21 @@ def chunk_pages(
     min_tokens = int(min_value) if min_value is not None else 80
     preserve_tables = bool(plan.get("preserveTables", True))
     strategy = str(plan.get("strategy") or "page_bounded")
+    band_ratio = float(
+        plan.get("boilerplateBandRatio") or BOILERPLATE_BAND_RATIO
+    )
+    min_boilerplate_pages = max(
+        1, int(plan.get("boilerplateMinPages") or BOILERPLATE_MIN_PAGES)
+    )
+    boilerplate_page_ratio = float(
+        plan.get("boilerplatePageRatio") or BOILERPLATE_PAGE_RATIO
+    )
+    boilerplate_keys = _detect_boilerplate(
+        pages,
+        band_ratio=band_ratio,
+        min_pages=min_boilerplate_pages,
+        page_ratio=boilerplate_page_ratio,
+    )
     chunks: list[dict[str, Any]] = []
     seen_text: set[str] = set()
     seen_tables: set[str] = set()
@@ -578,9 +744,12 @@ def chunk_pages(
             min_tokens=min_tokens,
             detect_headings=detect_headings,
             overlap_tokens=overlap_tokens,
+            boilerplate_keys=boilerplate_keys,
         ):
             text = part["text"].strip()
-            if not text:
+            if not text or _only_boilerplate(text.splitlines(), boilerplate_keys):
+                # A chunk made only of running headers/footers carries no
+                # evidence; skip it rather than emit an empty embedding input.
                 continue
             dedupe_key = normalize(text)
             if dedupe_key in seen_text:
@@ -592,8 +761,18 @@ def chunk_pages(
                 "text": text,
                 "verbatim": is_verbatim(text, normal_text),
                 "contentHash": content_hash(text),
+                "chunkerVersion": CHUNKER_VERSION,
                 "planStrategy": strategy,
             }
+            boilerplate_lines = sorted(
+                {
+                    _boilerplate_key(line)
+                    for line in text.splitlines()
+                    if _is_boilerplate(line, boilerplate_keys)
+                }
+            )
+            if boilerplate_lines:
+                chunk["boilerplateKeys"] = boilerplate_lines
             for key in ("recommendation", "grade", "recommendationPart"):
                 if part.get(key) is not None:
                     chunk[key] = part[key]
@@ -605,7 +784,7 @@ def chunk_pages(
                 bbox = table.get("bbox") or []
                 if len(bbox) < 4:
                     continue
-                section = _table_section(blocks, bbox)
+                section = _table_section(blocks, bbox, boilerplate_keys)
                 for table_chunk in _table_chunks(
                     page_number=page_number,
                     table=table,
@@ -634,7 +813,11 @@ def chunk_pages(
 
     for position, chunk in enumerate(chunks):
         chunk["chunkIndex"] = position
+        chunk["chunkerVersion"] = CHUNKER_VERSION
     chunks = _merge_cross_page_continuation(chunks, max_tokens)
+    for position, chunk in enumerate(chunks):
+        chunk["chunkIndex"] = position
+        chunk["chunkerVersion"] = CHUNKER_VERSION
     return chunks
 
 
@@ -677,6 +860,11 @@ def _merge_cross_page_continuation(
             merged_chunk["text"] = text.rstrip() + " " + next_text.lstrip()
             merged_chunk["contentHash"] = content_hash(merged_chunk["text"])
             merged_chunk["verbatim"] = True
+            keys = set(chunk.get("boilerplateKeys") or []) | set(
+                next_chunk.get("boilerplateKeys") or []
+            )
+            if keys:
+                merged_chunk["boilerplateKeys"] = sorted(keys)
             merged.append(merged_chunk)
             skip_next = True
         else:

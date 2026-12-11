@@ -25,6 +25,7 @@ in the working tree; they are listed in the appendix, not re-reviewed here.
 | File | Function / symbol | Before | After | Why | Test |
 |---|---|---|---|---|---|
 | `services/api/app/rag/chunker.py` | `is_heading` | Any line with `<= 3` words and no numeric/table prefix was rejected as a running header, including `Hemodynamics`, `Antimicrobials` and `European Heart Journal`. | Short title-case lines are headings again. `Title`, `Contents`, `Table of Contents`, URLs, copyright lines, download notices and lone page numbers are explicitly rejected. | Restore section labels that the pre-existing rewrite suppressed; stop front-matter titles becoming sections. | `test_chunker_phase0.py::test_short_section_heading_changes_only_section`, `::test_running_header_changes_only_section`, `::test_title_and_toc_are_not_headings`, `::test_header_free_page_has_identical_text_and_hash` |
+| `services/api/app/rag/chunker.py` | `_detect_boilerplate`, `split_page`, `_merge_sections`, `embedding_text`, `embedding_input` | A repeated journal name at the top of every page became a section; a header-only chunk was emitted and embedded. | Repeated top/bottom lines are detected across pages, never become a section, are omitted from `embeddingText`/`embeddingInput`, and a chunk consisting only of boilerplate is not emitted. Stored chunk text stays verbatim. | Stop running headers/footers entering context headers and vectors without rewriting source text. | `test_chunker_boilerplate.py` (7 tests) |
 | `services/api/app/rag/pdf_repair.py` | `page_content` | `page.rect.width` raised `AttributeError` on lightweight/fake pages without `.rect`. | `getattr(page, "rect", None)` with a 612 pt letter-width fallback. | Column detection must not crash on pages that omit layout geometry. | `test_pdf_repair.py::test_page_content_handles_page_without_rect` (and the existing fake-page repair test) |
 | `services/api/app/api/v1/auth.py` | module import | `from __future__ import annotations` made FastAPI/Pydantic treat `RegisterIn` as an unresolved forward reference during OpenAPI generation. | Future import removed; annotations are evaluated at import time. | `GET /openapi.json` must build; the contract test failed before this. | `test_contract.py::test_openapi_contract_paths` |
 | `services/api/app/api/v1/assistant.py` | `chat` route | Streamed response annotation was treated as a response model; Pydantic failed on the forward reference. | `@router.post("/assistant/chat", response_model=None)` and no future import. | Streaming endpoints must not contribute a JSON response model to OpenAPI. | `test_contract.py::test_openapi_contract_paths` |
@@ -109,6 +110,80 @@ now; the explicit `Title`/`Contents` check is what preserves that behaviour
 after the rule was narrowed. This stops the prose-only-table path from inventing
 a `Title` section; chunk text and hashes for the tested sample are unchanged.
 
+## Phase 0.6: running header/footer guard
+
+This is a second, separate chunker change. `CHUNKER_VERSION` is now `"2"` and is
+stored on every chunk as `chunkerVersion`. The tests are in
+`services/api/tests/test_chunker_boilerplate.py`; they use fake PyMuPDF-shaped
+pages with bounding boxes and no real guideline or patient text.
+
+Detection normalizes a line (lowercase, digit runs collapsed), counts unique
+pages, and requires the line on at least
+`max(CHUNK_BOILERPLATE_MIN_PAGES, CHUNK_BOILERPLATE_PAGE_RATIO * page_count)`
+pages with a majority of those occurrences in the top or bottom
+`CHUNK_BOILERPLATE_BAND_RATIO` band. Defaults are `0.12`, `3`, and `0.30`.
+
+Before/after on the synthetic 5-page fixture, using
+`chunk_pages(..., plan={"minTokens": 0, "maxTokens": 400})`:
+
+```text
+before page 1:
+  header-only chunk:
+    text    "Synthetic Journal of Testing"
+    section "Synthetic Journal of Testing"
+    hash    0e3d4504cbc4d8bbdaac50469c6ff3c91d17cb8c717621338cba3039ad2064a0
+  body chunk:
+    text    "Hemodynamics\nIn adults ...\nPage 1"
+    section "Hemodynamics"
+    hash    3a313e4d6d2e96b9232d2654302886d6287400d0c5745305d70520da9464b241
+    embeddingInput "Hemodynamics\nIn adults ...\nPage 1"
+
+after page 1:
+  one chunk:
+    text    "Synthetic Journal of Testing\nHemodynamics\nIn adults ...\nPage 1"
+    section "Hemodynamics"
+    hash    23db3c212c03e33b9fb3cd7c9749bdfe4b8772fc46f7ab7988b2202995c17e28
+    embeddingInput "Hemodynamics\nIn adults ..."
+
+before pages 2-4: journal header was a separate/deduped chunk;
+  body chunks had hashes 4d4cba87..., f3c9cecf..., f83f4ba3...
+after pages 2-4: journal is merged into each page chunk;
+  hashes 37b6fb4a..., 446cd395..., fd0eb83a..., sections unchanged.
+
+before page 5:
+  text    "Synthetic Journal of Testing\nIn adults ...\nPage 5"
+  hash    27ba8b7195794dd529ede25da66b0a351163a6d1cb9cf20dff85b7130dfa4e79
+  section "Synthetic Journal of Testing"
+after page 5:
+  text    unchanged (same hash)
+  section null
+  embeddingInput before: "Synthetic Journal of Testing\nIn adults ...\nPage 5"
+  embeddingInput after:  "In adults ..."
+```
+
+What changed and what did not:
+
+- Stored `text` is always verbatim and page-bounded. No line is rewritten or
+  removed from a content chunk.
+- A boilerplate-only block (for example, a running header that was its own
+  paragraph block) is merged into the page's content chunk instead of being
+  emitted as its own chunk. Its lines stay in the stored text in source order;
+  only the chunk boundary moves. This avoids a header-only chunk whose derived
+  embedding input would otherwise be empty.
+- If a page contains nothing but boilerplate, no chunk is emitted for that page.
+  Such a page has no evidence and would otherwise embed an empty string.
+- `contentHash` changes where the old chunk set had a separate header block
+  (pages 1-4 in this fixture). Page 5 is unchanged because its header was
+  already inside the body block.
+- `section` changes for pages where the old detector used the journal name.
+  Because section is part of `contextHeader` when `CHUNK_CONTEXT_HEADERS=true`,
+  re-embedding those chunks would change vectors even where `contentHash` is
+  unchanged.
+- `embeddingText` and `embeddingInput` omit boilerplate lines; `text` does not.
+- The threshold/band values are `CHUNK_BOILERPLATE_BAND_RATIO`,
+  `CHUNK_BOILERPLATE_MIN_PAGES`, and `CHUNK_BOILERPLATE_PAGE_RATIO`, and can be
+  overridden per chunking plan.
+
 ## Indexing impact and safe migration
 
 - Tested samples: chunk text and `contentHash` are unchanged. No text-level
@@ -120,11 +195,15 @@ a `Title` section; chunk text and hashes for the tested sample are unchanged.
 - Already-indexed chunks remain verbatim and citable; do not rewrite them in
   place and do not reindex automatically.
 
-If a reindex is desired later, the safe sequence is: add a `chunkerVersion` to
-chunk documents, generate new chunks beside the old ones, re-embed with the new
-context header, run the retrieval eval against the gold set, and switch the
-`indexStatus` atomically only after the comparison. Keep the old chunks until
-the new ones are verified. **This migration has not been run.**
+`chunkerVersion` is now stored on new chunks (`"2"`; older chunks have no
+field). If a reindex is desired later, the safe sequence is: generate new chunks
+beside the old ones, compare `chunkerVersion` and `contentHash`, re-embed with
+the new section/context header, run the retrieval eval against the gold set, and
+switch the `indexStatus` atomically only after the comparison. A header-only
+chunk that existed before the guard is now merged into a page chunk (or skipped
+if the page had no other content), so the migration must explicitly retire it
+rather than assume one-to-one hashes. Keep the old chunks until the new ones are
+verified. **This migration has not been run.**
 
 ## Appendix: pre-existing work recorded in the same commit
 

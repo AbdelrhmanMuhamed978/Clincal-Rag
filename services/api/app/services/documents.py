@@ -75,6 +75,8 @@ async def parse_document(
                             "text": text,
                             "blocks": blocks,
                             "tables": tables,
+                            "width": float(page.rect.width),
+                            "height": float(page.rect.height),
                         }
                     )
 

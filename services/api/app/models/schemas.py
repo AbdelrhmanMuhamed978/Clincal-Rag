@@ -261,6 +261,7 @@ class ChunkOut(APIModel):
     text: str
     contextHeader: str | None = ""
     semantic: str | None = ""
+    chunkerVersion: str | None = None
     chunkIndex: int
     status: str
     strength: str | None = ""

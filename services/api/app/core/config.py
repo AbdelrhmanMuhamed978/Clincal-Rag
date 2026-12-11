@@ -124,6 +124,11 @@ class Settings(BaseSettings):
     chunk_context_headers: bool = True
     chunk_semantic_enabled: bool = True
     chunk_semantic_max_chunks: int = 120
+    # Running header/footer detection: top/bottom band fraction, minimum page
+    # count, and minimum fraction of pages a line must repeat on.
+    chunk_boilerplate_band_ratio: float = 0.12
+    chunk_boilerplate_min_pages: int = 3
+    chunk_boilerplate_page_ratio: float = 0.30
 
     # Evidence / safety
     verifier_locked: bool = True
