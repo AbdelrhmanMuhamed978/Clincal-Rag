@@ -1,5 +1,4 @@
 """Authentication routes."""
-from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response
 from pymongo.asynchronous.database import AsyncDatabase

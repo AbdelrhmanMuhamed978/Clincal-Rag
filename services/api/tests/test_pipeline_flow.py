@@ -59,6 +59,52 @@ def test_single_question_flow_returns_verified_citation():
     assert result["summary_source"] == "fallback"
 
 
+def test_lookup_question_skips_composer_and_shows_verified_quote():
+    prompts = []
+
+    class Backend(FakeBackend):
+        async def generate(self, prompt: str, max_new_tokens: int = 400) -> str:
+            prompts.append(prompt)
+            return await super().generate(prompt, max_new_tokens)
+
+    async def run():
+        async def emit(message: str) -> None:
+            return None
+
+        return await pipeline.analyze(
+            "What is the first-line vasopressor for septic shock?",
+            Backend(),
+            emit,
+        )
+
+    result = asyncio.run(run())
+    assert result["answerMode"] == "lookup"
+    assert result["answer"]["mode"] == "lookup"
+    assert result["answer"]["source"] == "fallback"
+    assert "we recommend norepinephrine as the first-line agent" in result["answer"]["bottomLine"]
+    assert not any("structured answer" in prompt for prompt in prompts)
+
+
+def test_rerank_failure_marks_result_degraded():
+    class DegradedBackend(FakeBackend):
+        async def retrieve(self, query: str):
+            data = await super().retrieve(query)
+            data["degraded"] = True
+            data["rerankFailed"] = True
+            return data
+
+    async def run():
+        async def emit(message: str) -> None:
+            return None
+
+        return await pipeline.analyze("vasopressors in septic shock", DegradedBackend(), emit)
+
+    result = asyncio.run(run())
+    assert result["degraded"] is True
+    assert result["rerankFailed"] is True
+    assert any("reranker" in warning for warning in result["warnings"])
+
+
 def test_short_title_keeps_the_end_of_a_long_question():
     question = (
         "When should antiretroviral therapy be started in a newly diagnosed adult with HIV?"

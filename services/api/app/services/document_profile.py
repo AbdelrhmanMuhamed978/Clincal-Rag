@@ -6,16 +6,16 @@ text; the deterministic chunker remains the source of truth.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal, cast
 
 import pymupdf
-from pydantic import BaseModel, Field
 
-from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.models.schemas import ChunkingPlan
 from app.repositories import content
+from app.services.inference import InferenceError, resolve_aux_provider
 
 log = get_logger(__name__)
 
@@ -41,7 +41,7 @@ Return exactly this shape:
     "strategy": "section_aware|page_bounded|table_aware",
     "maxTokens": 400,
     "minTokens": 80,
-    "overlapTokens": 0,
+    "overlapTokens": 50,
     "preserveTables": true,
     "excludePages": [],
     "detectHeadings": true,
@@ -59,13 +59,137 @@ Rules:
 """
 
 
-class _LLMProfile(BaseModel):
-    suggestedMetadata: dict[str, Any] = Field(default_factory=dict)
-    layout: str | None = None
-    hasTables: bool = False
-    risks: list[str] = Field(default_factory=list)
-    chunkingPlan: dict[str, Any] = Field(default_factory=dict)
+class _ProfileParseError(ValueError):
+    """The provider replied, but the reply was not a usable plan."""
+
+
+_STRATEGIES = {"page_bounded", "section_aware", "table_aware"}
+_STRATEGY_ALIASES = {
+    "page": "page_bounded",
+    "pagebounded": "page_bounded",
+    "fixed": "page_bounded",
+    "section": "section_aware",
+    "sectionaware": "section_aware",
+    "semantic": "section_aware",
+    "heading": "section_aware",
+    "table": "table_aware",
+    "tableaware": "table_aware",
+}
+
+
+def _extract_json(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise _ProfileParseError("LLM reply did not contain a JSON object")
+    try:
+        data = json.loads(text[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise _ProfileParseError(f"LLM reply was not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise _ProfileParseError("LLM reply JSON was not an object")
+    return data
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return default
+
+
+def _as_int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
+def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan | None:
+    if not isinstance(value, dict):
+        return None
+    strategy = (
+        str(value.get("strategy") or "")
+        .strip()
+        .lower()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+    strategy = _STRATEGY_ALIASES.get(strategy, strategy)
+    if strategy not in _STRATEGIES:
+        strategy = "page_bounded"
+    excluded: list[int] = []
+    for page in value.get("excludePages") or []:
+        try:
+            number = int(page)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= number <= page_count:
+            excluded.append(number)
+    max_tokens = _as_int(value.get("maxTokens"), 400, 100, 500)
+    min_tokens = _as_int(
+        value.get("minTokens"), 80, 0, min(300, max_tokens)
+    )
+    strategy = cast(
+        Literal["page_bounded", "section_aware", "table_aware"], strategy
+    )
+    return ChunkingPlan(
+        strategy=strategy,
+        maxTokens=max_tokens,
+        minTokens=min_tokens,
+        overlapTokens=_as_int(value.get("overlapTokens"), 0, 0, 100),
+        preserveTables=_as_bool(value.get("preserveTables"), True),
+        excludePages=sorted(set(excluded)),
+        detectHeadings=_as_bool(value.get("detectHeadings"), True),
+        notes=str(value.get("notes") or "")[:300],
+    )
+
+
+def _parse_profile(
+    raw: str, page_count: int
+) -> tuple[ChunkingPlan, dict[str, Any], list[str], float | None]:
+    data = _extract_json(raw)
+    plan_data = data.get("chunkingPlan")
+    if not isinstance(plan_data, dict):
+        plan_data = {
+            key: data[key]
+            for key in (
+                "strategy",
+                "maxTokens",
+                "minTokens",
+                "overlapTokens",
+                "preserveTables",
+                "excludePages",
+                "detectHeadings",
+                "notes",
+            )
+            if key in data
+        }
+    plan = _coerce_plan(plan_data, page_count)
+    if plan is None:
+        raise _ProfileParseError("LLM reply had no chunkingPlan object")
+    suggested = _clean_suggestions(data.get("suggestedMetadata"))
+    raw_risks = data.get("risks")
+    risks = (
+        [str(risk)[:300] for risk in raw_risks[:12]]
+        if isinstance(raw_risks, list)
+        else []
+    )
     confidence: float | None = None
+    if data.get("confidence") is not None:
+        try:
+            confidence = max(0.0, min(1.0, float(data["confidence"])))
+        except (TypeError, ValueError):
+            confidence = None
+    return plan, suggested, risks, confidence
 
 
 def _sample_pages(
@@ -89,7 +213,7 @@ def _sample_pages(
         sampled.append(
             {
                 "page": page_number,
-                "text": text[:2200],
+                "text": text[:1600],
                 "empty": not bool(text),
             }
         )
@@ -155,7 +279,7 @@ def _fallback_plan() -> ChunkingPlan:
         strategy="page_bounded",
         maxTokens=400,
         minTokens=80,
-        overlapTokens=0,
+        overlapTokens=50,
         preserveTables=True,
         excludePages=[],
         detectHeadings=True,
@@ -192,12 +316,19 @@ async def profile_document(
     pages: list[dict[str, Any]],
     inference,
 ) -> dict[str, Any]:
-    settings = get_settings()
     page_count = pdf.page_count
     toc = pdf.get_toc(simple=True) or []
     sample = _sample_pages(pdf, toc, page_count)
     metadata = _metadata(pdf, pages, sample, toc, page_count)
-    model = settings.external_llm_model
+    prior = document.get("documentProfile") or {}
+    prior_llm = (
+        prior
+        if prior.get("planSource") == "llm" and isinstance(prior.get("plan"), dict)
+        else None
+    )
+    provider, model = await resolve_aux_provider(
+        db, str(document["workspaceId"]), inference
+    )
     llm_meta: dict[str, Any] = {}
     suggested: dict[str, Any] = {}
     risks: list[str] = []
@@ -206,53 +337,83 @@ async def profile_document(
     source = "fallback"
     error: str | None = None
 
-    if inference.external.configured:
-        try:
-            prompt = PROFILE_PROMPT.format(
-                metadata=json.dumps(metadata, ensure_ascii=False),
-                toc=json.dumps(metadata["toc"], ensure_ascii=False),
-                sample=json.dumps(sample, ensure_ascii=False),
-            )
-            raw = await inference.generate(
-                provider="external",
-                prompt=prompt,
-                max_tokens=10000,
-                temperature=0.0,
-                meta=llm_meta,
-            )
-            data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
-            parsed = _LLMProfile.model_validate(data)
-            plan = ChunkingPlan.model_validate(parsed.chunkingPlan or {})
-            excluded: list[int] = []
-            for page in plan.excludePages:
-                if page is None:
+    if provider:
+        prompt = PROFILE_PROMPT.format(
+            metadata=json.dumps(metadata, ensure_ascii=False),
+            toc=json.dumps(metadata["toc"], ensure_ascii=False),
+            sample=json.dumps(sample, ensure_ascii=False),
+        )
+        for attempt in range(2):
+            try:
+                raw = await inference.generate(
+                    provider=provider,
+                    prompt=(
+                        prompt
+                        if attempt == 0
+                        else prompt
+                        + "\n\nYour previous reply could not be parsed. "
+                        "Return only the JSON object, with no markdown fences or prose."
+                    ),
+                    max_tokens=2400 if provider == "colab" else 10000,
+                    temperature=0.0,
+                    model=model if provider in {"external", "groq"} else None,
+                    meta=llm_meta,
+                )
+                plan, suggested, risks, confidence = _parse_profile(
+                    raw, page_count
+                )
+                source = "llm"
+                error = None
+                break
+            except _ProfileParseError as exc:
+                error = str(exc)
+                log.warning(
+                    "document_profile_reply_rejected",
+                    document_id=document["_id"],
+                    attempt=attempt,
+                    error=error,
+                    provider=provider,
+                )
+                plan = _fallback_plan()
+                source = "fallback"
+                if attempt == 0:
                     continue
-                try:
-                    value = int(page)
-                except (TypeError, ValueError):
-                    continue
-                if 1 <= value <= page_count:
-                    excluded.append(value)
-            plan.excludePages = sorted(set(excluded))
-            suggested = _clean_suggestions(parsed.suggestedMetadata)
-            risks = [str(risk)[:300] for risk in parsed.risks[:12]]
-            confidence = (
-                max(0.0, min(1.0, float(parsed.confidence)))
-                if parsed.confidence is not None
-                else None
-            )
-            source = "llm"
-        except Exception as exc:
-            error = str(exc)
-            log.warning(
-                "document_profile_failed",
-                document_id=document["_id"],
-                error=error,
-                finish_reason=llm_meta.get("finish_reason"),
-                reasoning_tokens=llm_meta.get("reasoning_tokens"),
-            )
-            plan = _fallback_plan()
-            source = "fallback"
+            except InferenceError as exc:
+                error = str(exc)
+                log.warning(
+                    "document_profile_inference_failed",
+                    document_id=document["_id"],
+                    provider=provider,
+                    error=error,
+                )
+                if prior_llm is not None:
+                    await content.mark_profile_stale(
+                        db, document["_id"], error=error
+                    )
+                    log.warning(
+                        "document_profile_retained",
+                        document_id=document["_id"],
+                        model=prior_llm.get("model"),
+                    )
+                    return {
+                        **prior_llm,
+                        "documentId": document["_id"],
+                        "profileStale": True,
+                        "profileError": error[:500],
+                    }
+                plan = _fallback_plan()
+                source = "fallback"
+                break
+            except Exception as exc:  # unexpected: never break ingestion
+                error = str(exc)
+                log.exception(
+                    "document_profile_failed",
+                    document_id=document["_id"],
+                    provider=provider,
+                )
+                plan = _fallback_plan()
+                source = "fallback"
+                break
 
     if not suggested:
         suggested = {
@@ -274,10 +435,14 @@ async def profile_document(
         "samplePages": [item["page"] for item in sample],
         "plan": plan.model_dump(),
         "planSource": source,
+        "planError": error,
+        "llmProvider": llm_meta.get("provider"),
         "model": model if source == "llm" else None,
         "confidence": confidence,
         "risks": risks,
         "llmMeta": llm_meta,
+        "profileStale": False,
+        "profileError": None,
         "createdAt": datetime.now(UTC),
     }
     await content.set_document_profile(

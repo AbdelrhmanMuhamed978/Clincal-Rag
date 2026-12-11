@@ -63,10 +63,34 @@ async def ensure_regular_indexes(db) -> None:
     await db.chunks.create_index([("workspaceId", 1), ("indexStatus", 1)])
     await db.chunks.create_index([("workspaceId", 1), ("documentId", 1)])
     await db.configs.create_index([("workspaceId", 1), ("version", 1)], unique=True)
+    published = (
+        await db.configs.find({"status": "published"})
+        .sort([("workspaceId", 1), ("version", -1)])
+        .to_list(length=None)
+    )
+    seen_workspaces: set[str] = set()
+    for doc in published:
+        workspace_id = doc.get("workspaceId")
+        if workspace_id in seen_workspaces:
+            await db.configs.update_one({"_id": doc["_id"]}, {"$set": {"status": "archived"}})
+            continue
+        seen_workspaces.add(workspace_id)
+    try:
+        await db.configs.create_index(
+            [("workspaceId", 1)],
+            unique=True,
+            partialFilterExpression={"status": "published"},
+            name="one_published_config_per_workspace",
+        )
+    except OperationFailure as exc:
+        log.warning("published_config_index_failed", error=str(exc))
     await db.rules.create_index([("workspaceId", 1), ("ruleId", 1)], unique=True)
     await db.test_cases.create_index([("workspaceId", 1), ("createdAt", -1)])
     await db.runs.create_index([("workspaceId", 1), ("createdAt", -1)])
     await db.runs.create_index("testCaseId", sparse=True)
+    await db.runs.create_index(
+        [("workspaceId", 1), ("idempotencyKey", 1)], unique=True, sparse=True
+    )
     await db.jobs.create_index([("workspaceId", 1), ("createdAt", -1)])
     await db.workspace_settings.create_index("workspaceId", unique=True)
     await db.audit_events.create_index([("workspaceId", 1), ("createdAt", -1)])
@@ -74,6 +98,12 @@ async def ensure_regular_indexes(db) -> None:
     await db.conversations.create_index([("workspaceId", 1), ("userId", 1), ("updatedAt", -1)])
     await db.messages.create_index([("conversationId", 1), ("createdAt", 1)])
     await db.proposals.create_index([("workspaceId", 1), ("status", 1), ("createdAt", -1)])
+    await db.document_glossaries.create_index(
+        [("workspaceId", 1), ("documentId", 1)], unique=True
+    )
+    await db.conversation_memory.create_index(
+        [("workspaceId", 1), ("conversationId", 1)], unique=True
+    )
 
     # Non-blocking schema validation (warn-only so prototype data is not rejected).
     validators = {

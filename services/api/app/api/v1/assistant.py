@@ -1,5 +1,4 @@
 """Assistant-mode conversations, streaming chat, and reviewable proposals."""
-from __future__ import annotations
 
 from typing import Any, Literal
 
@@ -11,7 +10,9 @@ from app.core.deps import ensure_verified, get_current_user, require_workspace_a
 from app.core.errors import NotFound
 from app.core.rate_limit import limiter
 from app.db.mongo import get_db
-from app.models.schemas import AssistantChatIn, ConversationCreateIn
+from app.models.schemas import AssistantChatIn, ConversationCreateIn, MemoryFactIn
+from app.rag import memory as memory_rag
+from app.repositories import conversation_memory as memory_repo
 from app.repositories import conversations as conversations_repo
 from app.services import assistant, proposals
 from app.services.inference import get_inference_service
@@ -29,6 +30,10 @@ def _conversation_out(doc: dict[str, Any]) -> dict[str, Any]:
         "reasoningEffort": doc.get("reasoningEffort"),
         "summary": doc.get("summary"),
         "tokenCount": doc.get("tokenCount", 0),
+        "contextTokens": doc.get("contextTokens", 0),
+        "contextWindow": doc.get("contextWindow"),
+        "summaryThrough": doc.get("summaryThrough", 0),
+        "compactionCount": doc.get("compactionCount", 0),
         "messageCount": doc.get("messageCount", 0),
         "createdAt": doc.get("createdAt"),
         "updatedAt": doc.get("updatedAt"),
@@ -47,6 +52,19 @@ def _message_out(doc: dict[str, Any]) -> dict[str, Any]:
         "usage": doc.get("usage") or {},
         "meta": doc.get("meta") or {},
         "createdAt": doc.get("createdAt"),
+    }
+
+
+def _memory_out(doc: dict[str, Any]) -> dict[str, Any]:
+    facts = doc.get("facts") or []
+    active = memory_rag.active_facts(facts)
+    return {
+        "conversationId": doc.get("conversationId"),
+        "facts": facts,
+        "active": active,
+        "conflicts": memory_rag.conflicts(facts),
+        "context": memory_repo.context(doc),
+        "updatedAt": doc.get("updatedAt"),
     }
 
 
@@ -126,7 +144,101 @@ async def delete_conversation(
     return {"message": "Conversation deleted"}
 
 
-@router.post("/assistant/chat")
+@router.get("/conversations/{conversation_id}/memory")
+async def get_conversation_memory(
+    workspace_id: str,
+    conversation_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    await require_workspace_access(db, workspace_id, user)
+    conversation = await conversations_repo.get_conversation(
+        db, workspace_id, conversation_id, str(user["_id"])
+    )
+    if not conversation:
+        raise NotFound("Conversation not found")
+    document = await memory_repo.get_memory(
+        db, workspace_id=workspace_id, conversation_id=conversation_id
+    )
+    return _memory_out(document)
+
+
+@router.put("/conversations/{conversation_id}/memory/facts")
+async def put_conversation_memory_fact(
+    workspace_id: str,
+    conversation_id: str,
+    body: MemoryFactIn,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    conversation = await conversations_repo.get_conversation(
+        db, workspace_id, conversation_id, str(user["_id"])
+    )
+    if not conversation:
+        raise NotFound("Conversation not found")
+    document = await memory_repo.upsert_fact(
+        db,
+        workspace_id=workspace_id,
+        conversation_id=conversation_id,
+        user_id=str(user["_id"]),
+        fact=body.model_dump(),
+    )
+    return _memory_out(document)
+
+
+@router.delete("/conversations/{conversation_id}/memory/facts")
+async def delete_conversation_memory_fact(
+    workspace_id: str,
+    conversation_id: str,
+    key: str = Query(min_length=1),
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    conversation = await conversations_repo.get_conversation(
+        db, workspace_id, conversation_id, str(user["_id"])
+    )
+    if not conversation:
+        raise NotFound("Conversation not found")
+    document = await memory_repo.delete_fact(
+        db,
+        workspace_id=workspace_id,
+        conversation_id=conversation_id,
+        key=key,
+    )
+    return _memory_out(document)
+
+
+@router.delete("/conversations/{conversation_id}/memory")
+async def clear_conversation_memory(
+    workspace_id: str,
+    conversation_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict[str, str]:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    conversation = await conversations_repo.get_conversation(
+        db, workspace_id, conversation_id, str(user["_id"])
+    )
+    if not conversation:
+        raise NotFound("Conversation not found")
+    await memory_repo.clear(
+        db, workspace_id=workspace_id, conversation_id=conversation_id
+    )
+    return {"message": "Conversation memory cleared"}
+
+
+@router.post("/assistant/chat", response_model=None)
 @limiter.limit("20/minute")
 async def chat(
     request: Request,

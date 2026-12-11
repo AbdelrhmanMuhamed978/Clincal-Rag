@@ -31,6 +31,8 @@ USE_VLLM = os.getenv("USE_VLLM", "true").lower() == "true"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
 MAX_BATCH = int(os.getenv("MAX_BATCH", "64"))
+MAX_MODEL_LEN = int(os.getenv("MAX_MODEL_LEN", "8192"))
+MAX_NEW_TOKENS_CAP = int(os.getenv("MAX_NEW_TOKENS_CAP", "2048"))
 
 app = FastAPI(title="Clinical RAG Inference", version="2.0.0")
 
@@ -91,7 +93,7 @@ def _load_vllm():
                     model=LLM_MODEL,
                     tensor_parallel_size=1,
                     gpu_memory_utilization=float(os.getenv("GPU_MEMORY_UTILIZATION", "0.8")),
-                    max_model_len=int(os.getenv("MAX_MODEL_LEN", "8192")),
+                    max_model_len=MAX_MODEL_LEN,
                     max_num_seqs=8,
                     dtype="half",
                     enforce_eager=True,
@@ -131,6 +133,7 @@ class GenerateRequest(BaseModel):
 class GenerateResponse(BaseModel):
     text: str
     model: str
+    usage: dict[str, Any] = Field(default_factory=dict)
 
 
 @app.get("/health", dependencies=[Depends(require_token)])
@@ -143,6 +146,8 @@ async def health() -> dict[str, Any]:
         "device": _device(),
         "use_vllm": USE_VLLM,
         "ollama": bool(OLLAMA_BASE_URL),
+        "max_model_len": MAX_MODEL_LEN,
+        "max_new_tokens": MAX_NEW_TOKENS_CAP,
         "loaded": {
             "embedder": _embedder is not None,
             "reranker": _reranker is not None,
@@ -184,7 +189,7 @@ async def rerank(request: RerankRequest) -> RerankResponse:
     return RerankResponse(scores=scores, model=RERANK_MODEL)
 
 
-async def _generate_ollama(request: GenerateRequest) -> str:
+async def _generate_ollama(request: GenerateRequest) -> tuple[str, dict[str, Any]]:
     async with httpx.AsyncClient(timeout=120) as client:
         response = await client.post(
             f"{OLLAMA_BASE_URL}/api/generate",
@@ -199,10 +204,15 @@ async def _generate_ollama(request: GenerateRequest) -> str:
             },
         )
         response.raise_for_status()
-        return (response.json().get("response") or "").strip()
+        data = response.json()
+        return (data.get("response") or "").strip(), {
+            "prompt_tokens": data.get("prompt_eval_count"),
+            "completion_tokens": data.get("eval_count"),
+            "source": "ollama",
+        }
 
 
-async def _generate_vllm(request: GenerateRequest) -> str:
+async def _generate_vllm(request: GenerateRequest) -> tuple[str, dict[str, Any]]:
     from vllm.sampling_params import SamplingParams
 
     engine, tokenizer = _load_vllm()
@@ -212,7 +222,7 @@ async def _generate_vllm(request: GenerateRequest) -> str:
         add_generation_prompt=True,
     )
     sampling = SamplingParams(
-        max_tokens=min(request.max_new_tokens, 1500),
+        max_tokens=min(request.max_new_tokens, MAX_NEW_TOKENS_CAP),
         temperature=request.temperature,
         top_p=0.95,
         repetition_penalty=request.repetition_penalty,
@@ -220,16 +230,41 @@ async def _generate_vllm(request: GenerateRequest) -> str:
     final = None
     async for output in engine.generate(prompt, sampling, str(uuid.uuid4())):
         final = output
-    return (final.outputs[0].text if final else "").strip()
+    text = (final.outputs[0].text if final else "").strip()
+    usage: dict[str, Any] = {"source": "vllm"}
+    try:
+        usage["prompt_tokens"] = len(tokenizer.encode(prompt))
+        usage["completion_tokens"] = len(
+            tokenizer.encode(text, add_special_tokens=False)
+        )
+    except Exception:
+        pass
+    return text, usage
+
+
+def _fill_usage(
+    usage: dict[str, Any], prompt: str, text: str
+) -> dict[str, Any]:
+    """Ensure every response reports token counts, estimating when needed."""
+    if not usage.get("prompt_tokens"):
+        usage["prompt_tokens"] = max(1, len(prompt) // 4)
+        usage.setdefault("source", "estimated")
+    if not usage.get("completion_tokens"):
+        usage["completion_tokens"] = max(1, len(text) // 4)
+        usage.setdefault("source", "estimated")
+    usage["total_tokens"] = int(usage["prompt_tokens"]) + int(
+        usage["completion_tokens"]
+    )
+    return usage
 
 
 @app.post("/generate", response_model=GenerateResponse, dependencies=[Depends(require_token)])
 async def generate(request: GenerateRequest) -> GenerateResponse:
     try:
         if OLLAMA_BASE_URL:
-            text = await _generate_ollama(request)
+            text, usage = await _generate_ollama(request)
         elif USE_VLLM:
-            text = await _generate_vllm(request)
+            text, usage = await _generate_vllm(request)
         else:
             raise HTTPException(
                 status_code=503,
@@ -237,7 +272,11 @@ async def generate(request: GenerateRequest) -> GenerateResponse:
             )
         if not text:
             raise HTTPException(status_code=502, detail="Model returned an empty generation")
-        return GenerateResponse(text=text, model=OLLAMA_MODEL if OLLAMA_BASE_URL else LLM_MODEL)
+        return GenerateResponse(
+            text=text,
+            model=OLLAMA_MODEL if OLLAMA_BASE_URL else LLM_MODEL,
+            usage=_fill_usage(usage, request.prompt, text),
+        )
     except HTTPException:
         raise
     except Exception as exc:

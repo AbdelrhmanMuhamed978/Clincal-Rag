@@ -31,9 +31,23 @@ def is_heading(line: str) -> bool:
     words = stripped.split()
     if len(words) > 8:
         return False
+    # Reject footer/metadata patterns: copyright, URLs, download notices, page numbers
+    if re.search(r"[©℗]", stripped):
+        return False
+    if re.search(r"https?://", stripped):
+        return False
+    if stripped.lower().startswith(("downloaded from", "©", "published by")):
+        return False
+    if stripped.lower() in {"title", "contents", "table of contents"}:
+        return False
+    if re.match(r"^\d{1,4}$", stripped):  # lone page number
+        return False
     if stripped.endswith(":"):
         return True
     if stripped.isupper():
+        # ALL CAPS but reject if it's just a short acronym or metadata
+        if len(words) <= 2 and re.search(r"\d", stripped):  # "ESC 2023"
+            return False
         return True
     if len(words) == 1:
         return stripped[0].isupper()
@@ -56,6 +70,57 @@ def normalize(text: str) -> str:
 
 def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def context_header(document: dict[str, Any], chunk: dict[str, Any]) -> str:
+    """Short, deterministic context prepended to the embedded text.
+
+    The stored chunk text stays verbatim; this header only exists so a row such
+    as "Ceftriaxone 2 g IV q24h" is embedded with its guideline, section and
+    page instead of alone.
+    """
+    parts = [str(document.get("title") or document.get("fileName") or "Guideline")]
+    society = str(document.get("society") or "").strip()
+    if society:
+        parts.append(society)
+    year = document.get("year")
+    if year:
+        parts.append(str(year))
+    version = str(document.get("version") or "").strip()
+    if version:
+        parts.append(f"v{version}")
+    section = str(chunk.get("section") or "").strip()
+    if section:
+        parts.append(section)
+    parts.append(f"p.{chunk.get('page')}")
+    if chunk.get("table"):
+        parts.append("table")
+    return " · ".join(parts)
+
+
+def embedding_text(chunk: dict[str, Any]) -> str:
+    """Reranker input: header + optional semantics + verbatim text.
+
+    Only the last segment is the source text; the first two are index-time
+    annotations and are never shown as guideline evidence.
+    """
+    parts = [
+        str(chunk.get("contextHeader") or "").strip(),
+        str(chunk.get("semantic") or "").strip(),
+        str(chunk.get("text") or "").strip(),
+    ]
+    return "\n".join(part for part in parts if part)
+
+
+def embedding_input(chunk: dict[str, Any], *, include_header: bool = True) -> str:
+    """Vector-search input: verbatim text, optionally prefixed by the header.
+
+    The LLM summary stays out of the vector so generic clinical wording does
+    not pull loosely related passages ahead of the verbatim match.
+    """
+    text = str(chunk.get("text") or "").strip()
+    header = str(chunk.get("contextHeader") or "").strip() if include_header else ""
+    return "\n".join(part for part in (header, text) if part)
 
 
 def is_verbatim(chunk_text: str, page_text: str) -> bool:
@@ -96,6 +161,53 @@ def _word_windows(
     return windows
 
 
+_REC_START = re.compile(r"(?m)^[ \t]*(\d{1,2})\.[ \t]*(?=\n|$|[A-Z])")
+_GRADE = re.compile(r"\(([ABC])-(I{1,3}|IV|V)\)")
+
+
+def _recommendation_segments(
+    text: str,
+) -> list[tuple[str, dict[str, Any] | None]]:
+    """Split text at numbered recommendations that carry a grade.
+
+    Guideline recommendations are written as ``N. <prose> (A-II).``.  Numbered
+    lists without a grade (references, bullet alternatives) are left alone, so
+    the split never guesses.  Every returned segment is a slice of the input,
+    in order, so no text is dropped.
+    """
+    starts = list(_REC_START.finditer(text))
+    if not starts:
+        return [(text, None)]
+    boundaries: list[tuple[int, dict[str, Any]]] = []
+    for index, match in enumerate(starts):
+        end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+        grades = _GRADE.findall(text[match.start() : end])
+        if grades:
+            boundaries.append(
+                (
+                    match.start(),
+                    {
+                        "recommendation": int(match.group(1)),
+                        "grade": f"{grades[-1][0]}-{grades[-1][1]}",
+                    },
+                )
+            )
+    if not boundaries:
+        return [(text, None)]
+    segments: list[tuple[str, dict[str, Any] | None]] = []
+    preamble = text[: boundaries[0][0]].strip()
+    if preamble:
+        segments.append((preamble, None))
+    for index, (start, meta) in enumerate(boundaries):
+        end = (
+            boundaries[index + 1][0] if index + 1 < len(boundaries) else len(text)
+        )
+        body = text[start:end].strip()
+        if body:
+            segments.append((body, meta))
+    return segments
+
+
 def _merge_small_chunks(
     chunks: list[dict[str, Any]], min_tokens: int, max_tokens: int
 ) -> list[dict[str, Any]]:
@@ -114,18 +226,31 @@ def _merge_small_chunks(
             len(previous["text"].strip()) < 80
             and is_heading(previous["text"])
         )
+        different_recommendation = (
+            chunk.get("recommendation") is not None
+            and previous.get("recommendation") is not None
+            and chunk["recommendation"] != previous["recommendation"]
+        )
         if (
-            previous_tokens < min_tokens
-            or current_tokens < min_tokens
-            or heading_only
-        ) and (
-            previous_tokens + current_tokens <= max_tokens or heading_only
+            not different_recommendation
+            and (
+                previous_tokens < min_tokens
+                or current_tokens < min_tokens
+                or heading_only
+            )
+            and (
+                previous_tokens + current_tokens <= max_tokens or heading_only
+            )
         ):
             previous["text"] = (
                 previous["text"].rstrip() + "\n" + chunk["text"].lstrip()
             )
             if not previous.get("section") and chunk.get("section"):
                 previous["section"] = chunk["section"]
+            if not previous.get("recommendation") and chunk.get("recommendation"):
+                for key in ("recommendation", "grade", "recommendationPart"):
+                    if chunk.get(key) is not None:
+                        previous[key] = chunk[key]
             continue
         merged.append(dict(chunk))
     return merged
@@ -166,6 +291,76 @@ def _table_text(page_number: int, header: list[str], rows: list[list[str]]) -> s
     return "\n".join(lines)
 
 
+_TABLE_PAGE_MARKER = re.compile(
+    r"^table\s*\(page\s*\d+\)(\s*\(continued\))?\s*$", re.IGNORECASE
+)
+
+
+def _content_key(text: str) -> str:
+    """Case/punctuation-insensitive signature used for dedupe comparisons."""
+    lowered = re.sub(r"[\W_]+", " ", str(text or "").lower())
+    return normalize(lowered)
+
+
+def _informative_cells(rows: list[list[str]]) -> int:
+    """Cells that carry at least one letter or digit (dashes/blanks don't)."""
+    return sum(
+        1
+        for row in rows
+        for cell in row
+        if re.search(r"\w", str(cell or ""))
+    )
+
+
+def _table_has_content(table: dict[str, Any]) -> bool:
+    """True when extraction produced real cells, not a caption plus dashes.
+
+    PyMuPDF splits large clinical tables into fragments and sometimes reports
+    only the caption and an empty/dash cell. Those fragments carry no evidence
+    and must not become table chunks (their blocks fall back to normal text).
+    """
+    rows = [
+        [str(cell or "") for cell in row] for row in (table.get("rows") or [])
+    ]
+    if len(rows) < 2:
+        return False
+    return _informative_cells(rows[1:]) >= 2
+
+
+def _prose_row(row: list[str]) -> bool:
+    """A table "row" that is really a paragraph of recommendation prose."""
+    text = " ".join(str(cell or "") for cell in row if cell)
+    if len(text) < 400:
+        return False
+    return len(re.findall(r"[.!?]\s", text)) >= 3
+
+
+def _prose_table(body: list[list[str]]) -> bool:
+    """True when every populated row is prose, i.e. not a real table."""
+    populated = [row for row in body if any(str(cell or "").strip() for cell in row)]
+    return bool(populated) and all(_prose_row(row) for row in populated)
+
+
+def _table_fingerprint(text: str) -> str:
+    """Row content of a table chunk without page numbering or column separators.
+
+    Used to drop a table chunk whose rows were already captured as normal text
+    (PyMuPDF sometimes reports a block just outside the detected table bbox) and
+    to collapse identical continuations repeated across pages.  When the body
+    has no usable cells the caption itself is the fingerprint, so repeated
+    "Table N ..." fragments are still collapsed.
+    """
+    lines = [line for line in str(text or "").splitlines() if line.strip()]
+    lines = [line for line in lines if not _TABLE_PAGE_MARKER.match(line.strip())]
+    caption = ""
+    if lines and "|" in lines[0]:
+        caption = lines[0]
+        lines = lines[1:]
+    cells = [cell for line in lines for cell in line.split("|")]
+    key = _content_key(" ".join(cells))
+    return key or _content_key(caption)
+
+
 def _table_chunks(
     *,
     page_number: int,
@@ -185,24 +380,39 @@ def _table_chunks(
     table_bbox = table.get("bbox") or []
     out: list[dict[str, Any]] = []
 
-    def emit(text: str) -> None:
-        out.append(
-            {
-                "page": page_number,
-                "section": section,
-                "text": text,
-                "verbatim": True,
-                "table": True,
-                "tableBBox": table_bbox,
-                "tableRows": len(rows),
-                "contentHash": content_hash(text),
-                "planStrategy": strategy,
-            }
-        )
+    def emit(text: str, *, table: bool = True) -> None:
+        chunk: dict[str, Any] = {
+            "page": page_number,
+            "section": section if table else None,
+            "text": text,
+            "verbatim": True,
+            "contentHash": content_hash(text),
+            "planStrategy": strategy,
+        }
+        if table:
+            chunk.update(
+                {
+                    "table": True,
+                    "tableBBox": table_bbox,
+                    "tableRows": len(rows),
+                }
+            )
+        out.append(chunk)
 
     def add(group: list[list[str]]) -> None:
+        if group and _informative_cells(group) == 0:
+            # Continuation/fragment rows that only contain blanks and dashes.
+            return
         text = _table_text(page_number, header, group)
         if len(group) <= 1 and _tok(text) > max_tokens:
+            row_text = " ".join(cell for cell in group[0] if cell) if group else ""
+            if group and _prose_row(group[0]):
+                # PyMuPDF sometimes folds the footnote/recommendation prose at
+                # the bottom of a page into the table. Emit it as body text so
+                # the table caption is not repeated for each prose fragment.
+                for window in _word_windows(row_text, max_tokens):
+                    emit(window, table=False)
+                return
             # A single extracted row can exceed the embedding limit. Split its
             # text while repeating a compact table header for context.
             base = f"Table (page {page_number}) (continued)\n"
@@ -211,7 +421,6 @@ def _table_chunks(
             if header_line and _tok(base + header_line + "\n") <= max_tokens // 2:
                 prefix = base + header_line + "\n"
             budget = max(40, max_tokens - _tok(prefix))
-            row_text = " ".join(group[0]) if group else ""
             for window in _word_windows(row_text, budget):
                 emit(prefix + window)
             if not group:
@@ -221,6 +430,16 @@ def _table_chunks(
 
     if not body:
         add([])
+        return out
+
+    if _prose_table(body):
+        # PyMuPDF reported a text column/page as a table. Emit its rows as
+        # ordinary body text so no "Table (page N)" caption is invented.
+        text = "\n".join(
+            " ".join(cell for cell in row if cell) for row in body
+        )
+        for window in _word_windows(text, max_tokens):
+            emit(window, table=False)
         return out
 
     group: list[list[str]] = []
@@ -265,23 +484,34 @@ def split_page(
     section: str | None = None
     for block in blocks:
         block, section = _merge_sections(block, section)
-        if _tok(block) <= max_tokens:
-            out.append({"text": block, "section": section})
-            continue
-        buffer: list[str] = []
-        for sentence in _sentences(block):
-            if buffer and _tok(" ".join(buffer + [sentence])) > max_tokens:
-                out.append({"text": " ".join(buffer), "section": section})
-                buffer = [sentence]
+        for segment, rec in _recommendation_segments(block):
+            pieces: list[dict[str, Any]] = []
+            if _tok(segment) <= max_tokens:
+                pieces.append({"text": segment, "section": section})
             else:
-                buffer.append(sentence)
-        if buffer:
-            joined = " ".join(buffer)
-            if _tok(joined) > max_tokens:
-                for window in _word_windows(joined, max_tokens, overlap_tokens):
-                    out.append({"text": window, "section": section})
-            else:
-                out.append({"text": joined, "section": section})
+                buffer: list[str] = []
+                for sentence in _sentences(segment):
+                    if buffer and _tok(" ".join(buffer + [sentence])) > max_tokens:
+                        pieces.append({"text": " ".join(buffer), "section": section})
+                        buffer = [sentence]
+                    else:
+                        buffer.append(sentence)
+                if buffer:
+                    joined = " ".join(buffer)
+                    if _tok(joined) > max_tokens:
+                        for window in _word_windows(
+                            joined, max_tokens, overlap_tokens
+                        ):
+                            pieces.append({"text": window, "section": section})
+                    else:
+                        pieces.append({"text": joined, "section": section})
+            for position, piece in enumerate(pieces):
+                if rec:
+                    piece["recommendation"] = rec["recommendation"]
+                    piece["grade"] = rec["grade"]
+                    if len(pieces) > 1:
+                        piece["recommendationPart"] = position + 1
+                out.append(piece)
     return _merge_small_chunks(out, min_tokens, max_tokens)
 
 
@@ -305,7 +535,8 @@ def chunk_pages(
     preserve_tables = bool(plan.get("preserveTables", True))
     strategy = str(plan.get("strategy") or "page_bounded")
     chunks: list[dict[str, Any]] = []
-    index = 0
+    seen_text: set[str] = set()
+    seen_tables: set[str] = set()
     for page in pages:
         page_number = int(page["page"])
         if page_number in excluded:
@@ -313,24 +544,34 @@ def chunk_pages(
         page_text = page.get("text", "")
         blocks = page.get("blocks") or []
         tables = page.get("tables") or []
+        preserved_tables = [
+            table for table in tables if preserve_tables and _table_has_content(table)
+        ]
         table_bboxes = [
             table.get("bbox") or []
-            for table in tables
-            if preserve_tables and len(table.get("bbox") or []) >= 4
+            for table in preserved_tables
+            if len(table.get("bbox") or []) >= 4
         ]
         normal_text = page_text
         use_tables = bool(table_bboxes and blocks)
         if use_tables:
-            normal_text = "\n".join(
+            block_text = "\n".join(
                 str(block.get("text") or "")
                 for block in blocks
                 if not _inside_table(block.get("bbox") or [], table_bboxes)
             ).strip()
-            if not normal_text:
-                # Table-only page: keep the table chunks and skip normal text.
+            if block_text:
+                normal_text = block_text
+            elif page_text.strip():
+                normal_text = page_text
+                use_tables = bool(table_bboxes)
+            else:
                 normal_text = ""
                 use_tables = bool(table_bboxes)
+        elif not normal_text.strip() and page_text.strip():
+            normal_text = page_text
 
+        page_normals: list[dict[str, Any]] = []
         for part in split_page(
             normal_text,
             max_tokens=max_tokens,
@@ -341,21 +582,26 @@ def chunk_pages(
             text = part["text"].strip()
             if not text:
                 continue
-            chunks.append(
-                {
-                    "page": page_number,
-                    "section": part["section"],
-                    "text": text,
-                    "chunkIndex": index,
-                    "verbatim": is_verbatim(text, normal_text),
-                    "contentHash": content_hash(text),
-                    "planStrategy": strategy,
-                }
-            )
-            index += 1
+            dedupe_key = normalize(text)
+            if dedupe_key in seen_text:
+                continue
+            seen_text.add(dedupe_key)
+            chunk = {
+                "page": page_number,
+                "section": part["section"],
+                "text": text,
+                "verbatim": is_verbatim(text, normal_text),
+                "contentHash": content_hash(text),
+                "planStrategy": strategy,
+            }
+            for key in ("recommendation", "grade", "recommendationPart"):
+                if part.get(key) is not None:
+                    chunk[key] = part[key]
+            chunks.append(chunk)
+            page_normals.append(chunk)
 
         if use_tables:
-            for table in tables:
+            for table in preserved_tables:
                 bbox = table.get("bbox") or []
                 if len(bbox) < 4:
                     continue
@@ -367,7 +613,74 @@ def chunk_pages(
                     section=section,
                     strategy=strategy,
                 ):
-                    table_chunk["chunkIndex"] = index
+                    fingerprint = _table_fingerprint(table_chunk["text"])
+                    if fingerprint and (
+                        fingerprint in seen_tables
+                        or any(
+                            fingerprint in _content_key(chunk["text"])
+                            for chunk in page_normals
+                        )
+                    ):
+                        continue
+                    dedupe_key = _content_key(table_chunk["text"]) or normalize(
+                        table_chunk["text"]
+                    )
+                    if dedupe_key in seen_text:
+                        continue
+                    seen_text.add(dedupe_key)
+                    if fingerprint:
+                        seen_tables.add(fingerprint)
                     chunks.append(table_chunk)
-                    index += 1
+
+    for position, chunk in enumerate(chunks):
+        chunk["chunkIndex"] = position
+    chunks = _merge_cross_page_continuation(chunks, max_tokens)
     return chunks
+
+
+def _merge_cross_page_continuation(
+    chunks: list[dict[str, Any]], max_tokens: int
+) -> list[dict[str, Any]]:
+    """Merge chunks that end mid-sentence with the start of the next chunk.
+
+    PDF paragraphs often continue across page boundaries. When a chunk ends
+    without terminal punctuation and the next chunk starts with lowercase text
+    from the same section, merge them to preserve sentence integrity.
+    """
+    if len(chunks) < 2:
+        return chunks
+    merged: list[dict[str, Any]] = []
+    skip_next = False
+    for i, chunk in enumerate(chunks):
+        if skip_next:
+            skip_next = False
+            continue
+        text = chunk["text"]
+        if i + 1 >= len(chunks):
+            merged.append(chunk)
+            break
+        next_chunk = chunks[i + 1]
+        next_text = next_chunk["text"]
+        ends_mid_sentence = not text.rstrip().endswith((".", "!", "?", ":", ";"))
+        starts_lowercase = next_text and next_text[0].islower()
+        same_section = chunk.get("section") == next_chunk.get("section")
+        different_page = chunk.get("page") != next_chunk.get("page")
+        combined_tokens = _tok(text + " " + next_text)
+        if (
+            ends_mid_sentence
+            and starts_lowercase
+            and same_section
+            and different_page
+            and combined_tokens <= max_tokens
+        ):
+            merged_chunk = dict(chunk)
+            merged_chunk["text"] = text.rstrip() + " " + next_text.lstrip()
+            merged_chunk["contentHash"] = content_hash(merged_chunk["text"])
+            merged_chunk["verbatim"] = True
+            merged.append(merged_chunk)
+            skip_next = True
+        else:
+            merged.append(chunk)
+    for position, chunk in enumerate(merged):
+        chunk["chunkIndex"] = position
+    return merged

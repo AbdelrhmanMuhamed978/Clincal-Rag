@@ -16,7 +16,9 @@ from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.rate_limit import limiter
+from app.core.telemetry import setup_telemetry
 from app.db.indexes import ensure_regular_indexes
+from app.db.migrations import ensure_schema
 from app.db.mongo import close_client, get_db, wait_for_mongo
 from app.services.jobs import close_pool, init_pool
 
@@ -28,9 +30,11 @@ log = get_logger("app")
 async def lifespan(app: FastAPI):
     configure_logging()
     settings.validate_runtime()
+    setup_telemetry(app)
     await wait_for_mongo()
     db = get_db()
     await ensure_regular_indexes(db)
+    await ensure_schema(db)
     await init_pool()  # Redis may be unavailable; enqueue returns 503 until it is.
     log.info("api_started", version=settings.version, env=settings.env)
     try:

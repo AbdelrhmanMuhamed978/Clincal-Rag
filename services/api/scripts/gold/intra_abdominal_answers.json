@@ -1,0 +1,127 @@
+{
+  "name": "CID 2010 intra-abdominal infection - answer-level gold",
+  "document": "50-2-133.pdf",
+  "cases": [
+    {
+      "id": "empiric-hcai",
+      "question": "What empiric antimicrobial therapy is recommended for health care-associated complicated intra-abdominal infection?",
+      "claims": [
+        "empiric",
+        "piperacillin"
+      ],
+      "evidence": [
+        "piperacillin tazobactam",
+        "cefepime",
+        "carbapenem"
+      ]
+    },
+    {
+      "id": "source-control",
+      "question": "What source control procedure is recommended for infected foci and ongoing peritoneal contamination?",
+      "claims": [
+        "source control"
+      ],
+      "evidence": [
+        "source control",
+        "drain",
+        "peritoneal"
+      ]
+    },
+    {
+      "id": "fluid-resuscitation",
+      "question": "How should fluid resuscitation be managed in septic shock with hypotension?",
+      "claims": [
+        "fluid"
+      ],
+      "evidence": [
+        "fluid resuscitation",
+        "intravascular volume"
+      ]
+    },
+    {
+      "id": "timing-therapy",
+      "question": "How soon should antimicrobial therapy and source control be started?",
+      "claims": [
+        "source control",
+        "antimicrobial"
+      ],
+      "evidence": [
+        "source control",
+        "antimicrobial"
+      ]
+    },
+    {
+      "id": "community-antibiotics",
+      "question": "Which antibiotics are recommended for community-acquired mild to moderate complicated intra-abdominal infection?",
+      "claims": [
+        "community",
+        "metronidazole"
+      ],
+      "evidence": [
+        "cefazolin",
+        "ceftriaxone",
+        "metronidazole"
+      ]
+    },
+    {
+      "id": "candida-coverage",
+      "question": "When should antifungal therapy cover Candida in intra-abdominal infection?",
+      "claims": [
+        "candida"
+      ],
+      "evidence": [
+        "candida",
+        "fluconazole",
+        "echinocandin"
+      ]
+    },
+    {
+      "id": "ct-imaging",
+      "question": "Is a CT scan recommended for suspected intra-abdominal infection?",
+      "claims": [
+        "ct"
+      ],
+      "evidence": [
+        "ct scan",
+        "computed tomography",
+        "ultrasound"
+      ]
+    },
+    {
+      "id": "biliary-cholecystitis",
+      "question": "Which empiric antibiotics are recommended for acute cholecystitis?",
+      "claims": [
+        "cholecystitis"
+      ],
+      "evidence": [
+        "cefazolin",
+        "ceftriaxone",
+        "cholecystitis"
+      ]
+    },
+    {
+      "id": "cultures",
+      "question": "Are aerobic and anaerobic cultures recommended from intra-abdominal infection sites?",
+      "claims": [
+        "culture"
+      ],
+      "evidence": [
+        "anaerobic",
+        "culture"
+      ]
+    },
+    {
+      "id": "failure-risk",
+      "question": "Which clinical factors predict failure of source control and organ dysfunction?",
+      "claims": [
+        "failure",
+        "apache"
+      ],
+      "evidence": [
+        "apache",
+        "organ dysfunction",
+        "albumin"
+      ]
+    }
+  ]
+}

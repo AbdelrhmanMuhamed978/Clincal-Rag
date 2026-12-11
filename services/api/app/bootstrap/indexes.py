@@ -9,6 +9,7 @@ import asyncio
 
 from app.core.logging import configure_logging, get_logger
 from app.db.indexes import ensure_all_indexes
+from app.db.migrations import ensure_schema
 from app.db.mongo import close_client, get_db, wait_for_mongo
 
 log = get_logger("bootstrap")
@@ -20,6 +21,7 @@ async def main() -> None:
         await wait_for_mongo()
         db = get_db()
         await ensure_all_indexes(db)
+        await ensure_schema(db)
         log.info("indexes_ready")
         print("Indexes are ready.")
     finally:

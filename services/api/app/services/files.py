@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import aiofiles  # type: ignore[import-untyped]
+import aiofiles
 from fastapi import UploadFile
 
 from app.core.config import get_settings

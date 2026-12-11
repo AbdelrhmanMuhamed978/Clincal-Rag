@@ -7,6 +7,7 @@ from typing import Any
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.errors import AppError, NotFound
+from app.rag import chunker
 from app.repositories import content
 from app.repositories.common import new_id, now
 from app.services import audit, jobs
@@ -77,18 +78,26 @@ async def _apply(
         text = str(payload.get("text") or "").strip()
         if not text:
             raise AppError("Edited chunk text is empty")
+        document = await content.get_document(
+            db, proposal["workspaceId"], str(chunk["documentId"])
+        )
+        edited = {**chunk, "text": text, "semantic": ""}
         await content.update_chunk(
             db,
             proposal["workspaceId"],
             str(chunk["_id"]),
             {
                 "text": text,
+                "contextHeader": chunker.context_header(document or {}, edited),
+                "semantic": "",
+                "embeddingText": chunker.embedding_text(edited),
                 "status": "pending",
                 "indexStatus": "not_indexed",
                 "contentHash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                 "embedding": None,
                 "embeddingModel": None,
                 "embeddingDim": None,
+                "embeddingHash": None,
             },
             reviewed_by=user_id,
         )
@@ -109,14 +118,21 @@ async def _apply(
         if len(texts) < 2:
             raise AppError("A split proposal needs at least two text parts")
         document_id = chunk["documentId"]
+        document = await content.get_document(
+            db, proposal["workspaceId"], str(document_id)
+        )
         base_index = int(chunk.get("chunkIndex") or 0)
         docs = []
         for offset, text in enumerate(texts):
+            part = {**chunk, "text": text, "semantic": ""}
             docs.append(
                 {
                     **chunk,
                     "_id": new_id(),
                     "text": text,
+                    "contextHeader": chunker.context_header(document or {}, part),
+                    "semantic": "",
+                    "embeddingText": chunker.embedding_text(part),
                     "chunkIndex": base_index + offset,
                     "status": "pending",
                     "indexStatus": "not_indexed",
@@ -124,6 +140,7 @@ async def _apply(
                     "embedding": None,
                     "embeddingModel": None,
                     "embeddingDim": None,
+                    "embeddingHash": None,
                     "reviewedBy": user_id,
                     "reviewedAt": now(),
                     "createdAt": now(),

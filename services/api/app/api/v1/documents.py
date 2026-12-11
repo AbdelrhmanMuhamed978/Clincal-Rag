@@ -14,6 +14,7 @@ from app.core.errors import AppError, NotFound
 from app.db.mongo import get_db
 from app.models.schemas import (
     ChunkingPlan,
+    ChunkQAFixIn,
     ChunkQAOut,
     ChunkStatsOut,
     DocumentOut,
@@ -27,7 +28,7 @@ from app.models.schemas import (
 from app.repositories import content
 from app.repositories import runs as runs_repo
 from app.repositories.common import new_id
-from app.services import audit, files, jobs
+from app.services import audit, chunk_qa, files, jobs
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/documents", tags=["documents"])
 
@@ -57,6 +58,19 @@ async def _document_payloads(
         payload["chunkStats"] = stats.get(document["_id"]) or ChunkStatsOut().model_dump()
         payload["hasPlan"] = bool(document.get("chunkingPlan"))
         payload["planSource"] = document.get("planSource")
+        profile = document.get("documentProfile") or {}
+        fallback_error = next(
+            (
+                str(risk).removeprefix("LLM profiler fallback: ").strip()
+                for risk in profile.get("risks") or []
+                if str(risk).startswith("LLM profiler fallback:")
+            ),
+            None,
+        )
+        payload["planError"] = profile.get("planError") or fallback_error
+        payload["profileStale"] = bool(profile.get("profileStale"))
+        payload["indexError"] = document.get("indexError")
+        payload["indexErrorRetryable"] = bool(document.get("indexErrorRetryable"))
         items.append(DocumentOut(**payload))
     return items
 
@@ -74,6 +88,10 @@ async def upload_document(
     society: str | None = Form(default=None),
     year: int | None = Form(default=None),
     guidelineStatus: str = Form(default="final"),
+    documentType: str = Form(default="guideline"),
+    version: str | None = Form(default=None),
+    publicationDate: datetime | None = Form(default=None),
+    supersedes: str | None = Form(default=None),
     user: dict = Depends(get_current_user),
     db: AsyncDatabase = Depends(get_db),
 ) -> DocumentOut:
@@ -83,8 +101,18 @@ async def upload_document(
     )
     if guidelineStatus not in {"final", "draft"}:
         raise AppError("guidelineStatus must be 'final' or 'draft'")
+    if documentType not in {"guideline", "local_policy"}:
+        raise AppError("documentType must be 'guideline' or 'local_policy'")
     if year is not None and not (1900 <= year <= 2200):
         raise AppError("year is outside the allowed range")
+    if version is not None and len(version) > 60:
+        raise AppError("version must be 60 characters or fewer")
+    if supersedes:
+        replaced = await content.get_document(db, workspace_id, supersedes)
+        if not replaced:
+            raise AppError("The superseded document was not found in this workspace")
+        if replaced.get("supersededBy"):
+            raise AppError("The superseded document is already superseded")
 
     storage_id = new_id()
     storage_key, size, display_name = await files.save_pdf(
@@ -101,7 +129,17 @@ async def upload_document(
         society=society,
         year=year,
         guideline_status=guidelineStatus,
+        document_type=documentType,
+        version=version,
+        publication_date=publicationDate,
     )
+    if supersedes:
+        await content.link_supersession(
+            db,
+            workspace_id,
+            document_id=document["_id"],
+            supersedes_id=supersedes,
+        )
     await audit.log_event(
         db,
         workspace_id=workspace_id,
@@ -109,9 +147,17 @@ async def upload_document(
         action="document.uploaded",
         entity="document",
         entity_id=str(document["_id"]),
-        details={"fileName": display_name, "size": size, "guidelineStatus": guidelineStatus},
+        details={
+            "fileName": display_name,
+            "size": size,
+            "guidelineStatus": guidelineStatus,
+            "version": version,
+            "publicationDate": publicationDate.isoformat() if publicationDate else None,
+            "supersedes": supersedes,
+        },
     )
-    return await _document_response(db, workspace_id, document)
+    refreshed = await content.get_document(db, workspace_id, document["_id"])
+    return await _document_response(db, workspace_id, refreshed or document)
 
 
 @router.get("", response_model=Page[DocumentOut])
@@ -163,6 +209,21 @@ async def update_document(
     document = await content.get_document(db, workspace_id, document_id)
     if not document:
         raise NotFound("Document not found")
+    if body.version is not None and len(body.version) > 60:
+        raise AppError("version must be 60 characters or fewer")
+    if body.supersedes:
+        if body.supersedes == document_id:
+            raise AppError("A document cannot supersede itself")
+        replaced = await content.get_document(db, workspace_id, body.supersedes)
+        if not replaced:
+            raise AppError("The superseded document was not found in this workspace")
+        if replaced.get("supersedes") == document_id:
+            raise AppError("This supersession would create a cycle")
+        if (
+            replaced.get("supersededBy")
+            and replaced["supersededBy"] != document_id
+        ):
+            raise AppError("The superseded document is already superseded")
     await content.update_document_metadata(
         db,
         workspace_id,
@@ -170,7 +231,17 @@ async def update_document(
         society=body.society,
         year=body.year,
         guideline_status=body.guidelineStatus,
+        document_type=body.documentType,
+        version=body.version,
+        publication_date=body.publicationDate,
     )
+    if body.supersedes:
+        await content.link_supersession(
+            db,
+            workspace_id,
+            document_id=document_id,
+            supersedes_id=body.supersedes,
+        )
     await audit.log_event(
         db,
         workspace_id=workspace_id,
@@ -181,7 +252,15 @@ async def update_document(
         details={
             "fields": [
                 name
-                for name in ("society", "year", "guidelineStatus")
+                for name in (
+                    "society",
+                    "year",
+                    "guidelineStatus",
+                    "documentType",
+                    "version",
+                    "publicationDate",
+                    "supersedes",
+                )
                 if getattr(body, name) is not None
             ]
         },
@@ -377,6 +456,41 @@ async def run_chunk_qa(
     )
 
 
+@router.post("/{document_id}/chunk-qa/fix")
+async def fix_chunk_qa_issue(
+    workspace_id: str,
+    document_id: str,
+    body: ChunkQAFixIn,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict:
+    """Apply one QA suggestion (merge/split/reject or a rechunk job)."""
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    result = await chunk_qa.apply_fix(
+        db,
+        workspace_id=workspace_id,
+        document_id=document_id,
+        issue=body.model_dump(),
+        user_id=str(user["_id"]),
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="chunk_qa.fix_applied",
+        entity="document",
+        entity_id=document_id,
+        details={"type": body.type, "suggestion": body.suggestion},
+    )
+    return {"message": f"Applied {result.get('action')} fix", "result": result}
+
+
 @router.get("/{document_id}/file")
 async def get_document_file(
     workspace_id: str,
@@ -434,7 +548,9 @@ async def _enqueue_document_job(
     function: str,
     user_id: str | None = None,
 ) -> JobRefOut:
-    existing = await runs_repo.find_active_document_job(db, workspace_id, document_id)
+    existing = await runs_repo.find_active_document_job(
+        db, workspace_id, document_id, job_type
+    )
     if existing:
         return JobRefOut(jobId=str(existing["_id"]), status=existing["status"])
     job = await jobs.enqueue(

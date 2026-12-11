@@ -138,7 +138,7 @@ class ChunkingPlan(APIModel):
     strategy: Literal["page_bounded", "section_aware", "table_aware"] = "page_bounded"
     maxTokens: int = Field(default=500, ge=100, le=500)
     minTokens: int = Field(default=80, ge=0, le=300)
-    overlapTokens: int = Field(default=0, ge=0, le=300)
+    overlapTokens: int = Field(default=50, ge=0, le=300)
     preserveTables: bool = True
     excludePages: list[int] = Field(default_factory=list)
     detectHeadings: bool = True
@@ -151,14 +151,25 @@ class DocumentProfileOut(APIModel):
     samplePages: list[int] = Field(default_factory=list)
     plan: ChunkingPlan
     planSource: str = "fallback"
+    planError: str | None = None
     model: str | None = None
     confidence: float | None = None
     risks: list[str] = Field(default_factory=list)
     llmMeta: dict[str, Any] = Field(default_factory=dict)
+    profileStale: bool = False
+    profileError: str | None = None
     createdAt: datetime | None = None
 
 
 class ChunkQAIssue(APIModel):
+    type: str
+    chunkIds: list[str] = Field(default_factory=list)
+    suggestion: str = ""
+    reason: str = ""
+    fixable: bool = False
+
+
+class ChunkQAFixIn(APIModel):
     type: str
     chunkIds: list[str] = Field(default_factory=list)
     suggestion: str = ""
@@ -185,10 +196,20 @@ class DocumentOut(APIModel):
     society: str | None = ""
     year: int | None = None
     guidelineStatus: GuidelineStatus = "final"
+    documentType: Literal["guideline", "local_policy"] = "guideline"
+    version: str | None = ""
+    publicationDate: datetime | None = None
+    supersedes: str | None = None
+    supersededBy: str | None = None
+    superseded: bool = False
     activeJob: JobSummaryOut | None = None
     chunkStats: ChunkStatsOut | None = None
     hasPlan: bool = False
     planSource: str | None = None
+    planError: str | None = None
+    profileStale: bool = False
+    indexError: str | None = None
+    indexErrorRetryable: bool = False
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
 
@@ -197,6 +218,10 @@ class DocumentUpdate(APIModel):
     society: str | None = None
     year: int | None = Field(default=None, ge=1900, le=2200)
     guidelineStatus: GuidelineStatus | None = None
+    documentType: Literal["guideline", "local_policy"] | None = None
+    version: str | None = Field(default=None, max_length=60)
+    publicationDate: datetime | None = None
+    supersedes: str | None = None
 
 
 class PageOut(APIModel):
@@ -234,6 +259,8 @@ class ChunkOut(APIModel):
     page: int
     section: str | None = None
     text: str
+    contextHeader: str | None = ""
+    semantic: str | None = ""
     chunkIndex: int
     status: str
     strength: str | None = ""
@@ -278,6 +305,10 @@ class ConfigOut(APIModel):
 
 class ConfigDraftIn(APIModel):
     config: dict[str, Any]
+
+
+class ConfigPublishIn(APIModel):
+    expectedPublishedId: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +399,7 @@ class RunTestsOut(APIModel):
 # ---------------------------------------------------------------------------
 # Inference
 # ---------------------------------------------------------------------------
-ProviderName = Literal["colab", "external"]
+ProviderName = Literal["colab", "external", "groq"]
 
 
 class InferenceSettingsIn(APIModel):
@@ -381,8 +412,10 @@ class InferenceSettingsOut(APIModel):
     model: str | None = None
     availableProviders: list[ProviderName]
     externalConfigured: bool
+    groqConfigured: bool = False
     colabConfigured: bool
     externalModels: list[str]
+    groqModels: list[str] = Field(default_factory=list)
 
 
 class ProviderHealthOut(APIModel):
@@ -390,11 +423,32 @@ class ProviderHealthOut(APIModel):
     ok: bool
     model: str | None = None
     detail: str | None = None
+    device: str | None = None
+    contextWindow: int | None = None
+    maxOutput: int | None = None
+    embeddingModel: str | None = None
+    rerankerModel: str | None = None
+    loaded: dict[str, Any] = Field(default_factory=dict)
 
 
 class InferenceHealthOut(APIModel):
     colab: ProviderHealthOut
     external: ProviderHealthOut
+    groq: ProviderHealthOut
+
+
+class RetrievalEvalCase(APIModel):
+    id: str | None = Field(default=None, max_length=80)
+    query: str = Field(min_length=3, max_length=1000)
+    expectedPhrases: list[str] = Field(default_factory=list, max_length=20)
+    expectedChunkIds: list[str] = Field(default_factory=list, max_length=50)
+    expectedPages: list[int] = Field(default_factory=list, max_length=50)
+    documentId: str | None = None
+
+
+class RetrievalEvalIn(APIModel):
+    cases: list[RetrievalEvalCase] = Field(min_length=1, max_length=100)
+    k: int = Field(default=10, ge=1, le=20)
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +462,7 @@ class AnalyzeIn(APIModel):
     caseSnapshot: CaseSnapshot | None = None
     speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
     reasoningEffort: str | None = None
+    idempotencyKey: str | None = Field(default=None, max_length=120)
 
 
 class CaseExtractIn(APIModel):
@@ -418,7 +473,7 @@ class CaseExtractIn(APIModel):
 
 class AnalyzeStartOut(APIModel):
     runId: str
-    jobId: str
+    jobId: str | None = None
 
 
 class AssistantChatIn(APIModel):
@@ -436,6 +491,14 @@ class ConversationCreateIn(APIModel):
     model: str | None = None
     speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
     reasoningEffort: str | None = None
+
+
+class MemoryFactIn(APIModel):
+    key: str = Field(min_length=1, max_length=160)
+    category: str = Field(default="other", max_length=40)
+    label: str = Field(default="", max_length=80)
+    display: str = Field(min_length=1, max_length=500)
+    value: Any | None = None
 
 
 class RunOut(APIModel):

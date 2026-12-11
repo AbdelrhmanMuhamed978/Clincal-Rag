@@ -24,6 +24,7 @@ async def create_run(
     case_snapshot: dict[str, Any] | None = None,
     speed_mode: str = "moderate",
     reasoning_effort: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     run = {
         "_id": new_id(),
@@ -50,8 +51,18 @@ async def create_run(
         "createdAt": now(),
         "updatedAt": now(),
     }
+    if idempotency_key:
+        run["idempotencyKey"] = idempotency_key
     await db.runs.insert_one(run)
     return run
+
+
+async def find_run_by_idempotency(
+    db: AsyncDatabase, workspace_id: str, idempotency_key: str
+) -> dict[str, Any] | None:
+    return await db.runs.find_one(
+        {"workspaceId": workspace_id, "idempotencyKey": idempotency_key}
+    )
 
 
 async def get_run(
@@ -138,10 +149,20 @@ async def active_jobs_for_documents(
 
 
 async def find_active_document_job(
-    db: AsyncDatabase, workspace_id: str, document_id: str
+    db: AsyncDatabase, workspace_id: str, document_id: str, job_type: str | None = None
 ) -> dict[str, Any] | None:
-    jobs = await active_jobs_for_documents(db, workspace_id, [document_id])
-    return jobs.get(document_id)
+    query: dict[str, Any] = {
+        "workspaceId": workspace_id,
+        "documentId": document_id,
+        "status": {"$in": ["queued", "running"]},
+    }
+    if job_type:
+        query["type"] = job_type
+    return await db.jobs.find_one(query, sort=[("createdAt", -1)])
+
+
+async def find_job_by_run(db: AsyncDatabase, run_id: str) -> dict[str, Any] | None:
+    return await db.jobs.find_one({"runId": run_id}, sort=[("createdAt", -1)])
 
 
 async def list_jobs(

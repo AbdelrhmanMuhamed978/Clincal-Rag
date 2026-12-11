@@ -1,5 +1,4 @@
 """Analyze endpoint, run retrieval and SSE progress."""
-from __future__ import annotations
 
 import asyncio
 import json
@@ -7,11 +6,13 @@ import json
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
 
 from app.api.v1.serializers import run_out
 from app.core.config import get_settings
 from app.core.deps import ensure_verified, get_current_user, require_workspace_access
 from app.core.errors import NotFound
+from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.db.mongo import get_db
 from app.models.schemas import AnalyzeIn, AnalyzeStartOut, CaseExtractIn, Page, RunOut
@@ -19,10 +20,42 @@ from app.rag import phi
 from app.rag.case_snapshot import CaseSnapshot, extract_case_snapshot
 from app.repositories import runs as runs_repo
 from app.services import analysis as analysis_service
-from app.services import jobs
+from app.services import audit, jobs
 from app.services.inference import get_inference_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["analyze"])
+log = get_logger(__name__)
+
+
+async def _attach_existing(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    run: dict,
+) -> AnalyzeStartOut:
+    """Return a usable reference for an existing run, recovering a lost job."""
+    job = await runs_repo.find_job_by_run(db, run["_id"])
+    if job:
+        return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
+    if run.get("status") in {"queued", "running"}:
+        job = await jobs.enqueue(
+            db,
+            workspace_id=workspace_id,
+            job_type="analyze",
+            function="analyze_run_task",
+            payload={"runId": run["_id"]},
+            run_id=run["_id"],
+        )
+        log.warning(
+            "analyze_job_recovered",
+            workspace_id=workspace_id,
+            run_id=run["_id"],
+            job_id=str(job["_id"]),
+        )
+        return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
+    # Terminal run whose job record is gone: report its real state instead of
+    # blocking every retry behind a 409.
+    return AnalyzeStartOut(runId=run["_id"], jobId=None)
 
 
 @router.post("/analyze", response_model=AnalyzeStartOut, status_code=202)
@@ -38,18 +71,65 @@ async def start_analysis(
     await require_workspace_access(
         db, workspace_id, user, roles={"owner", "editor"}
     )
-    run = await analysis_service.prepare_run(
-        db,
-        workspace_id=workspace_id,
-        user_id=str(user["_id"]),
-        message=body.message,
-        provider=body.provider,
-        model=body.model,
-        include_draft=body.includeDraft,
-        case_snapshot=body.caseSnapshot,
-        speed_mode=body.speedMode,
-        reasoning_effort=body.reasoningEffort,
-    )
+    idempotency_key = body.idempotencyKey
+    if idempotency_key:
+        existing = await runs_repo.find_run_by_idempotency(
+            db, workspace_id, idempotency_key
+        )
+        if existing and existing.get("inputText") != body.message:
+            # Clients that reuse one key for different questions must not have
+            # their new submission silently answered with an old run.
+            log.warning(
+                "idempotency_key_reused_for_different_input",
+                workspace_id=workspace_id,
+                run_id=existing["_id"],
+            )
+            idempotency_key = None
+        elif existing:
+            return await _attach_existing(
+                db, workspace_id=workspace_id, run=existing
+            )
+    try:
+        run = await analysis_service.prepare_run(
+            db,
+            workspace_id=workspace_id,
+            user_id=str(user["_id"]),
+            message=body.message,
+            provider=body.provider,
+            model=body.model,
+            include_draft=body.includeDraft,
+            case_snapshot=body.caseSnapshot,
+            speed_mode=body.speedMode,
+            reasoning_effort=body.reasoningEffort,
+            idempotency_key=idempotency_key,
+        )
+    except DuplicateKeyError:
+        existing = (
+            await runs_repo.find_run_by_idempotency(
+                db, workspace_id, idempotency_key
+            )
+            if idempotency_key
+            else None
+        )
+        if existing and existing.get("inputText") == body.message:
+            return await _attach_existing(
+                db, workspace_id=workspace_id, run=existing
+            )
+        # The key is held by a different or unreadable request: complete this
+        # submission without deduplication rather than failing the user.
+        run = await analysis_service.prepare_run(
+            db,
+            workspace_id=workspace_id,
+            user_id=str(user["_id"]),
+            message=body.message,
+            provider=body.provider,
+            model=body.model,
+            include_draft=body.includeDraft,
+            case_snapshot=body.caseSnapshot,
+            speed_mode=body.speedMode,
+            reasoning_effort=body.reasoningEffort,
+            idempotency_key=None,
+        )
     try:
         job = await jobs.enqueue(
             db,
@@ -93,6 +173,44 @@ async def extract_case(
     return await extract_case_snapshot(text, backend)
 
 
+@router.post("/analyze/{run_id}/cancel", response_model=RunOut)
+async def cancel_analysis(
+    workspace_id: str,
+    run_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> RunOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    run = await runs_repo.get_run(db, workspace_id, run_id)
+    if not run:
+        raise NotFound("Analysis run not found")
+    if run.get("status") not in {"queued", "running"}:
+        return RunOut(**run_out(run))
+    await runs_repo.update_run(
+        db,
+        run_id,
+        {
+            "status": "canceled",
+            "stage": "canceled",
+            "error": "Canceled by the user",
+            "progress": int(run.get("progress") or 0),
+        },
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="analyze.canceled",
+        entity="run",
+        entity_id=run_id,
+    )
+    updated = await runs_repo.get_run(db, workspace_id, run_id)
+    return RunOut(**run_out(updated or run))
+
+
 @router.get("/analyze/{run_id}", response_model=RunOut)
 async def get_run(
     workspace_id: str,
@@ -133,7 +251,7 @@ async def stream_run(
             if payload != last_payload:
                 yield f"event: update\ndata: {payload}\n\n"
                 last_payload = payload
-            if current.get("status") in {"done", "failed"}:
+            if current.get("status") in {"done", "failed", "canceled"}:
                 break
             await asyncio.sleep(1)
         yield "event: end\ndata: {}\n\n"

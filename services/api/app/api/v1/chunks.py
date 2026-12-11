@@ -117,6 +117,28 @@ async def review_chunk(
     fields = body.model_dump(exclude_none=True)
     if not fields:
         return ChunkOut(**chunk_out(chunk))
+    if "text" in fields and fields["text"] != chunk.get("text"):
+        from app.rag import chunker
+
+        document = await content.get_document(
+            db, workspace_id, str(chunk["documentId"])
+        )
+        edited = {**chunk, "text": fields["text"], "semantic": ""}
+        if fields.get("section") is not None:
+            edited["section"] = fields["section"]
+        fields.update(
+            {
+                "contextHeader": chunker.context_header(document or {}, edited),
+                "semantic": "",
+                "embeddingText": chunker.embedding_text(edited),
+                "indexStatus": "not_indexed",
+                "embedding": None,
+                "embeddingModel": None,
+                "embeddingDim": None,
+                "embeddingHash": None,
+                "contentHash": chunker.content_hash(fields["text"]),
+            }
+        )
     await content.update_chunk(
         db, workspace_id, chunk_id, fields, reviewed_by=str(user["_id"])
     )

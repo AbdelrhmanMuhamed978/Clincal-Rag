@@ -1,0 +1,64 @@
+{
+  "name": "CID 2010 intra-abdominal infection guideline",
+  "document": "50-2-133.pdf",
+  "cases": [
+    {
+      "id": "empiric-hcai",
+      "query": "empiric antimicrobial therapy for health care-associated complicated intra-abdominal infection",
+      "expectedPhrases": ["piperacillin tazobactam", "cefepime", "carbapenem"],
+      "expectedPages": [4]
+    },
+    {
+      "id": "source-control",
+      "query": "source control procedure to drain infected foci and control ongoing peritoneal contamination",
+      "expectedPhrases": ["source control", "drain", "peritoneal"],
+      "expectedPages": [2]
+    },
+    {
+      "id": "fluid-resuscitation",
+      "query": "fluid resuscitation for septic shock with hypotension",
+      "expectedPhrases": ["fluid resuscitation", "intravascular volume"],
+      "expectedPages": [2]
+    },
+    {
+      "id": "timing-therapy",
+      "query": "how soon should antimicrobial therapy and source control be started",
+      "expectedPhrases": ["source control", "antimicrobial"],
+      "expectedPages": [2, 3]
+    },
+    {
+      "id": "community-antibiotics",
+      "query": "antibiotics for community-acquired mild to moderate complicated intra-abdominal infection",
+      "expectedPhrases": ["cefazolin", "ceftriaxone", "metronidazole"],
+      "expectedPages": [3, 5]
+    },
+    {
+      "id": "candida-coverage",
+      "query": "when should antifungal therapy cover Candida in intra-abdominal infection",
+      "expectedPhrases": ["candida", "fluconazole", "echinocandin"]
+    },
+    {
+      "id": "ct-imaging",
+      "query": "is CT scan recommended for suspected intra-abdominal infection",
+      "expectedPhrases": ["ct scan", "computed tomography", "ultrasound"]
+    },
+    {
+      "id": "biliary-cholecystitis",
+      "query": "empiric antibiotics for acute cholecystitis biliary infection",
+      "expectedPhrases": ["cefazolin", "ceftriaxone", "cholecystitis"],
+      "expectedPages": [5]
+    },
+    {
+      "id": "cultures",
+      "query": "aerobic and anaerobic cultures from intra-abdominal infection",
+      "expectedPhrases": ["anaerobic", "culture"],
+      "expectedPages": [3]
+    },
+    {
+      "id": "failure-risk",
+      "query": "clinical factors predicting failure of source control APACHE II organ dysfunction",
+      "expectedPhrases": ["apache", "organ dysfunction", "albumin"],
+      "expectedPages": [2]
+    }
+  ]
+}

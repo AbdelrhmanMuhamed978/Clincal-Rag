@@ -29,6 +29,7 @@ async def inference_health(
     return InferenceHealthOut(
         colab=ProviderHealthOut(**health["colab"]),
         external=ProviderHealthOut(**health["external"]),
+        groq=ProviderHealthOut(**health["groq"]),
     )
 
 

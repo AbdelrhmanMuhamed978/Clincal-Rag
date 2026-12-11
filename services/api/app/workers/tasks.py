@@ -4,10 +4,12 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.logging import get_logger
+from app.core.telemetry import setup_telemetry
 from app.db.indexes import ensure_regular_indexes
+from app.db.migrations import ensure_schema
 from app.db.mongo import close_client, get_db, wait_for_mongo
 from app.repositories import runs as runs_repo
-from app.services import analysis, documents
+from app.services import analysis, documents, retention
 from app.services.inference import get_inference_service
 
 log = get_logger(__name__)
@@ -76,6 +78,7 @@ async def chunk_document_task(ctx: dict[str, Any], job_id: str) -> None:
         count = await documents.chunk_only(
             ctx["db"],
             document_id=document_id,
+            inference=ctx["inference"],
             progress=lambda p, m: _progress(ctx, job_id, p, m),
         )
         await _mark_done(ctx, job_id, {"chunks": count})
@@ -178,10 +181,17 @@ async def analyze_run_task(ctx: dict[str, Any], job_id: str) -> None:
         raise
 
 
+async def retention_task(ctx: dict[str, Any]) -> None:
+    summary = await retention.run_retention(ctx["db"])
+    log.info("retention_task_done", **summary)
+
+
 async def startup(ctx: dict[str, Any]) -> None:
+    setup_telemetry()
     await wait_for_mongo()
     db = get_db()
     await ensure_regular_indexes(db)
+    await ensure_schema(db)
     ctx["db"] = db
     ctx["inference"] = get_inference_service()
     log.info("worker_started")

@@ -4,13 +4,18 @@ This is the v3.3 port of the original pipeline. Retrieval and generation are
 injected by the FastAPI backend; the verification functions remain pure code.
 """
 import asyncio, difflib, json, re
+from typing import Any
 
 VERSION = "3.4"
 
+from app.core import metrics as METRICS
 from app.core.logging import get_logger
 from app.rag import case_snapshot as CS
 from app.rag import facts as F
+from app.rag import guidelines as GD
 from app.rag import labs as L
+from app.rag import semantic_gate as SG
+from app.rag import units as U
 from app.rag.case_snapshot import CaseSnapshot
 from app.rag.drugs import DRUG_WORDS
 
@@ -102,7 +107,7 @@ Keep every population, severity and condition from the source (for example "seve
 If the problem asks for a definition, threshold, cutoff, dose or duration, include the exact statement from the sources even when it appears in a definition, remarks or background section. Quote the number and units exactly.
 Use exactly this format for each item, with a blank line between items:
 SOURCE: S<number>
-RECOMMENDATION: one sentence
+RECOMMENDATION: the guideline sentence copied exactly from that source; do not add the patient's condition, name or case details
 QUOTE: words copied exactly from that source, at most 30 words. For a definition or threshold, quote the entire defining sentence, including the population.
 If the sources do not directly address the problem, output exactly: NOT_FOUND
 
@@ -158,7 +163,10 @@ class PipelineBackend:
 # ---------- sources ----------
 def _norm(s):
     s = s.lower()
-    s = re.sub(r"[\u2010-\u2015]", "-", s)
+    s = re.sub(r"[\u2010-\u2015\u2212]", "-", s)
+    # PDFs and models disagree on spacing around hyphens ("piperacillin –
+    # tazobactam" vs "piperacillin-tazobactam"); compare them the same way.
+    s = re.sub(r"\s*-\s*", "-", s)
     s = re.sub(r"[\"'\u2018\u2019\u201c\u201d`*]", "", s)
     s = re.sub(r"(?<=\d),(?=\d)", "", s)
     return re.sub(r"\s+", " ", s).strip(" .…")
@@ -209,23 +217,56 @@ def _valid_medications(
     return out[:10]
 
 
-def _empiric_items(raw: object, known_ids: set[str]) -> list[dict]:
-    if not isinstance(raw, list):
-        return []
-    out: list[dict] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        text = str(item.get("text") or "").strip()
-        if not text or "no verified empiric" in text.lower():
-            continue
-        citations = [
-            str(value) for value in item.get("citations") or [] if str(value) in known_ids
-        ]
-        if not citations:
-            continue
-        out.append({"text": text, "citations": citations, "label": "guideline"})
-    return out[:5]
+EMPIRIC_MARKERS = re.compile(
+    r"\b(empiric(?:al)?|presumptive|while awaiting|without delay|immediately|urgent|"
+    r"start(?:ed)? (?:treatment|therapy|antimicrobials?|antibiotics?)|"
+    r"initial (?:treatment|therapy|management))\b",
+    re.I,
+)
+EMPIRIC_NEGATION = re.compile(
+    r"\b(?:no|not|never)\b[^.]{0,80}\b(?:empiric|empirical|presumptive)\b|"
+    r"\b(?:empiric|empirical)\b[^.]{0,60}\b(?:not|never)\b",
+    re.I,
+)
+CONDITION_MARKER = re.compile(
+    r"\b(if|when|for (?:patients|adults|children|infants|pregnant women)|"
+    r"in (?:patients|adults|children|infants)|unless|only if)\b",
+    re.I,
+)
+
+
+def _empiric_condition(text: str) -> str | None:
+    match = CONDITION_MARKER.search(text or "")
+    if not match:
+        return None
+    start = max(0, match.start())
+    condition = str(text or "")[start : start + 180].strip(" .,;")
+    return condition or None
+
+
+def _empiric_entry(item: dict, *, label: str | None = None, condition: str | None = None) -> dict:
+    text = str(item.get("recommendation") or item.get("text") or "").strip()
+    citation = item.get("citation") or {}
+    document_type = (
+        item.get("documentType")
+        or (citation.get("documentType") if isinstance(citation, dict) else None)
+        or "guideline"
+    )
+    local_policy = document_type == "local_policy"
+    return {
+        "text": text,
+        "citations": [str(citation.get("id"))]
+        if isinstance(citation, dict) and citation.get("id")
+        else [str(value) for value in item.get("citations") or []],
+        "label": "local_policy" if local_policy else (label or item.get("label") or "guideline"),
+        "evidenceType": "local_policy" if local_policy else "guideline",
+        "sourceNote": "Local protocol, not guideline evidence" if local_policy else None,
+        "condition": condition,
+        "sourceTitle": citation.get("label") if isinstance(citation, dict) else None,
+        "section": citation.get("section") if isinstance(citation, dict) else None,
+        "page": citation.get("page") if isinstance(citation, dict) else None,
+        "problem": item.get("problem"),
+    }
 
 
 def _dedupe_sentences(
@@ -332,8 +373,12 @@ def sources_from_chunks(chunks):
     out = []
     for c in chunks:
         draft = str(c.get("status", "")).lower() == "draft"
+        document_type = c.get("document_type") or "guideline"
         base = f"{c.get('society', '')} {c.get('year', '')}".strip()
-        label = (base or "Guideline") + (" (DRAFT)" if draft else " (FINAL)")
+        if document_type == "local_policy":
+            label = (base or "Local protocol") + " (LOCAL POLICY)"
+        else:
+            label = (base or "Guideline") + (" (DRAFT)" if draft else " (FINAL)")
         out.append(
             {
                 "label": label,
@@ -341,6 +386,7 @@ def sources_from_chunks(chunks):
                 "page": str(c.get("page", "")),
                 "strength": c.get("strength") or "",
                 "draft": draft,
+                "documentType": document_type,
                 "text": (c.get("text") or "").strip(),
                 "score": c.get("rerank_score"),
                 "chunkId": c.get("chunk_id"),
@@ -390,6 +436,7 @@ def _cite(s):
             "page",
             "strength",
             "draft",
+            "documentType",
             "chunkId",
             "documentId",
             "workspaceId",
@@ -431,6 +478,7 @@ def support_ratio(rec, text):
 
 QUALIFIERS = ["severe", "moderate", "mild", "children", "pediatric", "paediatric", "neonat", "infant", "surgical", "postoperative",
               "pregnan", "cirrho", "dialysis", "cancer", "elderly", "older"]
+RESTRICTIVE = re.compile(r"\b(?:child(?:ren)?|pediatric|paediatric|neonat\w*|infant\w*)\b")
 NEG = re.compile(r"\b(no recommendation|not recommend\w*|recommend\w* against|suggest\w* against|against|should not|do not|not be used|not routinely|avoid\w*)\b")
 COND_SRC = re.compile(r"\b(unless|except|only if|only when|provided that|in the absence of|contraindication)\b")
 COND_REC = re.compile(r"\b(unless|except|only|if|when|provided|absence|contraindication|without)\b")
@@ -440,7 +488,15 @@ def scope_issues(rec, quote):
     """The recommendation must not widen, narrow or flip what the quoted words say."""
     r, q, out = _norm(rec), _norm(quote), []
     for w in QUALIFIERS:
-        if re.search(rf"\b{w}", r) and not re.search(rf"\b{w}", q): out.append(f"“{w}” is not in the quoted text")
+        r_match = re.search(rf"\b{w}", r)
+        q_match = re.search(rf"\b{w}", q)
+        if r_match and not q_match: out.append(f"“{w}” is not in the quoted text")
+        q_negated = re.search(rf"\b(?:non|not)\s*-?\s*{w}", q)
+        r_negated = re.search(rf"\b(?:non|not)\s*-?\s*{w}", r)
+        if q_negated and not r_negated:
+            out.append(f"quote excludes “{w}” but the recommendation does not")
+    if RESTRICTIVE.search(q) and not RESTRICTIVE.search(r):
+        out.append("quote is limited to a pediatric population but the recommendation is not")
     if bool(NEG.search(q)) != bool(NEG.search(r)): out.append("negation or no-recommendation wording differs from the quote")
     if COND_SRC.search(q) and not COND_REC.search(r): out.append("drops a condition stated in the quote (unless/except/only if)")
     return out
@@ -452,14 +508,15 @@ def verify_item(item, sources):
     text, issues = _norm(src["text"]), []
     frags = [f for f in re.split(r"\.\.\.|…", item["quote"]) if _norm(f)]
     if not frags or any(_norm(f) not in text for f in frags): issues.append("quote not found in the cited source")
-    missing = [n for n in re.findall(r"\d+(?:\.\d+)?", _norm(item["rec"]))
-               if not re.search(rf"(?<![\d.]){re.escape(n)}(?!\d)", text)]
-    if missing: issues.append("number(s) not in source: " + ", ".join(missing))
+    issues += U.number_issues(item["rec"], src["text"])
     if support_ratio(item["rec"], src["text"]) < 0.5: issues.append("recommendation wording is not supported by the source text")
     if STRONG.search(item["rec"]) and SOFT.search(src["strength"] + " " + item["quote"]):
         issues.append("wording is stronger than the source")
     issues += scope_issues(item["rec"], item["quote"])
-    return issues
+    deduped = []
+    for issue in issues:
+        if issue not in deduped: deduped.append(issue)
+    return deduped
 
 
 def _best_span(quote, text):
@@ -858,6 +915,42 @@ def _status_message(problem: dict) -> str:
 
 
 
+def add_empiric_facet(plan, max_queries=6):
+    """Add one guideline-empiric search facet for likely infection problems."""
+    if max_queries < 3:
+        return plan
+    out = []
+    for problem in plan:
+        title = str(problem.get("title") or "")
+        queries = list(problem.get("queries") or [])
+        if not re.search(
+            r"suspect|sepsis|septic|meningitis|pneumonia|infection|fever|abscess|"
+            r"cellulitis|endocarditis|tubercul|empyema|peritonitis",
+            title,
+            re.I,
+        ):
+            out.append(problem)
+            continue
+        if any("empiric" in str(query).lower() for query in queries):
+            out.append(problem)
+            continue
+        if len(queries) >= max_queries:
+            out.append(problem)
+            continue
+        query = f"{title} empiric therapy"
+        queries.append(query)
+        facets = list(problem.get("facets") or [])
+        facets.append(
+            {
+                "name": "empiric therapy",
+                "query": query,
+                "required": False,
+            }
+        )
+        out.append({**problem, "queries": queries, "facets": facets})
+    return out
+
+
 async def make_plan(
     text,
     flags,
@@ -975,12 +1068,15 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         *[_retrieve(query) for query in queries], return_exceptions=True
     )
     lists, errors = [], 0
+    degraded_hits = 0
     facet_counts: dict[str, int] = {}
     for facet, result in zip(facets, rets):
         if isinstance(result, Exception):
             errors += 1
             facet_counts[facet["name"]] = 0
             continue
+        if result.get("degraded"):
+            degraded_hits += 1
         ctx = result.get("context", "")
         if ctx.startswith("ERROR"):
             errors += 1
@@ -999,6 +1095,43 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         facet_counts[facet["name"]] = len(kept)
         if kept:
             lists.append(kept)
+
+    uncovered = [
+        facet
+        for facet in facets
+        if facet.get("required", True) and facet_counts.get(facet["name"], 0) == 0
+    ]
+    if uncovered and lists:
+        # One bounded refinement pass: re-ask only the uncovered facets with the
+        # problem title in front of the query, then stop regardless of outcome.
+        refined_queries = [
+            f"{p.get('title', '')} {facet['name']} {facet.get('query', '')}".strip()
+            for facet in uncovered
+        ]
+        refined_rets = await asyncio.gather(
+            *[_retrieve(query) for query in refined_queries], return_exceptions=True
+        )
+        for facet, result in zip(uncovered, refined_rets):
+            if isinstance(result, Exception):
+                continue
+            if result.get("degraded"):
+                degraded_hits += 1
+            ctx = result.get("context", "")
+            if ctx.startswith("ERROR"):
+                continue
+            facet_sources = (
+                sources_from_chunks(result["chunks"])
+                if result.get("chunks")
+                else sources_from_text(ctx)
+            )
+            kept = [
+                source
+                for source in facet_sources
+                if source.get("score") is None or source["score"] >= min_score
+            ]
+            if kept:
+                facet_counts[facet["name"]] = len(kept)
+                lists.append(kept)
 
     multi = len(lists) > 2
     srcs = number_sources(
@@ -1054,6 +1187,8 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         "diagnostic": diagnostic,
         "sources": srcs,
         "errored": errors == len(rets),
+        "degraded": degraded_hits > 0,
+        "rerankFailed": degraded_hits > 0,
     }
 
 
@@ -1121,6 +1256,8 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         "facets": ret.get("facets") or [],
         "missingFacets": ret.get("missingFacets") or [],
         "diagnostic": bool(ret.get("diagnostic")),
+        "degraded": bool(ret.get("degraded")),
+        "rerankFailed": bool(ret.get("rerankFailed")),
         "status": "no_evidence",
         "notCoveredReason": "no_evidence",
         "items": [],
@@ -1186,7 +1323,10 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         conditional = _conditional_applicability(it, snapshot)
         if conditional:
             issues.append(conditional)
-        entry = {"recommendation": it["rec"], "quote": it["quote"]} | (
+        # Draft from the verified source sentence. The model's rewritten line can
+        # carry the case condition into the guideline wording; the quote cannot.
+        wording = it["quote"].strip() or it["rec"]
+        entry = {"recommendation": wording, "quote": it["quote"]} | (
             {"repaired": it["repaired"]} if it.get("repaired") else {}
         )
         if it["tag"] in sources:
@@ -1303,6 +1443,17 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
             res["notCoveredReason"] = (
                 "partial_evidence" if res["missingFacets"] else None
             )
+    METRICS.record_verifier(len(res["items"]), len(res["unverified"]))
+    log.info(
+        "verifier_decisions",
+        problem=p["title"],
+        accepted=len(res["items"]),
+        rejected=len(res["unverified"]),
+        rejected_details=[
+            {"quote": str(entry.get("quote") or "")[:160], "issues": entry.get("issues")}
+            for entry in res["unverified"][:10]
+        ],
+    )
     return res
 
 
@@ -1354,6 +1505,7 @@ def _verified_payload(problems):
                     "label": citation.get("label"),
                     "section": citation.get("section"),
                     "page": citation.get("page"),
+                    "documentType": citation.get("documentType") or "guideline",
                 }
             )
     verified.sort(key=_verified_priority)
@@ -1384,6 +1536,121 @@ def _verified_payload(problems):
     return unique
 
 
+_PEDS = re.compile(
+    r"\b(?:child|children|pediatric|paediatric|neonat\w*|infant\w*|adolescent\w*)\b",
+    re.I,
+)
+_ADULTS = re.compile(r"\b(?:adults?|older adults?|elderly)\b", re.I)
+_SEVERE_CLAIM = re.compile(
+    r"\b(?:severe|critically ill|critical illness|life-threatening)\b", re.I
+)
+_MILD_CLAIM = re.compile(r"\b(?:mild|non-?severe)\b", re.I)
+
+
+def _case_severity(snapshot) -> str | None:
+    if not snapshot or not snapshot.patients:
+        return None
+    for patient in snapshot.patients:
+        vitals = patient.vitals
+        if (
+            (vitals.systolic is not None and vitals.systolic < 90)
+            or (vitals.gcs is not None and vitals.gcs < 15)
+            or (patient.labs.lactate is not None and patient.labs.lactate >= 4)
+            or patient.redFlags
+            or (patient.careContext or "").lower() == "icu"
+        ):
+            return "severe"
+    outpatient = {"outpatient", "clinic", "home", "office"}
+    if all((p.careContext or "").lower() in outpatient for p in snapshot.patients):
+        return "non-severe"
+    return None
+
+
+def _answer_checks(answer, verified, snapshot) -> list[str]:
+    """Deterministic checks that do not depend on another model call.
+
+    Two failure modes are checked: a case-specific statement that contradicts
+    the patient's age band or severity, and a rationale claim whose wording
+    shares nothing with the evidence it cites.
+    """
+    issues: list[str] = []
+    case_specific = " ".join(
+        filter(
+            None,
+            [answer.get("patientApplication")]
+            + [
+                str(medication.get("population") or "")
+                for medication in answer.get("medications") or []
+                if isinstance(medication, dict)
+            ],
+        )
+    )
+    if snapshot and snapshot.patients:
+        bands = {p.age.band for p in snapshot.patients if p.age.band}
+        if bands and _PEDS.search(case_specific) and not (
+            bands & {"infant", "child", "adolescent"}
+        ):
+            issues.append(
+                "the case-specific text mentions a pediatric population, but the case age band is "
+                + ", ".join(sorted(bands))
+            )
+        if bands and _ADULTS.search(case_specific) and not (
+            bands & {"adult", "older_adult"}
+        ):
+            issues.append(
+                "the case-specific text mentions an adult population, but the case age band is "
+                + ", ".join(sorted(bands))
+            )
+        severity = _case_severity(snapshot)
+        if severity == "non-severe" and _SEVERE_CLAIM.search(case_specific):
+            issues.append(
+                "the case-specific text describes severe disease, but the case has no severe markers"
+            )
+        if severity == "severe" and _MILD_CLAIM.search(case_specific):
+            issues.append(
+                "the case-specific text describes mild disease, but the case has severe markers"
+            )
+    by_citation = {
+        str(item.get("citation")): f"{item.get('recommendation', '')} {item.get('quote', '')}"
+        for item in verified
+        if item.get("citation")
+    }
+    for item in answer.get("rationale") or []:
+        citations = [str(value) for value in item.get("citations") or []]
+        claim = str(item.get("text") or "")
+        cited = " ".join(by_citation.get(citation, "") for citation in citations)
+        if not citations or not cited or not claim:
+            continue
+        claim_tokens = {
+            word for word in re.findall(r"[a-z]{4,}", claim.lower()) if word not in STOP
+        }
+        cited_tokens = {
+            word for word in re.findall(r"[a-z]{4,}", cited.lower()) if word not in STOP
+        }
+        if claim_tokens and not (claim_tokens & cited_tokens):
+            issues.append(
+                f'claim has no wording overlap with its cited evidence: "{claim[:140]}"'
+            )
+    return issues
+
+
+_LOOKUP_QUESTION = re.compile(
+    r"\b(?:what is|what are|what's|define|definition|threshold|cut-?off|"
+    r"dose|dosage|how long|how much|how many|when should|which .{0,40}?"
+    r"(?:score|criteria|target|threshold)|criteria|target)\b",
+    re.I,
+)
+
+
+def _lookup_question(text: str, case_mode: bool) -> bool:
+    """A single fact question (definition, threshold, dose, timing).
+
+    These are answered best by the verified source sentence itself; running the
+    narrative composer only adds a paraphrase that can drift from the wording.
+    """
+    return not case_mode and bool(_LOOKUP_QUESTION.search(text or ""))
+
+
 def _status_payload(problems):
     statuses = []
     for problem in problems:
@@ -1398,6 +1665,67 @@ def _status_payload(problems):
     return statuses
 
 
+_CONFLICT_NEGATION = re.compile(
+    r"\b(?:not recommended|not indicated|should not|do not (?:use|give|administer)|"
+    r"avoid|against (?:the )?use|is not|are not|no longer|withhold|deprecated)\b",
+    re.I,
+)
+_CONFLICT_WORD = re.compile(r"[a-z][a-z-]{2,}")
+
+
+def _conflict_source(item):
+    citation = item.get("citation") or {}
+    return {
+        "recommendation": str(item.get("recommendation") or "")[:400],
+        "citation": citation.get("id"),
+        "label": citation.get("label"),
+        "documentType": citation.get("documentType") or "guideline",
+    }
+
+
+def detect_conflicts(problems) -> list[dict]:
+    """Flag verified items about the same drug with opposite polarity."""
+    conflicts: list[dict] = []
+    seen: set[tuple] = set()
+    for problem in problems:
+        items = problem.get("items") or []
+        for index, first in enumerate(items):
+            for second in items[index + 1 :]:
+                source_a = first.get("citation") or {}
+                source_b = second.get("citation") or {}
+                if not source_a.get("id") or source_a.get("id") == source_b.get("id"):
+                    continue
+                text_a = str(first.get("recommendation") or "")
+                text_b = str(second.get("recommendation") or "")
+                terms = (
+                    set(_CONFLICT_WORD.findall(text_a.lower()))
+                    & set(_CONFLICT_WORD.findall(text_b.lower()))
+                    & DRUG_WORDS
+                )
+                if not terms:
+                    continue
+                neg_a = bool(_CONFLICT_NEGATION.search(text_a))
+                neg_b = bool(_CONFLICT_NEGATION.search(text_b))
+                if neg_a == neg_b:
+                    continue
+                topic = ", ".join(sorted(terms)[:3])
+                key = (problem.get("title"), topic)
+                if key in seen:
+                    continue
+                seen.add(key)
+                supports, opposes = (second, first) if neg_a else (first, second)
+                conflicts.append(
+                    {
+                        "problem": problem.get("title") or "",
+                        "topic": topic,
+                        "kind": "polarity",
+                        "supports": _conflict_source(supports),
+                        "opposes": _conflict_source(opposes),
+                    }
+                )
+    return conflicts[:5]
+
+
 def _numbers(text: str) -> set[str]:
     out: set[str] = set()
     for value in re.findall(r"\b\d+(?:\.\d+)?\b", text or ""):
@@ -1409,6 +1737,38 @@ def _numbers(text: str) -> set[str]:
 
 def _citations_in(text: str) -> set[str]:
     return set(re.findall(r"\bC\d+\b", text or ""))
+
+
+def _drop_unsupported_numbers(answer: dict, extra: set[str]) -> None:
+    """Remove sentences quoting numbers that no verified source supports."""
+    if not extra:
+        return
+    pattern = re.compile(
+        r"\b(?:" + "|".join(re.escape(value) for value in sorted(extra)) + r")\b"
+    )
+
+    def clean(text: object) -> str:
+        sentences = re.split(r"(?<=[.!?])\s+", str(text or ""))
+        kept = " ".join(
+            sentence for sentence in sentences if not pattern.search(sentence)
+        ).strip()
+        return "" if not re.sub(r"\bC\d+\b", "", kept).strip(" .,;") else kept
+
+    for key in ("bottomLine", "patientApplication"):
+        answer[key] = clean(answer.get(key))
+    for key in ("uncertainty", "missingData", "nextSteps"):
+        answer[key] = [
+            kept for value in answer.get(key) or [] if (kept := clean(value))
+        ]
+    rationale: list[dict[str, Any] | str] = []
+    for item in answer.get("rationale") or []:
+        if isinstance(item, dict):
+            text = clean(item.get("text"))
+            if text:
+                rationale.append({**item, "text": text})
+        elif kept := clean(item):
+            rationale.append(kept)
+    answer["rationale"] = rationale
 
 
 def _answer_numbers(answer: dict) -> set[str]:
@@ -1488,33 +1848,115 @@ def _medications_from_verified(verified: list[dict]) -> list[dict]:
     return out
 
 
+def _empiric_items(
+    raw: object,
+    known_ids: set[str],
+    *,
+    verified: list[dict] | None = None,
+) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    evidence = " ".join(
+        f"{item.get('recommendation', '')} {item.get('quote', '')}"
+        for item in verified or []
+    ).lower()
+    evidence_tokens = {
+        token for token in re.findall(r"[a-z]{5,}", evidence) if token not in STOP
+    }
+    evidence_numbers = _numbers(evidence)
+    verified_types = {
+        str(item.get("citation")): item.get("documentType") or "guideline"
+        for item in verified or []
+        if item.get("citation")
+    }
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text or "no verified empiric" in text.lower():
+            continue
+        citations = [
+            str(value) for value in item.get("citations") or [] if str(value) in known_ids
+        ]
+        if not citations:
+            continue
+        if EMPIRIC_NEGATION.search(text):
+            continue
+        text_tokens = {
+            token for token in re.findall(r"[a-z]{5,}", text.lower()) if token not in STOP
+        }
+        overlap = len(text_tokens & evidence_tokens)
+        numbers_ok = not (_numbers(text) - evidence_numbers)
+        if evidence and overlap < min(3, max(1, len(text_tokens))) and not numbers_ok:
+            continue
+        key = _norm(text)
+        if key in seen:
+            continue
+        seen.add(key)
+        condition = _empiric_condition(text)
+        document_type = next(
+            (verified_types[citation] for citation in citations if citation in verified_types),
+            "guideline",
+        )
+        local_policy = document_type == "local_policy"
+        out.append(
+            {
+                "text": text,
+                "citations": citations,
+                "label": "local_policy"
+                if local_policy
+                else ("guideline_conditional" if condition else "guideline"),
+                "evidenceType": "local_policy" if local_policy else "guideline",
+                "sourceNote": "Local protocol, not guideline evidence"
+                if local_policy
+                else None,
+                "condition": condition,
+            }
+        )
+    return out[:5]
+
+
 def _empiric_from_verified(verified: list[dict]) -> list[dict]:
-    out = []
+    out: list[dict] = []
+    seen: set[str] = set()
     for item in verified:
         text = f"{item.get('recommendation', '')} {item.get('quote', '')}"
-        if re.search(
-            r"\b(empiric|empirical|while awaiting|immediately|urgent|without delay)\b",
-            text,
-            re.I,
-        ):
-            if item.get("citation"):
-                out.append(
-                    {
-                        "text": item["recommendation"],
-                        "citations": [str(item["citation"])],
-                        "label": "guideline",
-                    }
-                )
+        if not EMPIRIC_MARKERS.search(text) or EMPIRIC_NEGATION.search(text):
+            continue
+        if not item.get("citation"):
+            continue
+        key = _norm(str(item.get("recommendation") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        condition = _empiric_condition(text)
+        out.append(
+            _empiric_entry(
+                item,
+                label="guideline_conditional" if condition else "guideline",
+                condition=condition,
+            )
+        )
     return out[:5] or [
         {
-            "text": "No verified empiric recommendation in the loaded guidelines.",
+            "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
             "citations": [],
             "label": "not_covered",
+            "condition": None,
         }
     ]
 
 
-def _deterministic_answer(problems, snapshot, *, case_mode: bool, lab_interpretations=None) -> dict:
+def _deterministic_answer(
+    problems,
+    snapshot,
+    *,
+    case_mode: bool,
+    lab_interpretations=None,
+    patient_context: str | None = None,
+) -> dict:
     verified = _verified_payload(problems)
     messages = [_status_message(problem) for problem in problems if _status_message(problem)]
     if verified:
@@ -1559,7 +2001,7 @@ def _deterministic_answer(problems, snapshot, *, case_mode: bool, lab_interpreta
     patient_application = (
         CS.snapshot_context(snapshot)[:1200]
         if snapshot and snapshot.patients
-        else "No structured case context was confirmed."
+        else (patient_context or "No structured case context was confirmed.")[:1200]
     )
     answer = {
         "bottomLine": bottom,
@@ -1579,10 +2021,12 @@ def _deterministic_answer(problems, snapshot, *, case_mode: bool, lab_interpreta
         ),
         "medications": _medications_from_verified(verified),
         "empiricTherapy": _empiric_from_verified(verified),
+        "conflicts": detect_conflicts(problems),
         "source": source,
         "meta": {},
     }
     answer = _dedupe_answer(_clean_answer(answer))
+    answer["checks"] = _answer_checks(answer, verified, snapshot)
     return {
         "answer": answer,
         "summary": answer["bottomLine"],
@@ -1592,19 +2036,33 @@ def _deterministic_answer(problems, snapshot, *, case_mode: bool, lab_interpreta
     }
 
 
-async def compose_answer(problems, snapshot, backend, prompts=None, *, case_mode: bool = False, lab_interpretations=None):
+async def compose_answer(
+    problems,
+    snapshot,
+    backend,
+    prompts=None,
+    *,
+    case_mode: bool = False,
+    lab_interpretations=None,
+    patient_context: str | None = None,
+):
     verified = _verified_payload(problems)
     statuses = _status_payload(problems)
     lab_text = L.lab_context(lab_interpretations or [])
     if not verified:
         return _deterministic_answer(
-            problems, snapshot, case_mode=case_mode, lab_interpretations=lab_interpretations
+            problems,
+            snapshot,
+            case_mode=case_mode,
+            lab_interpretations=lab_interpretations,
+            patient_context=patient_context,
         )
     known_ids = {
         str(item["citation"]) for item in verified if item.get("citation")
     }
     evidence_text = json.dumps(verified, ensure_ascii=False)
-    snapshot_text = CS.snapshot_context(snapshot)
+    snapshot_text = CS.snapshot_context(snapshot) or (patient_context or "")
+    snapshot_text = snapshot_text or "No structured case context was confirmed."
     known_numbers = _numbers(evidence_text + " " + snapshot_text)
     meta: dict = {}
     try:
@@ -1665,11 +2123,23 @@ async def compose_answer(problems, snapshot, backend, prompts=None, *, case_mode
             "medications": _valid_medications(
                 data.get("medications"), evidence_text, known_ids, known_numbers
             ),
-            "empiricTherapy": _empiric_items(data.get("empiricTherapy"), known_ids)
+            "empiricTherapy": _empiric_items(
+                data.get("empiricTherapy"), known_ids, verified=verified
+            )
             or _empiric_from_verified(verified),
             "source": "llm",
             "meta": meta,
         }
+        extra_numbers = _answer_numbers(answer) - known_numbers
+        if extra_numbers:
+            # Drop the offending sentences instead of discarding the whole
+            # answer; only a still-unsupported remainder is fatal.
+            _drop_unsupported_numbers(answer, extra_numbers)
+            remaining = _answer_numbers(answer) - known_numbers
+            if remaining:
+                raise ValueError(
+                    f"answer contains numbers not in evidence: {sorted(remaining)}"
+                )
         used = _citations_in(_answer_citation_texts(answer))
         if used - known_ids:
             raise ValueError("answer cites unknown sources")
@@ -1693,7 +2163,9 @@ async def compose_answer(problems, snapshot, backend, prompts=None, *, case_mode
         extra_numbers = _answer_numbers(answer) - known_numbers
         if extra_numbers:
             raise ValueError(f"answer contains numbers not in evidence: {sorted(extra_numbers)}")
+        answer["conflicts"] = detect_conflicts(problems)
         answer = _dedupe_answer(_clean_answer(answer))
+        answer["checks"] = _answer_checks(answer, verified, snapshot)
         return {
             "answer": answer,
             "summary": answer["bottomLine"],
@@ -1708,7 +2180,13 @@ async def compose_answer(problems, snapshot, backend, prompts=None, *, case_mode
             finish_reason=meta.get("finish_reason"),
             reasoning_tokens=meta.get("reasoning_tokens"),
         )
-        return _deterministic_answer(problems, snapshot, case_mode=case_mode, lab_interpretations=lab_interpretations)
+        return _deterministic_answer(
+            problems,
+            snapshot,
+            case_mode=case_mode,
+            lab_interpretations=lab_interpretations,
+            patient_context=patient_context,
+        )
 
 
 async def summarize_verified(problems, backend, prompts=None):
@@ -2035,6 +2513,7 @@ async def analyze(
     min_score=0.30,
     case_snapshot: CaseSnapshot | None = None,
     compose: bool = True,
+    glossary: list[dict] | None = None,
 ):
     prompts = prompts or {}
     if is_smalltalk(text):
@@ -2087,6 +2566,8 @@ async def analyze(
         )
         plan_source = "single_question"
     plan = cap_total_queries(plan, max_total_queries)
+    plan = add_empiric_facet(plan, queries_per_problem)
+    plan = GD.expand_plan(plan, glossary or [])
     await emit(f"Retrieving guideline passages for {len(plan)} problem(s)")
     rets = await asyncio.gather(
         *[retrieve_problem(p, backend, max_chunks, min_score) for p in plan],
@@ -2136,6 +2617,8 @@ async def analyze(
                 "status": "error",
                 "notCoveredReason": "retrieval_error",
                 "detail": str(exc),
+                "degraded": bool(ret.get("degraded")),
+                "rerankFailed": bool(ret.get("rerankFailed")),
                 "items": [],
                 "unverified": [],
                 "sources": [],
@@ -2152,8 +2635,13 @@ async def analyze(
         )
     )
     reconcile(problems, fx)
+    try:
+        await SG.run_semantic_gate(problems, backend)
+    except Exception as exc:
+        log.warning("semantic_gate_failed", error=str(exc))
     citations = assign_run_citations(problems)
-    if compose:
+    lookup_mode = _lookup_question(text, case_mode)
+    if compose and not lookup_mode:
         answer_fields = await compose_answer(
             problems,
             snapshot,
@@ -2169,6 +2657,8 @@ async def analyze(
             case_mode=case_mode,
             lab_interpretations=lab_interpretations,
         )
+        if lookup_mode:
+            answer_fields["answer"]["mode"] = "lookup"
     warnings = []
     if any(it.get("citation", {}).get("draft") for pr in problems for it in pr["items"]):
         warnings.append(
@@ -2182,6 +2672,14 @@ async def analyze(
         warnings.append(
             "Some problems have incomplete evidence. Read the missing facets before acting on those answers."
         )
+    rerank_failed = any(pr.get("rerankFailed") for pr in problems)
+    if rerank_failed:
+        warnings.append(
+            "The reranker is unavailable, so passages were ranked by reciprocal-rank fusion. "
+            "Ordering and scores are provisional; verify the cited passages before acting."
+        )
+    for check in (answer_fields.get("answer") or {}).get("checks") or []:
+        warnings.append("Answer check: " + check)
     for problem in problems:
         message = _status_message(problem)
         if message and message not in warnings:
@@ -2225,6 +2723,9 @@ async def analyze(
         "plan": plan,
         "plan_debug": plan_debug,
         "facts": fx,
+        "degraded": rerank_failed,
+        "rerankFailed": rerank_failed,
+        "answerMode": "lookup" if lookup_mode else "composed",
         "caseSnapshot": snapshot.model_dump() if snapshot else None,
         "labInterpretation": [
             item.model_dump() for item in lab_interpretations

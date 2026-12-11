@@ -9,9 +9,12 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import get_settings
 from app.core.errors import AppError, Conflict, NotFound
+from app.core.logging import get_logger
 from app.rag import model_registry
 from app.repositories import content, users, workspaces
 from app.services.files import delete_file
+
+log = get_logger(__name__)
 
 RULES_PATH = Path(__file__).resolve().parent.parent / "rag" / "rules.json"
 
@@ -20,6 +23,7 @@ def load_seed_rules() -> list[dict[str, Any]]:
     try:
         return json.loads(RULES_PATH.read_text(encoding="utf-8")).get("rules", [])
     except Exception:
+        log.exception("seed_rules_unreadable", path=str(RULES_PATH))
         return []
 
 
@@ -64,8 +68,12 @@ async def create_workspace(
             db, workspace["_id"], default_config(), str(owner["_id"])
         )
     except Exception:
-        # Workspace remains usable; seeding can be retried separately.
-        pass
+        # The workspace is usable, but seeding must be retried and visible:
+        # a missing default config silently changes retrieval behaviour.
+        log.exception(
+            "workspace_seeding_failed",
+            workspace_id=str(workspace["_id"]),
+        )
     return workspace
 
 
@@ -86,15 +94,24 @@ async def get_inference_settings(
     doc = await workspaces.get_settings(db, workspace_id)
     llm = (doc or {}).get("llm", {})
     provider = llm.get("provider") or settings.llm_provider
-    available = await model_registry.get_models(settings) if provider == "external" else []
+    external_models = await model_registry.get_models(settings)
+    groq = await model_registry.get_models_for(settings, "groq")
+    if provider == "external":
+        available = external_models
+    elif provider == "groq":
+        available = groq
+    else:
+        available = []
     model = llm.get("model") or (available[0].id if available else None)
     return {
         "provider": provider,
         "model": model,
-        "availableProviders": ["colab", "external"],
+        "availableProviders": ["colab", "external", "groq"],
         "externalConfigured": settings.external_configured,
+        "groqConfigured": settings.groq_configured,
         "colabConfigured": bool(settings.colab_base_url),
-        "externalModels": [profile.id for profile in available],
+        "externalModels": [profile.id for profile in external_models],
+        "groqModels": [profile.id for profile in groq],
     }
 
 
@@ -107,7 +124,7 @@ async def update_inference_settings(
     model: str | None,
 ) -> dict[str, Any]:
     settings = get_settings()
-    if provider not in {"colab", "external"}:
+    if provider not in {"colab", "external", "groq"}:
         raise AppError("Unknown inference provider")
     if provider == "external":
         if not settings.external_configured:
@@ -119,6 +136,16 @@ async def update_inference_settings(
         if model and model not in available_ids:
             raise AppError("Model is not available from the configured provider")
         model = model or (available[0].id if available else settings.external_llm_model)
+    if provider == "groq":
+        if not settings.groq_configured:
+            raise AppError(
+                "Groq is not configured on the server. Set GROQ_API_KEY first."
+            )
+        groq_models = await model_registry.get_models_for(settings, "groq")
+        available_ids = {profile.id for profile in groq_models}
+        if model and model not in available_ids:
+            raise AppError("Model is not available from the configured provider")
+        model = model or (groq_models[0].id if groq_models else settings.groq_model)
     if provider == "colab" and not settings.colab_base_url:
         raise AppError("Colab inference URL is not configured")
     await workspaces.upsert_llm_settings(

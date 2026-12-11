@@ -56,16 +56,24 @@ class Settings(BaseSettings):
     max_upload_mb: int = 50
 
     # Inference provider
-    llm_provider: Literal["colab", "external"] = "colab"
+    llm_provider: Literal["colab", "external", "groq"] = "colab"
+    # "on_prem" blocks every external provider call, regardless of workspace settings.
+    inference_mode: Literal["hybrid", "on_prem"] = "hybrid"
     colab_base_url: str = "http://localhost:8100"
     colab_token: str = "change-me"
     colab_timeout_seconds: float = 120.0
+    colab_llm_model: str = "Qwen/Qwen3-4B-Instruct-2507"
+    colab_context_window: int = 8192
+    colab_max_output: int = 2048
     embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
     embedding_dim: int = 768
+    embedding_include_header: bool = False
 
     external_llm_base_url: str = "https://api.openai.com/v1"
     external_llm_api_key: str = ""
     external_llm_model: str = "gpt-4.1-mini"
+    # Comma-separated preferred order. Empty means: keep the provider's
+    # advertised order; the static fallback is external_llm_model.
     external_llm_models: str = "gpt-4.1-mini,gpt-4.1,gpt-4o-mini"
     external_model_profiles: str = ""
     external_llm_timeout_seconds: float = 90.0
@@ -73,12 +81,20 @@ class Settings(BaseSettings):
     external_llm_max_tokens: int = 16000
     external_llm_reasoning_effort: str = "low"
 
+    # Groq (OpenAI-compatible chat completions, generation only).
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_models: str = "openai/gpt-oss-120b,openai/gpt-oss-20b,llama-3.3-70b-versatile"
+    groq_timeout_seconds: float = 90.0
+    groq_max_tokens: int = 16000
+
     # Retrieval / vector index
     vector_index_name: str = "chunks_vector"
     text_index_name: str = "chunks_search"
     auto_create_vector_index: bool = True
     vector_index_wait_seconds: int = 180
-    hybrid_search_enabled: bool = False
+    hybrid_search_enabled: bool = True
 
     # RAG defaults (published config can override)
     min_rerank: float = 0.30
@@ -92,17 +108,41 @@ class Settings(BaseSettings):
     vector_num_candidates: int = 300
     vector_candidate_limit: int = 80
     rrf_k: int = 60
-    rerank_max_chars: int = 2000
+    rerank_max_chars: int = 4000
+    # Post-rerank diversity. MMR trades a little rank score for coverage;
+    # the section cap stops one section from filling the whole result list.
+    mmr_enabled: bool = True
+    mmr_lambda: float = 0.7
+    section_cap: int = 3
 
     # Chunking
     chunk_max_tokens: int = 500
     chunker_llm_enabled: bool = False
+    # Prepends document/section/page context to the embedded text (stored
+    # verbatim text is never changed). LLM semantics are optional and
+    # best-effort; when disabled only the deterministic header is embedded.
+    chunk_context_headers: bool = True
+    chunk_semantic_enabled: bool = True
+    chunk_semantic_max_chunks: int = 120
 
     # Evidence / safety
     verifier_locked: bool = True
     min_quote_match: float = 0.88
+    semantic_gate_enabled: bool = True
     phi_redaction_enabled: bool = True
+    # Optional Presidio PERSON detection. Requires the "phi" extra and a spaCy model.
+    phi_ner_enabled: bool = False
+    # Retention windows. Audit events default to seven years.
+    retention_runs_days: int = 365
+    retention_jobs_days: int = 90
+    retention_conversations_days: int = 365
+    retention_audit_days: int = 2555
     web_search_api_url: str = "https://api.duckduckgo.com/"
+
+    # Observability (requires the "otel" extra)
+    otel_enabled: bool = False
+    otel_service_name: str = "clinical-rag"
+    otel_otlp_endpoint: str = ""
 
     @property
     def is_dev(self) -> bool:
@@ -115,6 +155,14 @@ class Settings(BaseSettings):
     @property
     def external_configured(self) -> bool:
         return bool(self.external_llm_api_key and self.external_llm_base_url)
+
+    @property
+    def groq_models_list(self) -> list[str]:
+        return [m.strip() for m in self.groq_models.split(",") if m.strip()]
+
+    @property
+    def groq_configured(self) -> bool:
+        return bool(self.groq_api_key and self.groq_base_url)
 
     def validate_runtime(self) -> None:
         if not self.is_dev:

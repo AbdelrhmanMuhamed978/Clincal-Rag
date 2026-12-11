@@ -32,6 +32,17 @@ dev = [
   "ruff>=0.8,<1",
   "mypy>=1.14,<2",
   "testcontainers[mongodb]>=4.9,<5",
+  "types-aiofiles>=24,<25",
+]
+otel = [
+  "opentelemetry-sdk>=1.27,<2",
+  "opentelemetry-exporter-otlp>=1.27,<2",
+  "opentelemetry-instrumentation-fastapi>=0.48b0,<1",
+  "opentelemetry-instrumentation-httpx>=0.48b0,<1",
+  "opentelemetry-instrumentation-pymongo>=0.48b0,<1",
+]
+phi = [
+  "presidio-analyzer>=2.2,<3",
 ]
 
 [build-system]

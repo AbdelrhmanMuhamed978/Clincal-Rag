@@ -6,7 +6,9 @@ embedding/reranker so that one vector index and one dimension are maintained.
 """
 from __future__ import annotations
 
+import asyncio
 import math
+import time
 import uuid
 from functools import lru_cache
 from typing import Any, Protocol
@@ -16,6 +18,7 @@ import httpx
 from app.core.config import get_settings
 from app.core.errors import AppError, ServiceUnavailable
 from app.core.logging import get_logger
+from app.repositories import workspaces as workspaces_repo
 
 log = get_logger(__name__)
 
@@ -48,6 +51,11 @@ class ColabProvider:
         self.token = settings.colab_token
         self.timeout = settings.colab_timeout_seconds
         self.embedding_model = settings.embedding_model
+        self.default_model = settings.colab_llm_model
+        self.default_context_window = settings.colab_context_window
+        self.default_max_output = settings.colab_max_output
+        self._health_at = 0.0
+        self._health_data: dict[str, Any] | None = None
 
     def _headers(self) -> dict[str, str]:
         return {"X-Inference-Token": self.token, "Content-Type": "application/json"}
@@ -57,14 +65,25 @@ class ColabProvider:
         last_error: Exception | None = None
         for attempt in range(2):
             try:
-                async with httpx.AsyncClient(timeout=timeout or self.timeout) as client:
+                async with httpx.AsyncClient(timeout=timeout or self.timeout, verify=False) as client:
                     response = await client.request(
                         method, url, headers=self._headers(), json=payload
                     )
                     if response.status_code >= 400:
-                        raise InferenceError(
+                        if response.status_code == 404 and path == "/rerank":
+                            raise InferenceError(
+                                "The inference server does not expose POST /rerank. "
+                                "Deploy services/inference/server.py; the older "
+                                "colab_server build cannot serve reranking."
+                            )
+                        error = InferenceError(
                             f"Colab inference returned HTTP {response.status_code}: {response.text[:300]}"
                         )
+                        # A tunnel error page (Cloudflare 5xx) is often transient.
+                        if response.status_code >= 500 and attempt == 0:
+                            last_error = error
+                            continue
+                        raise error
                     return response.json()
             except InferenceError:
                 raise
@@ -74,22 +93,47 @@ class ColabProvider:
                     continue
         raise InferenceError(f"Colab inference is unavailable: {last_error}")
 
-    async def health(self) -> dict[str, Any]:
+    async def health(self, *, max_age: float = 20.0) -> dict[str, Any]:
+        now = time.monotonic()
+        if self._health_data is not None and now - self._health_at < max_age:
+            return self._health_data
         try:
             data = await self._request("GET", "/health", timeout=5.0)
-            return {
+            context_window = int(
+                data.get("max_model_len")
+                or data.get("context_window")
+                or self.default_context_window
+            )
+            result = {
                 "configured": True,
                 "ok": True,
                 "model": data.get("llm_model") or data.get("model"),
                 "detail": data.get("device"),
+                "device": data.get("device"),
+                "contextWindow": context_window,
+                "maxOutput": int(
+                    data.get("max_new_tokens") or self.default_max_output
+                ),
+                "embeddingModel": data.get("embedding_model"),
+                "rerankerModel": data.get("reranker_model"),
+                "loaded": data.get("loaded") or {},
             }
         except Exception as exc:
-            return {
+            result = {
                 "configured": bool(self.base_url),
                 "ok": False,
                 "model": None,
                 "detail": str(exc),
+                "contextWindow": self.default_context_window,
+                "maxOutput": self.default_max_output,
             }
+        self._health_data = result
+        self._health_at = now
+        return result
+
+    def invalidate_health(self) -> None:
+        self._health_data = None
+        self._health_at = 0.0
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         data = await self._request("POST", "/embed", {"texts": texts})
@@ -138,16 +182,28 @@ class ColabProvider:
             },
         )
         text = (data.get("text") or "").strip()
+        usage = data.get("usage") or {}
+        prompt_tokens = int(
+            usage.get("prompt_tokens") or max(1, len(prompt) // 4)
+        )
+        completion_tokens = int(
+            usage.get("completion_tokens") or max(1, len(text) // 4)
+        )
         if meta is not None:
             meta.update(
                 {
                     "provider": "colab",
-                    "model": None,
+                    "model": data.get("model") or self.default_model,
                     "finish_reason": None,
                     "reasoning_tokens": None,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                    "usage_source": usage.get("source") or "estimated",
                     "max_tokens": max_tokens,
                     "content_chars": len(text),
                     "empty": not text,
+                    "billing": "self_hosted",
                 }
             )
         if not text:
@@ -156,16 +212,43 @@ class ColabProvider:
 
 
 class ExternalLLMProvider:
-    def __init__(self) -> None:
+    """OpenAI-compatible chat-completions client.
+
+    Used for the generic ``external`` provider and, with the defaults in
+    ``GroqProvider``, for Groq.  Subclasses only change endpoints and labels.
+    """
+
+    provider_name = "external"
+    sends_session_header = True
+
+    def __init__(
+        self,
+        *,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        default_model: str | None = None,
+        timeout: float | None = None,
+        max_tokens: int | None = None,
+        session: str | None = None,
+        provider_name: str | None = None,
+        label: str = "External LLM",
+        missing_key_hint: str = "External LLM is not configured. Set EXTERNAL_LLM_API_KEY.",
+    ) -> None:
         settings = get_settings()
-        self.base_url = settings.external_llm_base_url.rstrip("/")
-        self.api_key = settings.external_llm_api_key
-        self.default_model = settings.external_llm_model
-        self.timeout = settings.external_llm_timeout_seconds
-        self.max_tokens = settings.external_llm_max_tokens
+        self.base_url = (base_url or settings.external_llm_base_url).rstrip("/")
+        self.api_key = api_key if api_key is not None else settings.external_llm_api_key
+        self.default_model = default_model or settings.external_llm_model
+        self.timeout = timeout or settings.external_llm_timeout_seconds
+        self.max_tokens = max_tokens or settings.external_llm_max_tokens
+        self.missing_key_hint = missing_key_hint
+        self.label = label
+        if provider_name:
+            self.provider_name = provider_name
         # OpenCode Zen routes requests by session; keep one stable session per
         # provider instance so repeated calls are not treated as separate chats.
-        self.session = settings.external_llm_session or str(uuid.uuid4())
+        self.session = (
+            session if session is not None else settings.external_llm_session
+        ) or str(uuid.uuid4())
 
     @property
     def configured(self) -> bool:
@@ -176,7 +259,7 @@ class ExternalLLMProvider:
             "configured": self.configured,
             "ok": self.configured,
             "model": self.default_model,
-            "detail": None if self.configured else "EXTERNAL_LLM_API_KEY is not set",
+            "detail": None if self.configured else self.missing_key_hint,
         }
 
     async def generate(
@@ -189,9 +272,7 @@ class ExternalLLMProvider:
         reasoning_effort: str | None = None,
     ) -> str:
         if not self.configured:
-            raise ServiceUnavailable(
-                "External LLM is not configured. Set EXTERNAL_LLM_API_KEY."
-            )
+            raise ServiceUnavailable(self.missing_key_hint)
         selected_model = model or self.default_model
         # The external model can use a very large context, but output tokens are
         # the latency/cost driver. Keep a generous per-call ceiling so a
@@ -209,7 +290,7 @@ class ExternalLLMProvider:
         if meta is not None:
             meta.update(
                 {
-                    "provider": "external",
+                    "provider": self.provider_name,
                     "model": selected_model,
                     "max_tokens": effective_max,
                     "reasoning_effort": reasoning_effort,
@@ -219,12 +300,13 @@ class ExternalLLMProvider:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
-            "x-opencode-session": self.session,
         }
+        if self.sends_session_header:
+            headers["x-opencode-session"] = self.session
         last_error: Exception | None = None
         for attempt in range(2):
             try:
-                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with httpx.AsyncClient(timeout=self.timeout, verify=False) as client:
                     response = await client.post(url, headers=headers, json=payload)
                     if response.status_code >= 400:
                         if (
@@ -241,13 +323,19 @@ class ExternalLLMProvider:
                             if meta is not None:
                                 meta["reasoning_fallback"] = True
                             continue
+                        if response.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                            last_error = InferenceError(
+                                f"{self.label} returned HTTP {response.status_code}"
+                            )
+                            await asyncio.sleep(1.0)
+                            continue
                         raise InferenceError(
-                            f"External LLM returned HTTP {response.status_code}: {response.text[:300]}"
+                            f"{self.label} returned HTTP {response.status_code}: {response.text[:300]}"
                         )
                     data = response.json()
                     choices = data.get("choices") or []
                     if not choices:
-                        raise InferenceError("External LLM returned no choices")
+                        raise InferenceError(f"{self.label} returned no choices")
                     choice = choices[0]
                     message = choice.get("message") or {}
                     content = (message.get("content") or "").strip()
@@ -284,7 +372,7 @@ class ExternalLLMProvider:
                                 meta["retried_with_max_tokens"] = effective_max
                             continue
                         raise InferenceError(
-                            "External LLM returned empty content "
+                            f"{self.label} returned empty content "
                             f"(finish_reason={finish_reason}, "
                             f"reasoning_tokens={reasoning_tokens}, "
                             f"max_tokens={effective_max})"
@@ -304,7 +392,7 @@ class ExternalLLMProvider:
                 last_error = exc
                 if attempt == 0:
                     continue
-        raise InferenceError(f"External LLM is unavailable: {last_error}")
+        raise InferenceError(f"{self.label} is unavailable: {last_error}")
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         raise ServiceUnavailable(
@@ -317,19 +405,48 @@ class ExternalLLMProvider:
         )
 
 
+class GroqProvider(ExternalLLMProvider):
+    """Groq's OpenAI-compatible chat-completions endpoint."""
+
+    provider_name = "groq"
+    sends_session_header = False
+
+    def __init__(self) -> None:
+        settings = get_settings()
+        super().__init__(
+            base_url=settings.groq_base_url,
+            api_key=settings.groq_api_key,
+            default_model=settings.groq_model,
+            timeout=settings.groq_timeout_seconds,
+            max_tokens=settings.groq_max_tokens,
+            session="",
+            provider_name="groq",
+            label="Groq",
+            missing_key_hint="Groq is not configured. Set GROQ_API_KEY.",
+        )
+
+
 class InferenceService:
     def __init__(self) -> None:
         self.colab = ColabProvider()
         self.external = ExternalLLMProvider()
+        self.groq = GroqProvider()
 
     @property
     def embedding_model(self) -> str:
         return self.colab.embedding_model
 
+    async def context_window(self, provider: str = "colab") -> int:
+        if provider == "colab":
+            health = await self.colab.health()
+            return int(health.get("contextWindow") or self.colab.default_context_window)
+        return 128000
+
     async def health(self) -> dict[str, Any]:
         return {
             "colab": await self.colab.health(),
             "external": await self.external.health(),
+            "groq": await self.groq.health(),
         }
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
@@ -337,6 +454,27 @@ class InferenceService:
 
     async def rerank(self, query: str, documents: list[str]) -> list[float]:
         return await self.colab.rerank(query, documents)
+
+    def auxiliary_provider(self, preferred: str | None = None) -> str:
+        """Provider for ingestion/auxiliary generation (profiling, chunk QA).
+
+        Colab is a first-class generator: anything the external model can do
+        must still work when only Colab is configured.  A workspace that
+        explicitly selected Colab keeps Colab even if an external key exists.
+        """
+        settings = get_settings()
+        choice = (
+            preferred
+            if preferred in {"colab", "external", "groq"}
+            else settings.llm_provider
+        )
+        if settings.inference_mode == "on_prem":
+            return "colab"
+        if choice == "external" and self.external.configured:
+            return "external"
+        if choice == "groq" and self.groq.configured:
+            return "groq"
+        return "colab"
 
     async def generate(
         self,
@@ -350,7 +488,24 @@ class InferenceService:
         reasoning_effort: str | None = None,
     ) -> str:
         if provider == "external":
+            if get_settings().inference_mode == "on_prem":
+                raise ServiceUnavailable(
+                    "External inference is disabled in on-prem-only mode (INFERENCE_MODE=on_prem)."
+                )
             return await self.external.generate(
+                prompt,
+                max_tokens,
+                temperature=temperature,
+                model=model,
+                meta=meta,
+                reasoning_effort=reasoning_effort,
+            )
+        if provider == "groq":
+            if get_settings().inference_mode == "on_prem":
+                raise ServiceUnavailable(
+                    "Groq inference is disabled in on-prem-only mode (INFERENCE_MODE=on_prem)."
+                )
+            return await self.groq.generate(
                 prompt,
                 max_tokens,
                 temperature=temperature,
@@ -369,3 +524,23 @@ class InferenceService:
 @lru_cache(maxsize=1)
 def get_inference_service() -> InferenceService:
     return InferenceService()
+
+
+async def resolve_aux_provider(
+    db: Any, workspace_id: str, inference: InferenceService
+) -> tuple[str, str | None]:
+    """Resolve the workspace's preferred provider for auxiliary generation."""
+    settings = get_settings()
+    try:
+        prefs = await workspaces_repo.get_settings(db, workspace_id)
+    except Exception:
+        prefs = {}
+    llm = (prefs or {}).get("llm") or {}
+    provider = inference.auxiliary_provider(llm.get("provider"))
+    if provider == "external":
+        model = llm.get("model") or settings.external_llm_model
+    elif provider == "groq":
+        model = llm.get("model") or settings.groq_model
+    else:
+        model = None
+    return provider, model

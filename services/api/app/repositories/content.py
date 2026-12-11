@@ -6,7 +6,9 @@ from typing import Any
 
 from bson import ObjectId
 from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
 
+from app.core.errors import Conflict
 from app.repositories.common import new_id, now
 
 
@@ -35,6 +37,9 @@ async def create_document(
     society: str | None = None,
     year: int | None = None,
     guideline_status: str = "final",
+    document_type: str = "guideline",
+    version: str | None = None,
+    publication_date: Any | None = None,
 ) -> dict[str, Any]:
     document = {
         "_id": new_id(),
@@ -48,6 +53,12 @@ async def create_document(
         "society": society or "",
         "year": year,
         "guidelineStatus": "draft" if guideline_status == "draft" else "final",
+        "documentType": document_type,
+        "version": version or "",
+        "publicationDate": publication_date,
+        "supersedes": None,
+        "supersededBy": None,
+        "superseded": False,
         "uploadedBy": uploaded_by,
         "createdAt": now(),
         "updatedAt": now(),
@@ -87,22 +98,36 @@ async def update_document_metadata(
     society: str | None = None,
     year: int | None = None,
     guideline_status: str | None = None,
+    document_type: str | None = None,
+    version: str | None = None,
+    publication_date: Any | None = None,
 ) -> None:
     fields: dict[str, Any] = {"updatedAt": now()}
     if society is not None:
         fields["society"] = society
     if year is not None:
         fields["year"] = year
+    if version is not None:
+        fields["version"] = version
+    if publication_date is not None:
+        fields["publicationDate"] = publication_date
     chunk_fields: dict[str, Any] = {}
     if society is not None:
         chunk_fields["society"] = society
     if year is not None:
         chunk_fields["year"] = year
+    if version is not None:
+        chunk_fields["version"] = version
+    if publication_date is not None:
+        chunk_fields["publicationDate"] = publication_date
     if guideline_status is not None:
         fields["guidelineStatus"] = (
             "draft" if guideline_status == "draft" else "final"
         )
         chunk_fields["guidelineStatus"] = fields["guidelineStatus"]
+    if document_type is not None:
+        fields["documentType"] = document_type
+        chunk_fields["documentType"] = document_type
     if chunk_fields:
         # Keep citation metadata and vector filters consistent with document metadata.
         await db.chunks.update_many(
@@ -111,6 +136,37 @@ async def update_document_metadata(
         )
     await db.documents.update_one(
         {"_id": document_id, "workspaceId": workspace_id}, {"$set": fields}
+    )
+
+
+async def link_supersession(
+    db: AsyncDatabase,
+    workspace_id: str,
+    *,
+    document_id: str,
+    supersedes_id: str,
+) -> None:
+    """Point a new guideline at the one it replaces and retire the old one."""
+    timestamp = now()
+    await db.documents.update_one(
+        {"_id": document_id, "workspaceId": workspace_id},
+        {"$set": {"supersedes": supersedes_id, "updatedAt": timestamp}},
+    )
+    await db.documents.update_one(
+        {"_id": supersedes_id, "workspaceId": workspace_id},
+        {
+            "$set": {
+                "supersededBy": document_id,
+                "superseded": True,
+                "updatedAt": timestamp,
+            }
+        },
+    )
+    # Exclude the retired guideline from existing vector/text queries without
+    # waiting for an Atlas index rebuild.
+    await db.chunks.update_many(
+        {"workspaceId": workspace_id, "documentId": supersedes_id},
+        {"$set": {"superseded": True, "indexStatus": "superseded"}},
     )
 
 
@@ -146,6 +202,49 @@ async def set_document_profile(
     )
 
 
+async def mark_profile_stale(
+    db: AsyncDatabase, document_id: str, *, error: str
+) -> None:
+    """Keep the last successful LLM profile but record that re-profiling failed."""
+    await db.documents.update_one(
+        {"_id": document_id},
+        {
+            "$set": {
+                "documentProfile.profileStale": True,
+                "documentProfile.profileError": error[:500],
+                "documentProfile.profileCheckedAt": now(),
+                "updatedAt": now(),
+            }
+        },
+    )
+
+
+async def mark_index_failure(
+    db: AsyncDatabase, document_id: str, *, error: str, retryable: bool
+) -> None:
+    await db.documents.update_one(
+        {"_id": document_id},
+        {
+            "$set": {
+                "indexError": error[:500],
+                "indexErrorRetryable": retryable,
+                "indexErrorAt": now(),
+                "updatedAt": now(),
+            }
+        },
+    )
+
+
+async def clear_index_failure(db: AsyncDatabase, document_id: str) -> None:
+    await db.documents.update_one(
+        {"_id": document_id},
+        {
+            "$unset": {"indexError": "", "indexErrorRetryable": "", "indexErrorAt": ""},
+            "$set": {"updatedAt": now()},
+        },
+    )
+
+
 async def set_chunk_qa(
     db: AsyncDatabase, document_id: str, qa: dict[str, Any]
 ) -> None:
@@ -159,6 +258,9 @@ async def delete_document(db: AsyncDatabase, workspace_id: str, document_id: str
     await db.chunks.delete_many({"workspaceId": workspace_id, "documentId": document_id})
     await db.document_pages.delete_many(
         {"workspaceId": workspace_id, "documentId": document_id}
+    )
+    await db.document_glossaries.delete_one(
+        {"_id": document_id, "workspaceId": workspace_id}
     )
     await db.documents.delete_one({"_id": document_id, "workspaceId": workspace_id})
 
@@ -222,6 +324,18 @@ async def delete_chunks_for_document(
 ) -> None:
     await db.chunks.delete_many(
         {"workspaceId": workspace_id, "documentId": document_id}
+    )
+
+
+async def all_chunks_for_document(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> list[dict[str, Any]]:
+    return (
+        await db.chunks.find(
+            {"workspaceId": workspace_id, "documentId": document_id}
+        )
+        .sort("chunkIndex", 1)
+        .to_list(length=None)
     )
 
 
@@ -370,6 +484,8 @@ async def merge_chunks(
         "page": chunks[0]["page"],
         "section": chunks[0].get("section"),
         "text": "\n\n".join(c["text"] for c in chunks),
+        "contextHeader": chunks[0].get("contextHeader") or "",
+        "semantic": "",
         "chunkIndex": next_index,
         "status": "accepted",
         "strength": chunks[0].get("strength", ""),
@@ -381,6 +497,11 @@ async def merge_chunks(
         "contentHash": hashlib.sha256(
             "\n\n".join(c["text"] for c in chunks).encode("utf-8")
         ).hexdigest(),
+        "embeddingText": (
+            (chunks[0].get("contextHeader") or "")
+            + ("\n" if chunks[0].get("contextHeader") else "")
+            + "\n\n".join(c["text"] for c in chunks)
+        ),
         "indexStatus": "not_indexed",
         "reviewedBy": reviewer_id,
         "reviewedAt": now(),
@@ -554,19 +675,40 @@ async def ensure_default_config(
 
 
 async def publish_config(
-    db: AsyncDatabase, workspace_id: str, config_id: str
+    db: AsyncDatabase,
+    workspace_id: str,
+    config_id: str,
+    expected_published_id: str | None = None,
 ) -> dict[str, Any] | None:
     target = await db.configs.find_one({"_id": config_id, "workspaceId": workspace_id})
     if not target:
         return None
-    await db.configs.update_many(
-        {"workspaceId": workspace_id, "status": "published"},
-        {"$set": {"status": "archived"}},
-    )
-    await db.configs.update_one(
-        {"_id": config_id},
-        {"$set": {"status": "published", "publishedAt": now()}},
-    )
+    if target.get("status") == "published":
+        return target
+    current = await get_published_config(db, workspace_id)
+    current_id = current.get("_id") if current else None
+    if expected_published_id is not None and current_id != expected_published_id:
+        raise Conflict(
+            "The published configuration changed since it was loaded. Reload and retry."
+        )
+    if current_id:
+        archived = await db.configs.update_one(
+            {"_id": current_id, "workspaceId": workspace_id, "status": "published"},
+            {"$set": {"status": "archived"}},
+        )
+        if archived.modified_count == 0:
+            raise Conflict(
+                "Another publish is in progress for this workspace. Reload and retry."
+            )
+    try:
+        await db.configs.update_one(
+            {"_id": config_id},
+            {"$set": {"status": "published", "publishedAt": now()}},
+        )
+    except DuplicateKeyError as exc:
+        raise Conflict(
+            "Another publish is in progress for this workspace. Reload and retry."
+        ) from exc
     return await db.configs.find_one({"_id": config_id})
 
 
@@ -706,6 +848,12 @@ async def get_test_case(
     db: AsyncDatabase, workspace_id: str, test_id: str
 ) -> dict[str, Any] | None:
     return await db.test_cases.find_one({"_id": test_id, "workspaceId": workspace_id})
+
+
+async def delete_test_case(
+    db: AsyncDatabase, workspace_id: str, test_id: str
+) -> None:
+    await db.test_cases.delete_one({"_id": test_id, "workspaceId": workspace_id})
 
 
 async def record_test_run(

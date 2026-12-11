@@ -9,6 +9,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.errors import AppError, NotFound
 from app.core.logging import get_logger
+from app.rag import pdf_repair
 from app.repositories import content
 from app.services import chunk_qa, chunking, document_profile, files, indexing
 from app.services.inference import InferenceService
@@ -43,25 +44,15 @@ async def parse_document(
         pages: list[dict[str, Any]] = []
         plan: dict[str, Any] | None = None
         try:
+            vocab = pdf_repair.document_vocabulary(pdf)
             for index in range(page_count):
                 page = pdf.load_page(index)
-                text = (page.get_text("text") or "").strip()
+                text, blocks = pdf_repair.page_content(page, vocab)
                 if text:
-                    blocks = [
-                        {
-                            "bbox": [float(value) for value in block[:4]],
-                            "text": str(block[4] or ""),
-                        }
-                        for block in page.get_text("blocks")
-                        if str(block[4] or "").strip()
-                    ]
                     tables: list[dict[str, Any]] = []
                     try:
                         for table in page.find_tables().tables:
-                            rows = [
-                                [str(cell or "").strip() for cell in row]
-                                for row in table.extract()
-                            ]
+                            rows = pdf_repair.repair_rows(table.extract(), vocab)
                             tables.append(
                                 {
                                     "bbox": [float(value) for value in table.bbox],
@@ -137,6 +128,7 @@ async def parse_document(
             pages=pages,
             plan=plan,
             progress=progress,
+            inference=inference,
         )
         await content.set_document_status(db, document_id, "review")
         return {"pages": len(pages), "pageCount": page_count}
@@ -195,6 +187,7 @@ async def chunk_only(
     db: AsyncDatabase,
     *,
     document_id: str,
+    inference: InferenceService | None = None,
     progress: Progress | None = None,
 ) -> int:
     document = await _document_or_404(db, document_id)
@@ -207,6 +200,7 @@ async def chunk_only(
             pages=pages,
             plan=document.get("chunkingPlan"),
             progress=progress,
+            inference=inference,
         )
         await content.set_document_status(db, document_id, "review")
         return count

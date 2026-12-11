@@ -9,6 +9,7 @@ from app.core.deps import ensure_verified, get_current_user, require_workspace_a
 from app.core.errors import NotFound
 from app.db.mongo import get_db
 from app.models.schemas import (
+    MessageOut,
     RunTestsIn,
     RunTestsOut,
     TestCaseIn,
@@ -18,7 +19,7 @@ from app.models.schemas import (
 )
 from app.repositories import content
 from app.services import analysis as analysis_service
-from app.services import jobs
+from app.services import audit, jobs
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/tests", tags=["tests"])
 
@@ -76,6 +77,33 @@ async def update_test(
     updated = await content.get_test_case(db, workspace_id, test_id)
     assert updated is not None
     return TestCaseOut(**test_case_out(updated))
+
+
+@router.delete("/{test_id}", response_model=MessageOut)
+async def delete_test(
+    workspace_id: str,
+    test_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> MessageOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    case = await content.get_test_case(db, workspace_id, test_id)
+    if not case:
+        raise NotFound("Test case not found")
+    await content.delete_test_case(db, workspace_id, test_id)
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="test_case.deleted",
+        entity="test_case",
+        entity_id=test_id,
+        details={"name": case.get("name")},
+    )
+    return MessageOut(message="Test case deleted")
 
 
 @router.post("/run", response_model=RunTestsOut, status_code=202)

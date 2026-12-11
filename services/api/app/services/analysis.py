@@ -1,27 +1,143 @@
 """RAG orchestration: Atlas retrieval + model provider + code verification."""
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pymongo.asynchronous.database import AsyncDatabase
 
+from app.core import metrics as METRICS
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import sha256_hex
 from app.rag import model_registry as models
-from app.rag import phi, pipeline
+from app.rag import phi, pipeline, query_expansion
 from app.rag.case_snapshot import CaseSnapshot
 from app.repositories import content
 from app.repositories import runs as runs_repo
 from app.repositories import workspaces as workspaces_repo
+from app.services import guidelines as guidelines_service
 from app.services.inference import InferenceError, InferenceService
 from app.services.workspaces import default_config
 
 log = get_logger(__name__)
 Emit = Callable[[str], Awaitable[None]]
+
+
+def retrievable(doc: dict[str, Any]) -> bool:
+    """Only live, indexed chunks may enter retrieval or reranking."""
+    return doc.get("indexStatus") == "indexed" and not doc.get("superseded")
+
+
+def _cosine(left: list[float], right: list[float]) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right, strict=True))
+    norm = (sum(a * a for a in left) ** 0.5) * (sum(b * b for b in right) ** 0.5)
+    return dot / norm if norm else 0.0
+
+
+def _section_cap(
+    results: list[dict[str, Any]], cap: int
+) -> list[dict[str, Any]]:
+    """Keep at most `cap` chunks per (document, section)."""
+    if cap <= 0:
+        return list(results)
+    counts: dict[tuple[str, str], int] = {}
+    kept: list[dict[str, Any]] = []
+    for result in results:
+        key = (str(result.get("document_id")), str(result.get("section")))
+        if counts.get(key, 0) >= cap:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+        kept.append(result)
+    return kept
+
+
+def _mmr_select(
+    results: list[dict[str, Any]],
+    vectors: dict[str, list[float]],
+    k: int,
+    lambda_: float,
+) -> list[dict[str, Any]]:
+    """Maximal marginal relevance over rerank scores and chunk embeddings.
+
+    Rerank logits are min-max normalized first so relevance and cosine
+    similarity are on the same 0..1 scale.
+    """
+    if k <= 0 or not results:
+        return []
+    scores = [float(item.get("rerank_score") or 0.0) for item in results]
+    low, high = min(scores), max(scores)
+    span = high - low
+
+    def relevance(item: dict[str, Any]) -> float:
+        return (float(item.get("rerank_score") or 0.0) - low) / span if span else 1.0
+
+    selected: list[dict[str, Any]] = []
+    remaining = list(results)
+    while remaining and len(selected) < k:
+        best = None
+        best_value = float("-inf")
+        for candidate in remaining:
+            similarity = 0.0
+            vector = vectors.get(str(candidate.get("chunk_id")))
+            if selected and vector:
+                similarity = max(
+                    (
+                        _cosine(vector, vectors[str(item.get("chunk_id"))])
+                        for item in selected
+                        if vectors.get(str(item.get("chunk_id")))
+                    ),
+                    default=0.0,
+                )
+            value = lambda_ * relevance(candidate) - (1.0 - lambda_) * similarity
+            if value > best_value:
+                best, best_value = candidate, value
+        if best is None:
+            break
+        selected.append(best)
+        remaining.remove(best)
+    return selected
+
+
+_TABLE_PAGE_MARKER = re.compile(
+    r"table\s*\(page\s*\d+\)(\s*\(continued\))?", re.IGNORECASE
+)
+
+
+def _evidence_key(text: str) -> str:
+    """Normalized signature that ignores table page markers and punctuation."""
+    lowered = _TABLE_PAGE_MARKER.sub(" ", str(text or "").lower())
+    return re.sub(r"[\W_]+", " ", lowered).strip()
+
+
+def _dedupe_evidence(
+    results: list[dict[str, Any]], *, per_page: int = 3
+) -> list[dict[str, Any]]:
+    """Drop repeated fragments (same table extracted twice) and thin out pages."""
+    kept: list[dict[str, Any]] = []
+    keys: list[str] = []
+    page_counts: dict[tuple[str, str], int] = {}
+    for result in results:
+        key = _evidence_key(result.get("text") or "")
+        if not key:
+            continue
+        if any(
+            key == other or (len(key) > 160 and (key in other or other in key))
+            for other in keys
+        ):
+            continue
+        page_key = (str(result.get("document_id")), str(result.get("page")))
+        if page_counts.get(page_key, 0) >= per_page:
+            continue
+        keys.append(key)
+        page_counts[page_key] = page_counts.get(page_key, 0) + 1
+        kept.append(result)
+    return kept
 
 
 class AtlasRetriever:
@@ -83,8 +199,16 @@ class AtlasRetriever:
                 "society": 1,
                 "year": 1,
                 "guidelineStatus": 1,
+                "documentType": 1,
                 "indexStatus": 1,
+                "superseded": 1,
+                "version": 1,
+                "publicationDate": 1,
                 "metadata": 1,
+                "contextHeader": 1,
+                "semantic": 1,
+                "embeddingText": 1,
+                "embedding": 1,
             }
         }
         try:
@@ -133,8 +257,16 @@ class AtlasRetriever:
                 "society": 1,
                 "year": 1,
                 "guidelineStatus": 1,
+                "documentType": 1,
                 "indexStatus": 1,
+                "superseded": 1,
+                "version": 1,
+                "publicationDate": 1,
                 "metadata": 1,
+                "contextHeader": 1,
+                "semantic": 1,
+                "embeddingText": 1,
+                "embedding": 1,
             }
         }
         try:
@@ -145,47 +277,84 @@ class AtlasRetriever:
             return []
 
     async def retrieve(self, query: str, min_score: float | None = None) -> dict[str, Any]:
+        variants = query_expansion.expand_query(query, max_variants=3)
         try:
-            vectors = await self.inference.embed([query])
+            all_vectors = await self.inference.embed(variants)
         except InferenceError as exc:
             raise pipeline.BackendError(str(exc)) from exc
-        if not vectors:
+        if not all_vectors:
             raise pipeline.BackendError("Embedding provider returned no vector")
 
         settings = get_settings()
-        vector_docs = await self._vector_search(vectors[0])
-        text_docs = await self._text_search(query)
-
+        vector_docs_by_id: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
-        docs: dict[str, dict[str, Any]] = {}
-        for rank, doc in enumerate(vector_docs):
+        for query_vector in all_vectors:
+            vector_docs = await self._vector_search(query_vector)
+            for rank, doc in enumerate(vector_docs):
+                if not retrievable(doc):
+                    continue
+                key = str(doc["_id"])
+                vector_docs_by_id.setdefault(key, doc)
+                scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
+
+        text_docs = await self._text_search(query)
+        for variant in variants[1:]:
+            extra = await self._text_search(variant)
+            text_docs.extend(extra)
+
+        seen_text: set[str] = set()
+        deduped_text: list[dict[str, Any]] = []
+        for doc in text_docs:
             key = str(doc["_id"])
-            docs.setdefault(key, doc)
-            scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
+            if key in seen_text:
+                continue
+            seen_text.add(key)
+            deduped_text.append(doc)
+        text_docs = deduped_text
+
+        docs: dict[str, dict[str, Any]] = dict(vector_docs_by_id)
         for rank, doc in enumerate(text_docs):
+            if not retrievable(doc):
+                continue
             key = str(doc["_id"])
             docs.setdefault(key, doc)
             scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
 
         if not docs:
-            return {"context": "NOT_FOUND", "chunks": []}
+            return {"context": "NOT_FOUND", "chunks": [], "degraded": False, "rerankFailed": False}
+        METRICS.retrieval_candidates.record(len(docs))
 
         ordered = sorted(docs.values(), key=lambda d: scores[str(d["_id"])], reverse=True)
+        vector_by_id: dict[str, list[float]] = {
+            str(doc["_id"]): vector
+            for doc in docs.values()
+            if (vector := doc.get("embedding"))
+        }
         pairs = [
             (
-                (doc.get("section") or "")
-                + "\n"
-                + doc.get("text", "")
+                doc.get("embeddingText")
+                or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
             )[: settings.rerank_max_chars]
             for doc in ordered
         ]
         try:
             rerank_scores = await self.inference.rerank(query, pairs)
         except InferenceError as exc:
-            raise pipeline.BackendError(str(exc)) from exc
+            # A reranker outage must not blank the whole corpus for the user;
+            # rank by reciprocal-rank fusion until the reranker recovers.
+            log.warning("rerank_failed_using_fusion_order", error=str(exc))
+            rerank_scores = [
+                1.0 - index / max(len(ordered), 1)
+                for index in range(len(ordered))
+            ]
+            rerank_failed = True
+        else:
+            rerank_failed = False
 
         results: list[dict[str, Any]] = []
-        threshold = self.min_score if min_score is None else min_score
+        threshold = 0.0 if rerank_failed else (
+            self.min_score if min_score is None else min_score
+        )
         for doc, score in zip(ordered, rerank_scores, strict=True):
             if score < threshold:
                 continue
@@ -200,6 +369,8 @@ class AtlasRetriever:
                     "status": "draft"
                     if doc.get("guidelineStatus") == "draft"
                     else "final",
+                    "document_type": doc.get("documentType") or "guideline",
+                    "version": doc.get("version") or "",
                     "index_status": doc.get("indexStatus") or "",
                     "section": doc.get("section") or "General",
                     "page": str(doc.get("page") or ""),
@@ -211,12 +382,25 @@ class AtlasRetriever:
                 }
             )
         results.sort(key=lambda d: d["rerank_score"], reverse=True)
+        results = _dedupe_evidence(results)
+        results = _section_cap(results, int(settings.section_cap))
+        if settings.mmr_enabled and len(results) > 1:
+            results = _mmr_select(
+                results, vector_by_id, self.top_k, float(settings.mmr_lambda)
+            )
         results = results[: self.top_k]
         if not results:
-            return {"context": "NOT_FOUND", "chunks": []}
+            return {
+                "context": "NOT_FOUND",
+                "chunks": [],
+                "degraded": rerank_failed,
+                "rerankFailed": rerank_failed,
+            }
         return {
             "context": "\n\n".join(r["text"] for r in results),
             "chunks": results,
+            "degraded": rerank_failed,
+            "rerankFailed": rerank_failed,
         }
 
 
@@ -250,8 +434,9 @@ class AnalysisBackend:
         reasoning_effort: str | None = None,
     ) -> str:
         self.last_generation_meta = {}
+        started = time.perf_counter()
         try:
-            return await self.inference.generate(
+            text = await self.inference.generate(
                 provider=self.provider,
                 prompt=prompt,
                 max_tokens=max_new_tokens,
@@ -262,6 +447,13 @@ class AnalysisBackend:
             )
         except InferenceError as exc:
             raise pipeline.BackendError(str(exc)) from exc
+        METRICS.record_generation(
+            (time.perf_counter() - started) * 1000.0,
+            self.provider,
+            self.model,
+            self.last_generation_meta,
+        )
+        return text
 
     async def generate_low_reasoning(
         self, prompt: str, max_new_tokens: int = 400
@@ -344,22 +536,36 @@ async def resolve_inference_choice(
     workspace_settings = await workspaces_repo.get_settings(db, workspace_id)
     llm = (workspace_settings or {}).get("llm", {})
     selected_provider = provider or llm.get("provider") or settings.llm_provider
-    if selected_provider not in {"colab", "external"}:
+    if selected_provider not in {"colab", "external", "groq"}:
         raise AppError("Unknown inference provider")
     selected_model = model or llm.get("model")
-    if selected_provider == "external":
-        if not settings.external_configured:
+    if selected_provider in {"external", "groq"}:
+        if settings.inference_mode == "on_prem":
             raise AppError(
-                "External LLM is not configured on the server. Configure EXTERNAL_LLM_API_KEY or use Colab."
+                "External inference is disabled: this deployment runs in on-prem-only "
+                "mode (INFERENCE_MODE=on_prem). Use the Colab provider."
             )
-        selected_model = selected_model or settings.external_llm_model
-        available = await models.get_models(settings)
-        available_ids = {profile.id for profile in available}
+        if selected_provider == "groq":
+            if not settings.groq_configured:
+                raise AppError(
+                    "Groq is not configured on the server. Configure GROQ_API_KEY or use Colab."
+                )
+            candidates = await models.get_models_for(settings, "groq")
+            fallback_model = settings.groq_model
+        else:
+            if not settings.external_configured:
+                raise AppError(
+                    "External LLM is not configured on the server. Configure EXTERNAL_LLM_API_KEY or use Colab."
+                )
+            candidates = await models.get_models(settings)
+            fallback_model = settings.external_llm_model
+        selected_model = selected_model or fallback_model
+        available_ids = {profile.id for profile in candidates}
         if selected_model not in available_ids:
-            if available:
-                selected_model = available[0].id
+            if candidates:
+                selected_model = candidates[0].id
             else:
-                raise AppError("External model list is unavailable from the provider")
+                raise AppError("Model list is unavailable from the provider")
     else:
         selected_model = None
     return selected_provider, selected_model
@@ -378,6 +584,7 @@ async def prepare_run(
     case_snapshot: CaseSnapshot | None = None,
     speed_mode: str = "moderate",
     reasoning_effort: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     selected_provider, selected_model = await resolve_inference_choice(
@@ -406,6 +613,7 @@ async def prepare_run(
         case_snapshot=case_snapshot.model_dump() if case_snapshot else None,
         speed_mode=speed_mode,
         reasoning_effort=reasoning_effort,
+        idempotency_key=idempotency_key,
     )
 
 
@@ -419,6 +627,12 @@ async def run_analysis(
     run = await db.runs.find_one({"_id": run_id})
     if not run:
         raise AppError("Analysis run not found")
+    if run.get("status") == "canceled":
+        return {}
+
+    async def canceled() -> bool:
+        current = await db.runs.find_one({"_id": run_id}, {"status": 1})
+        return bool(current and current.get("status") == "canceled")
     workspace_id = run["workspaceId"]
     provider = run.get("provider") or get_settings().llm_provider
     model = run.get("model")
@@ -445,9 +659,15 @@ async def run_analysis(
     include_draft = bool(run.get("includeDraft") or retrieval.get("includeDraft", False))
     speed = models.speed_profile(run.get("speedMode"))
     try:
-        model_profile = await models.get_model(get_settings(), model)
+        model_profile = await models.get_model(
+            get_settings(), model, provider=provider
+        )
     except ValueError:
-        model_profile = (await models.get_models(get_settings()))[0]
+        model_profile = (
+            models.colab_profile(get_settings())
+            if provider == "colab"
+            else (await models.get_models_for(get_settings(), provider))[0]
+        )
     reasoning_effort = models.normalize_reasoning(
         model_profile, run.get("reasoningEffort"), speed
     )
@@ -486,6 +706,9 @@ async def run_analysis(
     async def emit(message: str) -> None:
         nonlocal progress
         progress = min(90, progress + 5)
+        if await canceled():
+            log.info("analysis_canceled", run_id=run_id, stage=message)
+            return
         await runs_repo.update_run(
             db,
             run_id,
@@ -524,6 +747,7 @@ async def run_analysis(
             min_score=min_score,
             case_snapshot=case_snapshot,
             compose=speed.composeAnswer,
+            glossary=await guidelines_service.workspace_entries(db, workspace_id),
         )
     except Exception as exc:
         elapsed = round(time.monotonic() - started, 2)
@@ -540,6 +764,30 @@ async def run_analysis(
         raise
 
     elapsed = round(time.monotonic() - started, 2)
+    if await canceled():
+        log.info("analysis_canceled", run_id=run_id, stage="persist")
+        return {}
+    answer = result.get("answer")
+    if isinstance(answer, dict):
+        answer_text = " ".join(
+            [
+                str(run.get("inputText") or ""),
+                str(answer.get("bottomLine") or ""),
+                str(answer.get("patientApplication") or ""),
+                " ".join(str(item.get("text") or "") for item in answer.get("rationale") or []),
+                " ".join(
+                    str(item.get("drug") or "") + " " + str(item.get("dose") or "")
+                    for item in answer.get("medications") or []
+                ),
+                " ".join(
+                    str(item.get("text") or "") for item in answer.get("empiricTherapy") or []
+                ),
+            ]
+        )
+        answer["abbreviations"] = guidelines_service.abbreviations_for_text(
+            await guidelines_service.workspace_entries(db, workspace_id), answer_text
+        )
+        result["abbreviations"] = answer["abbreviations"]
     usage = result.get("usage") or {}
     cost = (
         float(usage.get("promptTokens") or 0) / 1_000_000 * model_profile.inputCostPerM
@@ -558,12 +806,16 @@ async def run_analysis(
         "configVersion": config_doc.get("version"),
         "timings": {"seconds": elapsed},
     }
+    degraded = bool(result.get("degraded"))
+    rerank_failed = bool(result.get("rerankFailed"))
     await runs_repo.update_run(
         db,
         run_id,
         {
             "status": "done",
-            "stage": "complete",
+            "stage": "degraded" if degraded else "complete",
+            "degraded": degraded,
+            "rerankFailed": rerank_failed,
             "progress": 100,
             "result": result,
             "timings": {"seconds": elapsed},

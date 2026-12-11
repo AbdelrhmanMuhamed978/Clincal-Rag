@@ -7,6 +7,15 @@ import sys
 import structlog
 
 from app.core.config import get_settings
+from app.rag.phi import redact_identifiers
+
+
+def scrub_phi(_logger, _method, event_dict):
+    """Strip direct identifiers from every string field before rendering."""
+    for key, value in event_dict.items():
+        if isinstance(value, str):
+            event_dict[key], _ = redact_identifiers(value)
+    return event_dict
 
 
 def configure_logging() -> None:
@@ -20,6 +29,7 @@ def configure_logging() -> None:
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
+        scrub_phi,
     ]
     if settings.is_dev:
         processors.append(structlog.dev.ConsoleRenderer())

@@ -26,16 +26,16 @@ Rules:
 - Labs: use canonical units where stated; put non-standard labs in "other" as "name: value unit".
 - Capture phosphate, calcium, albumin, bicarbonate, chloride, BUN, liver enzymes, bilirubin and INR when present.
 - Medications: include name, dose, route, frequency and indication only when stated.
-- "conditions" means active diagnoses or syndromes explicitly stated or directly described (for example "confirmed cryptococcal meningitis"). If the case describes a syndrome that strongly supports a diagnosis but does not confirm it, include a separate condition prefixed with "suspected " (for example "suspected cryptococcal meningitis"). Never present a suspected diagnosis as confirmed.
+- "conditions" means active diagnoses or syndromes explicitly stated or directly described (for example "confirmed community-acquired pneumonia"). If the case describes a syndrome that strongly supports a diagnosis but does not confirm it, include a separate condition prefixed with "suspected " (for example "suspected community-acquired pneumonia"). Never present a suspected diagnosis as confirmed.
 - "symptoms" means the patient's reported symptoms or abnormal findings (for example poor weight gain, persistent cough, headache, neck stiffness). Do not put symptoms in conditions unless the text explicitly labels them as a diagnosis.
 - "redFlags" means dangerous findings explicitly stated (for example sixth cranial nerve palsy, neck stiffness, hypotension, altered consciousness).
-- "availableResources" lists tests, equipment or services explicitly stated as available (for example lumbar puncture equipment, rapid cryptococcal antigen assay, ICU, dialysis).
+- "availableResources" lists tests, equipment or services explicitly stated as available (for example lumbar puncture equipment, rapid antigen testing, ICU, dialysis).
 - "careContext" is the stated setting (outpatient, hospital, ICU) or null.
 - "missing" lists data that would change the answer and is not present (for example weight, opening pressure, CSF results, pregnancy status).
 - Do not copy the whole case into the JSON.
 
 Return ONLY JSON:
-{{"patients":[{{"label":"Patient 1","age":{{"value":29,"unit":"years","band":"adult"}},"sexAtBirth":"female","genderIdentity":null,"pregnant":null,"postpartum":null,"weightKg":null,"vitals":{{"bloodPressure":"120/80","systolic":120,"diastolic":80,"meanArterialPressure":93,"heartRate":88,"respiratoryRate":18,"temperatureC":38.2,"spo2":96,"gcs":15}},"labs":{{"cd4":48,"viralLoad":null,"hemoglobin":null,"wbc":null,"platelets":null,"creatinine":null,"eGFR":null,"potassium":null,"magnesium":null,"sodium":null,"glucose":null,"lactate":null,"other":{{}}}},"medications":[{{"name":"fluconazole","dose":"200 mg","route":"oral","frequency":"daily","indication":"maintenance","confidence":"exact"}}],"conditions":["HIV","cryptococcal meningitis"],"redFlags":["neck stiffness"],"missing":["opening pressure"],"confidence":0.9}}],"summary":"one line","missing":[],"warnings":[]}}
+{{"patients":[{{"label":"Patient 1","age":{{"value":58,"unit":"years","band":"adult"}},"sexAtBirth":"female","genderIdentity":null,"pregnant":null,"postpartum":null,"weightKg":null,"vitals":{{"bloodPressure":"118/72","systolic":118,"diastolic":72,"meanArterialPressure":87,"heartRate":96,"respiratoryRate":22,"temperatureC":38.4,"spo2":93,"gcs":15}},"labs":{{"cd4":null,"viralLoad":null,"hemoglobin":null,"wbc":14.2,"platelets":null,"creatinine":null,"eGFR":null,"potassium":null,"magnesium":null,"sodium":null,"glucose":null,"lactate":null,"other":{{}}}},"medications":[{{"name":"ceftriaxone","dose":"2 g","route":"intravenous","frequency":"once daily","indication":"empiric pneumonia","confidence":"exact"}}],"conditions":["community-acquired pneumonia"],"redFlags":[],"missing":["blood cultures"],"confidence":0.9}}],"summary":"one line","missing":[],"warnings":[]}}
 
 Case:
 {case}
@@ -420,13 +420,10 @@ def _available_resources(text: str) -> list[str]:
     phrases = {
         "lumbar puncture": "lumbar puncture",
         "lp equipment": "lumbar puncture",
-        "rapid lateral flow": "rapid cryptococcal antigen assay",
-        "cryptococcal antigen": "cryptococcal antigen assay",
+        "rapid antigen test": "rapid antigen testing",
         "icu": "ICU",
         "intensive care": "ICU",
         "dialysis": "dialysis",
-        "amphotericin": "liposomal amphotericin B",
-        "flucytosine": "flucytosine",
     }
     sentences = re.split(r"(?<=[.!?])\s+", text)
     for sentence in sentences:

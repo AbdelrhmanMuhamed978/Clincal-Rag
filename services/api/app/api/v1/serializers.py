@@ -31,6 +31,8 @@ def chunk_out(doc: dict[str, Any]) -> dict[str, Any]:
             "embeddingModel",
             "embeddingDim",
             "contentHash",
+            "embeddingHash",
+            "embeddingText",
             "reviewedBy",
         ),
     ) or {}

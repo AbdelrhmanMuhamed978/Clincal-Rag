@@ -21,6 +21,7 @@ log = get_logger(__name__)
 REASONING_LEVELS = ("low", "default", "high", "max", "xhigh")
 CACHE_TTL_SECONDS = 300
 _CACHE: dict[str, tuple[float, list[ModelProfile]]] = {}
+_GROQ_CACHE: dict[str, tuple[float, list[ModelProfile]]] = {}
 
 
 class ModelProfile(BaseModel):
@@ -141,6 +142,138 @@ def configured_models(settings: Settings) -> list[ModelProfile]:
     return [_default_profile(model_id, settings) for model_id in ids]
 
 
+GROQ_CONTEXT_WINDOW = 131_072
+GROQ_MAX_OUTPUT = 32_768
+
+
+def _groq_profile(
+    model_id: str, settings: Settings, item: dict[str, Any] | None = None
+) -> ModelProfile:
+    item = item or {}
+    is_oss = "gpt-oss" in model_id
+    features = item.get("supported_features")
+    pricing = item.get("pricing") or {}
+
+    def per_million(value: Any) -> float:
+        try:
+            return round(float(value) * 1_000_000, 4)
+        except (TypeError, ValueError):
+            return 0.0
+
+    context = int(item.get("context_window") or item.get("context_length") or GROQ_CONTEXT_WINDOW)
+    max_output = int(
+        item.get("max_completion_tokens")
+        or item.get("max_output_length")
+        or GROQ_MAX_OUTPUT
+    )
+    return ModelProfile(
+        id=model_id,
+        name=str(item.get("name") or model_id),
+        provider="groq",
+        contextWindow=context,
+        maxOutput=max_output,
+        reasoningEfforts=["low", "medium", "high"] if is_oss else [],
+        supportsTools=True if features is None else "tools" in features,
+        supportsStreaming=True,
+        supportsStructuredOutput=bool(features and "structured_outputs" in features),
+        inputCostPerM=per_million(pricing.get("prompt")),
+        outputCostPerM=per_million(pricing.get("completion")),
+        cacheReadCostPerM=per_million(pricing.get("input_cache_read")),
+        latencyClass="fast",
+        family="gpt-oss" if is_oss else None,
+        description=f"Hosted fast inference on Groq (generation only). Owner: {item.get('owned_by') or 'Groq'}.",
+        apiBase=settings.groq_base_url.rstrip("/"),
+    )
+
+
+def _is_groq_chat_model(item: dict[str, Any]) -> bool:
+    if item.get("active") is False:
+        return False
+    outputs = item.get("output_modalities") or ["text"]
+    inputs = item.get("input_modalities") or ["text"]
+    if "text" not in outputs or "text" not in inputs:
+        return False
+    context = int(item.get("context_window") or item.get("context_length") or 0)
+    return context >= 2048
+
+
+def groq_models(settings: Settings) -> list[ModelProfile]:
+    """Static fallback; use fetch_groq_models() for live provider data."""
+    ids = settings.groq_models_list or [settings.groq_model]
+    return [_groq_profile(model_id, settings) for model_id in ids]
+
+
+async def fetch_groq_models(
+    settings: Settings, *, refresh: bool = False
+) -> list[ModelProfile]:
+    if not settings.groq_configured:
+        return []
+    key = f"{settings.groq_base_url}|{settings.groq_api_key}"
+    cached = _GROQ_CACHE.get(key)
+    if not refresh and cached and time.monotonic() - cached[0] < CACHE_TTL_SECONDS:
+        return cached[1]
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{settings.groq_base_url.rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        data = payload.get("data") if isinstance(payload, dict) else payload
+        items = {
+            item["id"]: item
+            for item in (data or [])
+            if isinstance(item, dict) and item.get("id") and _is_groq_chat_model(item)
+        }
+        if not items:
+            raise ValueError("Groq returned no chat models")
+        preferred = [
+            model_id
+            for model_id in (settings.groq_models_list or [])
+            if model_id in items
+        ]
+        ordered = preferred + sorted(model_id for model_id in items if model_id not in preferred)
+        profiles = [_groq_profile(model_id, settings, items[model_id]) for model_id in ordered]
+        _GROQ_CACHE[key] = (time.monotonic(), profiles)
+        return profiles
+    except Exception as exc:
+        log.warning("groq_model_catalog_failed", error=str(exc))
+        return groq_models(settings)
+
+
+COLAB_MODEL_ID = "colab"
+
+
+def colab_profile(
+    settings: Settings, context_window: int | None = None
+) -> ModelProfile:
+    """The Colab generator is a first-class model, not an external fallback.
+
+    The context window comes from the live inference server when available
+    (vLLM's max_model_len); settings only provide the startup default.
+    """
+    window = max(1024, int(context_window or settings.colab_context_window))
+    return ModelProfile(
+        id=COLAB_MODEL_ID,
+        name=settings.colab_llm_model,
+        provider="colab",
+        contextWindow=window,
+        maxOutput=min(settings.colab_max_output, window // 2),
+        reasoningEfforts=[],
+        supportsTools=False,
+        supportsStreaming=True,
+        inputCostPerM=0.0,
+        outputCostPerM=0.0,
+        latencyClass="local-gpu",
+        family="qwen",
+        description=(
+            "Local Colab generator. Embeddings and reranking also run on the "
+            "same inference server."
+        ),
+    )
+
+
 def _parse_provider_model(item: dict[str, Any]) -> ModelProfile | None:
     if item.get("type", "chat") != "chat":
         return None
@@ -205,9 +338,13 @@ async def fetch_provider_models(
             )
             if profile
         ]
-        allowed = {model.strip() for model in settings.external_models if model.strip()}
+        allowed = [model.strip() for model in settings.external_models if model.strip()]
         if allowed:
-            profiles = [profile for profile in profiles if profile.id in allowed]
+            by_id = {profile.id: profile for profile in profiles}
+            ordered = [by_id[model_id] for model_id in allowed if model_id in by_id]
+            preferred = set(allowed)
+            ordered += [profile for profile in profiles if profile.id not in preferred]
+            profiles = ordered
         if profiles:
             _CACHE[key] = (time.monotonic(), profiles)
             return profiles
@@ -221,7 +358,31 @@ async def get_models(settings: Settings, *, refresh: bool = False) -> list[Model
     return await fetch_provider_models(settings, refresh=refresh)
 
 
-async def get_model(settings: Settings, model_id: str | None) -> ModelProfile:
+async def get_models_for(
+    settings: Settings, provider: str, *, refresh: bool = False
+) -> list[ModelProfile]:
+    if provider == "groq":
+        return await fetch_groq_models(settings, refresh=refresh)
+    if provider == "colab":
+        return [colab_profile(settings)]
+    return await get_models(settings, refresh=refresh)
+
+
+async def get_model(
+    settings: Settings, model_id: str | None, provider: str | None = None
+) -> ModelProfile:
+    if provider == "colab" or model_id == COLAB_MODEL_ID:
+        return colab_profile(settings)
+    if provider == "groq":
+        profiles = await fetch_groq_models(settings)
+        if not profiles:
+            raise ValueError("No Groq models are configured")
+        if not model_id:
+            return profiles[0]
+        for profile in profiles:
+            if profile.id == model_id:
+                return profile
+        raise ValueError("Model is not available from the configured provider")
     models = await get_models(settings)
     if not models:
         return _default_profile(settings.external_llm_model, settings)

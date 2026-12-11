@@ -8,7 +8,7 @@ from app.api.v1.serializers import config_out
 from app.core.deps import ensure_verified, get_current_user, require_workspace_access
 from app.core.errors import NotFound
 from app.db.mongo import get_db
-from app.models.schemas import ConfigDraftIn, ConfigOut
+from app.models.schemas import ConfigDraftIn, ConfigOut, ConfigPublishIn
 from app.repositories import content
 from app.services import audit
 from app.services.workspaces import default_config
@@ -72,6 +72,7 @@ async def create_draft(
 async def publish_config(
     workspace_id: str,
     config_id: str,
+    body: ConfigPublishIn | None = None,
     user: dict = Depends(get_current_user),
     db: AsyncDatabase = Depends(get_db),
 ) -> ConfigOut:
@@ -79,7 +80,12 @@ async def publish_config(
     await require_workspace_access(
         db, workspace_id, user, roles={"owner", "editor"}
     )
-    published = await content.publish_config(db, workspace_id, config_id)
+    published = await content.publish_config(
+        db,
+        workspace_id,
+        config_id,
+        expected_published_id=body.expectedPublishedId if body else None,
+    )
     if not published:
         raise NotFound("Config version not found")
     await audit.log_event(
