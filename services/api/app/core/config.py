@@ -133,6 +133,10 @@ class Settings(BaseSettings):
     # Evidence / safety
     verifier_locked: bool = True
     min_quote_match: float = 0.88
+    # Off by default: an ellipsis quote can stitch disjoint statements into a
+    # composite recommendation. When enabled, an ellipsis quote is admitted
+    # only if the recommendation itself is a contiguous quote from the source.
+    allow_ellipsis_quotes: bool = False
     semantic_gate_enabled: bool = True
     phi_redaction_enabled: bool = True
     # Optional Presidio PERSON detection. Requires the "phi" extra and a spaCy model.

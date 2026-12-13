@@ -513,7 +513,22 @@ def scope_issues(rec, quote):
     return out
 
 
-def verify_item_checks(item, sources) -> dict[str, list[str]]:
+def _allow_ellipsis_quotes() -> bool:
+    """Read the opt-in allowance; missing/broken config means the safe default."""
+    try:
+        from app.core.config import get_settings
+
+        return bool(get_settings().allow_ellipsis_quotes)
+    except Exception:
+        return False
+
+
+_ELLIPSIS = re.compile(r"\.\.\.|…")
+
+
+def verify_item_checks(
+    item, sources, *, allow_ellipsis: bool | None = None
+) -> dict[str, list[str]]:
     """Run the deterministic verifier and return the result of each check.
 
     The map is always populated in a fixed order so callers can record what was
@@ -530,10 +545,23 @@ def verify_item_checks(item, sources) -> dict[str, list[str]]:
             "scope": [],
         }
     text = _norm(src["text"])
-    frags = [f for f in re.split(r"\.\.\.|…", item["quote"]) if _norm(f)]
+    quote = item["quote"]
+    has_ellipsis = bool(_ELLIPSIS.search(quote))
+    frags = [f for f in _ELLIPSIS.split(quote) if _norm(f)]
     quote_issues = []
     if not frags or any(_norm(f) not in text for f in frags):
         quote_issues.append("quote not found in the cited source")
+    elif has_ellipsis:
+        allowed = _allow_ellipsis_quotes() if allow_ellipsis is None else allow_ellipsis
+        if not allowed:
+            quote_issues.append(
+                "quote contains an ellipsis; composite quotes are rejected"
+            )
+        elif _norm(item["rec"]) not in text:
+            quote_issues.append(
+                "quote contains an ellipsis and the recommendation is not a "
+                "contiguous quote from the source"
+            )
     support_issues = []
     if support_ratio(item["rec"], src["text"]) < 0.5:
         support_issues.append("recommendation wording is not supported by the source text")
@@ -559,8 +587,10 @@ def _flatten_checks(checks: dict[str, list[str]]) -> list[str]:
     return deduped
 
 
-def verify_item(item, sources):
-    return _flatten_checks(verify_item_checks(item, sources))
+def verify_item(item, sources, *, allow_ellipsis: bool | None = None):
+    return _flatten_checks(
+        verify_item_checks(item, sources, allow_ellipsis=allow_ellipsis)
+    )
 
 
 def _best_span(quote, text):
