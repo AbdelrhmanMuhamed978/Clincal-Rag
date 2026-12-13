@@ -1,8 +1,17 @@
 # Clinical RAG Platform v2
 
-A local-first, configurable clinical guideline assistant with **code-verified citations**.
+> **Research prototype. Not validated. Do not use with patient data or for clinical decisions.**
 
-The LLM plans and drafts. Deterministic Python verifies every statement against a verbatim quote from a retrieved source before it is shown. Unsupported statements are rejected; problems with no verified answer are reported as **not covered**.
+A local-first, configurable clinical guideline assistant. The intended design is
+**code-verified citations**; the Phase 0.6 audit found reachable paths where that
+guarantee does not hold yet (see [Known gaps](#known-gaps)).
+
+The LLM plans and drafts. Deterministic Python is meant to be the only admission
+path: it checks each recommendation against a verbatim quote from a retrieved
+source before it is shown. Where that gate runs, unsupported statements are
+rejected and problems with no verified answer are reported as **not covered**.
+The audit documents where the gate is bypassed or weakened; do not assume every
+displayed statement has passed it.
 
 ---
 
@@ -332,10 +341,13 @@ Current backend suite covers:
 
 - deterministic facts, derived scores, flags, drug normalisation
 - rule evaluation from the database-shaped rule list
-- verifier: fabricated quotes, altered numbers, negation flips, dropped populations, strength escalation, unknown citations
+- verifier: fabricated quotes, altered numbers, and selected scope/strength
+  cases; the audit lists 15 scope/condition misses and other synthetic repros
+  the current suite does not catch
 - deterministic chunking: verbatim slices, page boundaries, no cross-page merges
 - password hashing, JWT round-trip, tampered token rejection
-- tenant isolation and role enforcement helpers
+- role enforcement helpers; there is no repository-level tenant-isolation test
+  yet (P1-2)
 - OpenAPI contract paths
 
 Integration tests against Atlas Local and Playwright E2E are the next layer; Docker is required for those.
@@ -374,32 +386,73 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 
 ## Safety model
 
-1. Every recommendation must cite a retrieved source.
+This is the intended design. The Phase 0.6 read-only audit marked most of these
+`PARTIAL`; status labels below are its verdicts. See
+[`docs/safety-audit.md`](docs/safety-audit.md) and [Known gaps](#known-gaps).
+
+1. Every recommendation must cite a retrieved source. **PARTIAL** — the targeted
+   induction/empiric fallback can append source sentences without verification
+   (P0-4).
 2. The quote must be a normalised verbatim substring of the cited source.
+   **PARTIAL** — ellipsis-composite quotes pass (P0-1).
 3. Every number in the recommendation must appear in the source, or be an exact
    unit conversion of a source number (`2 g` ↔ `2000 mg`). Cross-dimension
-   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches.
-4. Wording must not be stronger than the source (`suggest` cannot become `must`).
-5. Negations, populations, qualifiers and conditions must not be dropped or flipped
-   (including pediatric-only quotes reused for adults and vice versa).
-6. Citation label, section, page, strength and draft status come from source metadata, never from the LLM.
-7. Rejected statements are shown separately; problems with no verified statement become “not covered”.
-8. Draft guidelines are excluded by default and marked DRAFT when explicitly included.
-9. Superseded guideline versions are excluded from retrieval and cannot be indexed.
-10. The verifier is code-only and cannot be disabled by config.
+   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches. **PARTIAL** —
+   numbers are checked, but drug, route, frequency, duration and population
+   atoms are not checked per item, and support may be as low as 50% (P0-2).
+4. Wording must not be stronger than the source (`suggest` cannot become
+   `must`). **PARTIAL** — the vocabulary misses `suggest` → `recommended` and
+   `should` → `must` (P0-6).
+5. Negations, populations, qualifiers and conditions must not be dropped or
+   flipped (including pediatric-only quotes reused for adults and vice versa).
+   **PARTIAL** — only a fixed lexicon is checked; the audit records 15 synthetic
+   misses (P0-3).
+6. Citation label, section, page, strength and draft status come from source
+   metadata, never from the LLM. **ENFORCED.**
+7. Rejected statements are shown separately; problems with no verified statement
+   become “not covered”. **PARTIAL** — composer prose and fallback items are not
+   entailment-checked before display (P0-4, P0-5).
+8. Draft guidelines are excluded by default and marked DRAFT when explicitly
+   included. **ENFORCED, NOT TESTED** at the query-construction level (I7).
+9. Superseded guideline versions are excluded from retrieval and cannot be
+   indexed. **PARTIAL** — exclusion relies on `indexStatus`, not the document
+   `superseded` flag alone (P2-6).
+10. The verifier is code-only and cannot be disabled by config. **PARTIAL** — it
+    cannot be disabled, but not every answer path invokes it (P0-4).
 11. A semantic (NLI/LLM) second gate may reject items the code verifier accepted;
     it can never admit an item the code rejected. Both decisions are logged
-    (`verifier_decisions`, `semantic_gate_decisions`).
+    (`verifier_decisions`, `semantic_gate_decisions`). **PARTIAL** — the gate is
+    fail-open and capped at 30 items (P2-3).
 12. Empiric therapy may only come from a `local_policy` document; it is labeled
-    “Local protocol, not guideline evidence” and never presented as guideline evidence.
-13. When two verified sources take opposite positions on the same drug, the answer
-    lists the conflict explicitly instead of choosing one silently.
+    “Local protocol, not guideline evidence” and never presented as guideline
+    evidence. **PARTIAL** — item selection is not semantic, so unrelated policy
+    text can be admitted (P2-5).
+13. When two verified sources take opposite positions on the same drug, the
+    answer lists the conflict explicitly instead of choosing one silently. **Not
+    covered by the Phase 0.6 audit.**
+
+## Known gaps
+
+The Phase 0.6 audit found these open at the time of writing:
+
+- **P0:** fallback verifier bypass (P0-4), composer prose without entailment
+  checks (P0-5), 50% support with missing atom checks (P0-2), ellipsis-composite
+  quotes (P0-1), narrow scope/condition lexicon (P0-3), strength escalation
+  (P0-6).
+- **P1:** assistant PHI egress and raw storage (P1-1), 21 repository/worker
+  queries lacking `workspaceId` (P1-2), incomplete audit coverage and an
+  unaudited retention purge (P1-3).
+- **P2:** unused `MIN_QUOTE_MATCH` / `VERIFIER_LOCKED` (P2-4), fail-open semantic
+  gate capped at 30 items (P2-3), non-claim-level citation assignment (P2-1).
+
+See [`docs/safety-audit.md`](docs/safety-audit.md) for evidence, synthetic
+repros, query inventories, and the status after Phase 1A.
 
 ---
 
 ## Security notes
 
-- Every workspace route checks membership and role; non-members receive 404 to avoid leaking existence.
+- Every workspace route checks membership and role; non-members receive 404 to avoid leaking existence. This is an API-layer check only: 21 repository/worker queries are not scoped by `workspaceId` (P1-2).
 - Uploads are PDF-validated, size-limited and stored under a generated storage key. Filenames are reduced to a basename.
 - Access tokens are short-lived and kept in memory; refresh tokens are HttpOnly, rotated and stored hashed.
 - Colab requires `X-Inference-Token`; it must never be exposed without it.
@@ -408,11 +461,14 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 - `INFERENCE_MODE=on_prem` keeps every request (prompts and PHI) on Colab/local
   inference and rejects external-provider selection server-side.
 - `PHI_NER_ENABLED=true` adds Presidio PERSON detection to redaction (install the
-  `phi` extra). Structured identifiers (EMAIL, URL, SSN, MRN, PHONE) are always
-  redacted, and every structured log line is scrubbed before rendering.
+  `phi` extra). On the analyze path, structured identifiers (EMAIL, URL, SSN,
+  MRN, PHONE) are redacted, and top-level structured log fields are scrubbed
+  before rendering. The assistant chat path currently sends and stores raw text
+  (P1-1), and nested log fields are not scrubbed (I10).
 - Retention is enforced by a daily ARQ cron (03:15 UTC): terminal runs and jobs,
   stale conversations/messages/memory and old audit events are deleted according
-  to `RETENTION_*_DAYS`.
+  to `RETENTION_*_DAYS`. Retention deletes old audit events without writing a
+  purge event (P1-3).
 - Encryption at rest is a deployment responsibility: enable Atlas/Atlas Local
   encryption plus encrypted disks and encrypted backups. TLS is required between
   browser, API, MongoDB, Redis and inference in production.
@@ -482,3 +538,4 @@ preserves the original state.
 - External generation providers receive case and guideline text. Use
   `INFERENCE_MODE=on_prem` when PHI cannot leave the environment.
 - This project is not a validated medical device and makes no HIPAA claim.
+  **Do not use it with patient data or for clinical decisions.**
