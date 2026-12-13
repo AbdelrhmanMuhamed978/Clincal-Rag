@@ -9,6 +9,7 @@ from typing import Any
 VERSION = "3.4"
 
 from app.core import metrics as METRICS
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.rag import case_snapshot as CS
 from app.rag import facts as F
@@ -516,11 +517,30 @@ def scope_issues(rec, quote):
 def _allow_ellipsis_quotes() -> bool:
     """Read the opt-in allowance; missing/broken config means the safe default."""
     try:
-        from app.core.config import get_settings
-
         return bool(get_settings().allow_ellipsis_quotes)
     except Exception:
         return False
+
+
+MIN_QUOTE_MATCH_FLOOR = 0.88
+
+
+def _min_quote_match() -> float:
+    """The quote-match threshold is an environment-only safety setting."""
+    try:
+        return float(get_settings().min_quote_match)
+    except Exception:
+        return MIN_QUOTE_MATCH_FLOOR
+
+
+def _quote_threshold() -> float:
+    """Refuse to run the verifier if a deployment lowers the hard floor."""
+    threshold = _min_quote_match()
+    if threshold < MIN_QUOTE_MATCH_FLOOR:
+        raise RuntimeError(
+            f"MIN_QUOTE_MATCH must be >= {MIN_QUOTE_MATCH_FLOOR}; got {threshold}"
+        )
+    return threshold
 
 
 _ELLIPSIS = re.compile(r"\.\.\.|…")
@@ -534,6 +554,7 @@ def verify_item_checks(
     The map is always populated in a fixed order so callers can record what was
     checked even when every check passed. Empty lists mean the check passed.
     """
+    _quote_threshold()
     src = sources.get(item["tag"])
     if not src:
         return {
@@ -606,7 +627,8 @@ def _best_span(quote, text):
     return best
 
 
-def repair_item(item, sources, threshold=0.88):
+def repair_item(item, sources):
+    threshold = _quote_threshold()
     q = item["quote"]
     if not q.strip() or re.search(r"\.\.\.|…", q): return item
     src = sources.get(item["tag"])

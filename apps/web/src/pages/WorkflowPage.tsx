@@ -78,20 +78,18 @@ export function WorkflowPage() {
   }, [published]);
 
   const configObject = useMemo(() => {
-    // Preserve per-workspace fields this form does not edit (chunking, safety)
-    // instead of overwriting them with template defaults on every draft.
+    // Preserve per-workspace fields this form does not edit (chunking).
+    // Verifier thresholds are environment-only, so any legacy safety block is
+    // dropped instead of being republished as if it changed verification.
     const chunking =
       (baseConfig.chunking as Record<string, unknown> | undefined) ?? {
         maxTokens: 500,
         llmEnabled: false,
       };
-    const safety =
-      (baseConfig.safety as Record<string, unknown> | undefined) ?? {
-        verifierLocked: true,
-        minQuoteMatch: 0.88,
-      };
+    const baseWithoutSafety = { ...baseConfig };
+    delete baseWithoutSafety.safety;
     return {
-      ...baseConfig,
+      ...baseWithoutSafety,
       prompts: {
         plan: planPrompt || null,
         answer: answerPrompt || null,
@@ -108,7 +106,6 @@ export function WorkflowPage() {
         includeDraft,
       },
       chunking,
-      safety,
     };
   }, [
     baseConfig,

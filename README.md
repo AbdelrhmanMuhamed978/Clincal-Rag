@@ -378,6 +378,8 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 | `INFERENCE_TOKEN`, `USE_VLLM`, `OLLAMA_BASE_URL` | Inference server |
 | `INFERENCE_MODE` | `hybrid` (default) or `on_prem` (external LLM disabled) |
 | `SEMANTIC_GATE_ENABLED` | NLI/LLM second gate (reject-only) |
+| `VERIFIER_LOCKED` | Must be true outside development; verifier thresholds are environment-only and cannot be overridden per request or workspace |
+| `MIN_QUOTE_MATCH` | Quote repair threshold; startup and verifier floor `0.88` |
 | `ALLOW_ELLIPSIS_QUOTES` | Off by default. When on, an ellipsis quote is accepted only if the recommendation is itself a contiguous source quote |
 | `PHI_REDACTION_ENABLED`, `PHI_NER_ENABLED` | Identifier redaction before inference |
 | `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | Retention windows |

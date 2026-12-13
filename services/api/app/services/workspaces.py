@@ -45,10 +45,9 @@ def default_config() -> dict[str, Any]:
             "maxTokens": settings.chunk_max_tokens,
             "llmEnabled": settings.chunker_llm_enabled,
         },
-        "safety": {
-            "verifierLocked": True,
-            "minQuoteMatch": settings.min_quote_match,
-        },
+        # Verifier thresholds are environment-only (VERIFIER_LOCKED /
+        # MIN_QUOTE_MATCH). There is deliberately no workspace "safety" block:
+        # a workspace must not be able to lower an admission threshold.
     }
 
 

@@ -179,6 +179,16 @@ class Settings(BaseSettings):
                 raise RuntimeError("JWT_SECRET must be a strong secret outside development")
             if self.cookie_samesite == "none" and not self.cookie_secure:
                 raise RuntimeError("SameSite=None requires COOKIE_SECURE=true")
+            if not self.verifier_locked:
+                raise RuntimeError(
+                    "VERIFIER_LOCKED must be true outside development; verifier "
+                    "thresholds are environment-only and cannot be overridden "
+                    "per request or workspace"
+                )
+        if self.min_quote_match < 0.88:
+            raise RuntimeError("MIN_QUOTE_MATCH must be >= 0.88")
+        if self.min_quote_match > 1:
+            raise RuntimeError("MIN_QUOTE_MATCH must be <= 1.0")
         if self.embedding_dim <= 0:
             raise RuntimeError("EMBEDDING_DIM must be positive")
 
