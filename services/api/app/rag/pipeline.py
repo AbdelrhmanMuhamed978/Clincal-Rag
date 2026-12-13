@@ -201,14 +201,25 @@ def _valid_medications(
         dose = str(item.get("dose") or "").strip() or None
         if dose and (_numbers(dose) - known_numbers):
             continue
+        if dose and U.number_issues(dose, evidence_text):
+            continue
+        route = str(item.get("route") or "").strip() or None
+        if route and _composer_atom_audit(route, evidence_text)["routes"]["issues"]:
+            route = None
+        frequency = str(item.get("frequency") or "").strip() or None
+        if frequency and _composer_atom_audit(frequency, evidence_text)["frequencies"]["issues"]:
+            frequency = None
+        duration = str(item.get("duration") or "").strip() or None
+        if duration and _composer_atom_audit(duration, evidence_text)["durations"]["issues"]:
+            duration = None
         seen_drugs.add(drug.lower())
         out.append(
             {
                 "drug": drug,
                 "dose": dose,
-                "route": str(item.get("route") or "").strip() or None,
-                "frequency": str(item.get("frequency") or "").strip() or None,
-                "duration": str(item.get("duration") or "").strip() or None,
+                "route": route,
+                "frequency": frequency,
+                "duration": duration,
                 "population": str(item.get("population") or "").strip() or None,
                 "monitoring": str(item.get("monitoring") or "").strip() or None,
                 "citations": citations,
@@ -1862,6 +1873,384 @@ def _answer_citation_texts(answer: dict) -> str:
     return " ".join(parts)
 
 
+# ---------- composer prose checks ----------
+_ROUTE_PHRASES: list[tuple[str, str]] = [
+    ("intravenous", r"intravenous(?:ly)?|i\.?v\.?"),
+    ("intramuscular", r"intramuscular(?:ly)?|i\.?m\.?"),
+    ("subcutaneous", r"subcutaneous(?:ly)?|s\.?c\.?|subcut(?:aneous)?"),
+    ("intraosseous", r"intraosseous|i\.?o\.?"),
+    ("intrathecal", r"intrathecal(?:ly)?"),
+    ("intraperitoneal", r"intraperitoneal(?:ly)?"),
+    ("oral", r"oral(?:ly)?|by mouth|p\.?o\.?"),
+    ("topical", r"topical(?:ly)?"),
+    ("inhaled", r"inhaled|inhalation"),
+    ("nebulized", r"nebulized|nebulised"),
+    ("rectal", r"rectal(?:ly)?"),
+    ("vaginal", r"vaginal(?:ly)?"),
+    ("ophthalmic", r"ophthalmic"),
+    ("nasal", r"nasal(?:ly)?"),
+]
+
+_FREQUENCY_PHRASES: list[tuple[str, str]] = [
+    ("single_dose", r"single\s+dose|one\s+dose"),
+    ("twice_daily", r"twice\s+(?:a|per)\s+day|twice\s+daily|bid|q12h"),
+    ("three_times_daily", r"three\s+times\s+(?:a|per)\s+day|thrice\s+daily|tid|q8h"),
+    ("four_times_daily", r"four\s+times\s+(?:a|per)\s+day|qid|q6h"),
+    ("every_four_hours", r"every\s+4\s+hours?|q4h"),
+    ("once_weekly", r"once\s+(?:a|per)\s+week|once\s+weekly|weekly|every\s+week|qweek"),
+    ("as_needed", r"as\s+needed|prn"),
+    ("once_daily", r"once\s+(?:a|per)\s+day|once\s+daily|daily|every\s+day|q24h|qd"),
+]
+
+_DURATION_PATTERNS = [
+    re.compile(
+        r"\b(?:for|over|during)\s+(\d+(?:\.\d+)?)\s*"
+        r"(hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mos?|years?|yrs?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(\d+(?:\.\d+)?)[- ](hours?|days?|weeks?|months?|years?)\s+"
+        r"(?:course|duration|regimen|therapy|treatment)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:duration|course)\s+of\s+(\d+(?:\.\d+)?)\s*"
+        r"(hours?|days?|weeks?|months?|years?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\bx\s*(\d+(?:\.\d+)?)\s*(hours?|days?|weeks?|months?|years?)\b",
+        re.I,
+    ),
+]
+
+_DURATION_HOURS = {
+    "h": 1.0,
+    "hr": 1.0,
+    "hour": 1.0,
+    "d": 24.0,
+    "day": 24.0,
+    "w": 168.0,
+    "wk": 168.0,
+    "week": 168.0,
+    "mo": 730.0,
+    "month": 730.0,
+    "y": 8760.0,
+    "yr": 8760.0,
+    "year": 8760.0,
+}
+
+_THRESHOLD_BEFORE = re.compile(
+    r"(?<![a-z])(at\s+least|at\s+most|greater\s+than|more\s+than|less\s+than|"
+    r"below|above|over|under|>=|<=|>|<|≥|≤)\s*(\d+(?:\.\d+)?)",
+    re.I,
+)
+_THRESHOLD_AFTER = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(or\s+more|or\s+greater|or\s+higher|or\s+less|or\s+lower)",
+    re.I,
+)
+_THRESHOLD_DIRECTION = {
+    "at least": "gte",
+    "at most": "lte",
+    "greater than": "gt",
+    "more than": "gt",
+    "less than": "lt",
+    "below": "lt",
+    "above": "gt",
+    "over": "gt",
+    "under": "lt",
+    ">=": "gte",
+    "<=": "lte",
+    ">": "gt",
+    "<": "lt",
+    "≥": "gte",
+    "≤": "lte",
+    "or more": "gte",
+    "or greater": "gte",
+    "or higher": "gte",
+    "or less": "lte",
+    "or lower": "lte",
+}
+
+
+def _canonical_terms(text: str, phrases: list[tuple[str, str]]) -> set[str]:
+    normalized = (text or "").lower()
+    found: set[str] = set()
+    for canonical, pattern in phrases:
+        match = re.search(rf"(?<![a-z])(?:{pattern})(?![a-z])", normalized)
+        if not match:
+            continue
+        found.add(canonical)
+        normalized = re.sub(
+            rf"(?<![a-z])(?:{pattern})(?![a-z])", f" {canonical} ", normalized
+        )
+    return found
+
+
+def _drug_terms(text: str) -> set[str]:
+    found: set[str] = set()
+    for token in re.findall(r"[a-z][a-z-]{2,}", (text or "").lower()):
+        for part in {token, *token.split("-")}:
+            candidate = part.rstrip("s") if part.endswith("s") else part
+            if candidate in DRUG_WORDS:
+                found.add(candidate)
+    return found
+
+
+def _duration_terms(text: str) -> set[float]:
+    found: set[float] = set()
+    for pattern in _DURATION_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            raw_unit = match.group(2).lower().rstrip("s")
+            hours = _DURATION_HOURS.get(raw_unit)
+            if hours is not None:
+                found.add(round(float(match.group(1)) * hours, 3))
+    return found
+
+
+def _threshold_terms(text: str) -> set[tuple[str, str]]:
+    found: set[tuple[str, str]] = set()
+    for match in _THRESHOLD_BEFORE.finditer(text or ""):
+        direction = _THRESHOLD_DIRECTION.get(
+            re.sub(r"\s+", " ", match.group(1).lower())
+        )
+        if direction:
+            found.add((direction, match.group(2)))
+    for match in _THRESHOLD_AFTER.finditer(text or ""):
+        direction = _THRESHOLD_DIRECTION.get(
+            re.sub(r"\s+", " ", match.group(2).lower())
+        )
+        if direction:
+            found.add((direction, match.group(1)))
+    return found
+
+
+def _composer_atom_audit(text: str, evidence: str) -> dict[str, dict[str, Any]]:
+    """Return counts and issues for each atom type in one composer sentence."""
+    # Citation markers ("C1", "S2") are not clinical quantities.
+    text = re.sub(r"\b[CS]\d+\b", " ", text or "")
+    evidence = re.sub(r"\b[CS]\d+\b", " ", evidence or "")
+    out: dict[str, dict[str, Any]] = {
+        name: {"checked": 0, "issues": []}
+        for name in (
+            "drugs",
+            "quantities",
+            "thresholds",
+            "routes",
+            "frequencies",
+            "durations",
+        )
+    }
+
+    drugs = _drug_terms(text)
+    supported_drugs = _drug_terms(evidence)
+    out["drugs"]["checked"] = len(drugs)
+    for drug in sorted(drugs - supported_drugs):
+        out["drugs"]["issues"].append(f"unsupported drug: {drug}")
+
+    number_issues = U.number_issues(text, evidence)
+    out["quantities"]["checked"] = len(re.findall(r"\d+(?:\.\d+)?", text))
+    out["quantities"]["issues"].extend(number_issues)
+
+    thresholds = _threshold_terms(text)
+    supported_thresholds = _threshold_terms(evidence)
+    out["thresholds"]["checked"] = len(thresholds)
+    for direction, number in sorted(thresholds - supported_thresholds):
+        out["thresholds"]["issues"].append(
+            f"unsupported threshold: {direction} {number}"
+        )
+
+    for name, phrases in (
+        ("routes", _ROUTE_PHRASES),
+        ("frequencies", _FREQUENCY_PHRASES),
+    ):
+        values = _canonical_terms(text, phrases)
+        supported = _canonical_terms(evidence, phrases)
+        out[name]["checked"] = len(values)
+        label = "route" if name == "routes" else "frequency"
+        for value in sorted(values - supported):
+            out[name]["issues"].append(f"unsupported {label}: {value}")
+
+    durations = _duration_terms(text)
+    supported_durations = _duration_terms(evidence)
+    out["durations"]["checked"] = len(durations)
+    for hours in sorted(durations - supported_durations):
+        out["durations"]["issues"].append(
+            f"unsupported duration: {hours:g} hours"
+        )
+    return out
+
+
+_COMPOSER_ATOM_CHECKS = (
+    "drugs",
+    "quantities",
+    "thresholds",
+    "routes",
+    "frequencies",
+    "durations",
+)
+_KEY_ANSWER_SECTIONS = ("bottomLine", "patientApplication", "rationale", "nextSteps")
+
+
+def _new_composer_checks() -> dict[str, dict[str, Any]]:
+    return {
+        name: {
+            "name": f"composer-{name}",
+            "status": "pass",
+            "checked": 0,
+            "detail": "none present",
+        }
+        for name in _COMPOSER_ATOM_CHECKS
+    }
+
+
+def _evidence_for_sentence(
+    sentence: str,
+    by_citation: dict[str, str],
+    all_evidence: str,
+    extra: str = "",
+) -> str:
+    cited = [
+        by_citation[citation]
+        for citation in _citations_in(sentence)
+        if citation in by_citation
+    ]
+    base = " ".join(cited) if cited else all_evidence
+    return f"{base} {extra}".strip()
+
+
+def _sanitize_composer_answer(
+    answer: dict,
+    verified: list[dict],
+    snapshot_text: str,
+) -> tuple[dict, list[dict], list[dict], list[str]]:
+    """Drop composer sentences with atoms unsupported by their cited evidence."""
+    by_citation = {
+        str(item["citation"]): f"{item.get('recommendation', '')} {item.get('quote', '')}"
+        for item in verified
+        if item.get("citation")
+    }
+    all_evidence = " ".join(by_citation.values())
+    atom_checks = _new_composer_checks()
+    dropped: list[dict] = []
+
+    def audit(sentence: str, *, allow_snapshot: bool) -> list[str]:
+        evidence = _evidence_for_sentence(
+            sentence,
+            by_citation,
+            all_evidence,
+            snapshot_text if allow_snapshot else "",
+        )
+        result = _composer_atom_audit(sentence, evidence)
+        issues: list[str] = []
+        for name in _COMPOSER_ATOM_CHECKS:
+            atom_checks[name]["checked"] += int(result[name]["checked"])
+            if result[name]["issues"]:
+                atom_checks[name]["status"] = "fail"
+                issues.extend(result[name]["issues"])
+        for name in _COMPOSER_ATOM_CHECKS:
+            if result[name]["issues"]:
+                existing = atom_checks[name]["detail"]
+                detail = "; ".join(result[name]["issues"])
+                atom_checks[name]["detail"] = (
+                    detail if existing == "none present" else f"{existing}; {detail}"
+                )
+        return list(dict.fromkeys(issues))
+
+    def clean_text(text: object, section: str, *, allow_snapshot: bool = False) -> str:
+        kept: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", str(text or "").strip()):
+            if not sentence.strip():
+                continue
+            issues = audit(sentence, allow_snapshot=allow_snapshot)
+            if issues:
+                dropped.append(
+                    {"section": section, "sentence": sentence, "issues": issues}
+                )
+            else:
+                kept.append(sentence)
+        return " ".join(kept).strip()
+
+    answer["bottomLine"] = clean_text(answer.get("bottomLine"), "bottomLine")
+    answer["patientApplication"] = clean_text(
+        answer.get("patientApplication"), "patientApplication", allow_snapshot=True
+    )
+    rationale: list[dict] = []
+    for item in answer.get("rationale") or []:
+        text = clean_text(item.get("text"), "rationale")
+        if text:
+            rationale.append({**item, "text": text})
+    answer["rationale"] = rationale
+    for key in ("uncertainty", "missingData", "nextSteps"):
+        answer[key] = [
+            kept
+            for value in answer.get(key) or []
+            if (kept := clean_text(value, key))
+        ]
+
+    for _name, check in atom_checks.items():
+        if check["status"] == "pass":
+            check["detail"] = (
+                f"{check['checked']} atom(s) checked; all supported"
+                if check["checked"]
+                else "none present"
+            )
+
+    empty_sections = [
+        key
+        for key in _KEY_ANSWER_SECTIONS
+        if not answer.get(key)
+        or (isinstance(answer.get(key), str) and not str(answer[key]).strip())
+    ]
+    return answer, list(atom_checks.values()), dropped, empty_sections
+
+
+def _answer_check_records(
+    answer: dict,
+    verified: list[dict],
+    snapshot,
+    composer_checks: list[dict] | None = None,
+) -> list[dict[str, Any]]:
+    """Always return a non-empty, explicit record of what was checked."""
+    checks: list[dict[str, Any]] = [
+        {
+            "name": "verified-evidence",
+            "status": "pass" if verified else "skipped",
+            "checked": len(verified),
+            "detail": (
+                f"{len(verified)} code-verified item(s) used as the clinical source"
+                if verified
+                else "no code-verified item was available"
+            ),
+        }
+    ]
+    if composer_checks:
+        checks.extend(composer_checks)
+    else:
+        checks.append(
+            {
+                "name": "deterministic-answer",
+                "status": "pass",
+                "checked": len(verified),
+                "detail": "composer prose was not used; verified items were rendered directly",
+            }
+        )
+    consistency = _answer_checks(answer, verified, snapshot)
+    checks.append(
+        {
+            "name": "answer-consistency",
+            "status": "fail" if consistency else "pass",
+            "checked": 1,
+            "detail": (
+                "; ".join(consistency)
+                if consistency
+                else "no case-specific or rationale inconsistency found"
+            ),
+        }
+    )
+    return checks
+
+
 
 
 def _medications_from_verified(verified: list[dict]) -> list[dict]:
@@ -1949,6 +2338,18 @@ def _empiric_items(
         ]
         if not citations:
             continue
+        cited_evidence = " ".join(
+            f"{entry.get('recommendation', '')} {entry.get('quote', '')}"
+            for entry in verified or []
+            if str(entry.get("citation")) in citations
+        )
+        if any(
+            result["issues"]
+            for result in _composer_atom_audit(
+                text, cited_evidence or evidence
+            ).values()
+        ):
+            continue
         if EMPIRIC_NEGATION.search(text):
             continue
         text_tokens = {
@@ -2023,6 +2424,9 @@ def _deterministic_answer(
     case_mode: bool,
     lab_interpretations=None,
     patient_context: str | None = None,
+    check_records: list[dict] | None = None,
+    degraded: bool = False,
+    degraded_warning: str | None = None,
 ) -> dict:
     verified = _verified_payload(problems)
     messages = [_status_message(problem) for problem in problems if _status_message(problem)]
@@ -2049,6 +2453,8 @@ def _deterministic_answer(
     uncertainty = [message for message in messages if message]
     if any(problem.get("status") == "partial" for problem in problems):
         uncertainty.append("The evidence set is incomplete; read the missing facets before acting.")
+    if degraded_warning and degraded_warning not in uncertainty:
+        uncertainty.append(degraded_warning)
     for lab in lab_interpretations or []:
         if lab.critical:
             uncertainty.append(
@@ -2070,7 +2476,7 @@ def _deterministic_answer(
         if snapshot and snapshot.patients
         else (patient_context or "No structured case context was confirmed.")[:1200]
     )
-    answer = {
+    answer: dict[str, Any] = {
         "bottomLine": bottom,
         "patientApplication": patient_application,
         "rationale": rationale,
@@ -2093,14 +2499,57 @@ def _deterministic_answer(
         "meta": {},
     }
     answer = _dedupe_answer(_clean_answer(answer))
-    answer["checks"] = _answer_checks(answer, verified, snapshot)
+    answer["checks"] = _answer_check_records(answer, verified, snapshot, check_records)
+    if degraded:
+        answer["degraded"] = True
+        answer["degradedWarning"] = degraded_warning
     return {
         "answer": answer,
         "summary": answer["bottomLine"],
         "summary_citations": answer["citations"],
         "summary_source": source,
         "summary_meta": {},
+        "degraded": degraded,
+        "degradedWarning": degraded_warning,
     }
+
+
+async def _degraded_composer_answer(
+    problems,
+    snapshot,
+    backend,
+    prompts,
+    *,
+    case_mode: bool,
+    lab_interpretations=None,
+    patient_context: str | None = None,
+    check_records: list[dict] | None = None,
+    warning: str,
+) -> dict:
+    fields = _deterministic_answer(
+        problems,
+        snapshot,
+        case_mode=case_mode,
+        lab_interpretations=lab_interpretations,
+        patient_context=patient_context,
+        check_records=check_records,
+        degraded=True,
+        degraded_warning=warning,
+    )
+    summary = await summarize_verified(
+        problems, backend, prompts, use_llm=False
+    )
+    fields.update(
+        {
+            "summary": summary["summary"],
+            "summary_citations": summary["summary_citations"],
+            "summary_source": summary["summary_source"],
+            "summary_meta": summary["summary_meta"],
+            "degraded": True,
+            "degradedWarning": warning,
+        }
+    )
+    return fields
 
 
 async def compose_answer(
@@ -2197,6 +2646,40 @@ async def compose_answer(
             "source": "llm",
             "meta": meta,
         }
+        (
+            answer,
+            composer_checks,
+            dropped,
+            empty_sections,
+        ) = _sanitize_composer_answer(answer, verified, snapshot_text)
+        if dropped or empty_sections:
+            if dropped:
+                sections = ", ".join(
+                    sorted({str(item["section"]) for item in dropped})
+                )
+                reason = (
+                    f"{len(dropped)} composer sentence(s) contained claims not "
+                    "supported by the verified evidence"
+                )
+                if sections:
+                    reason += f" (sections: {sections})"
+            else:
+                reason = "key answer sections were empty after verification"
+            warning = (
+                "The composed answer was replaced with a deterministic summary "
+                f"because {reason}."
+            )
+            return await _degraded_composer_answer(
+                problems,
+                snapshot,
+                backend,
+                prompts,
+                case_mode=case_mode,
+                lab_interpretations=lab_interpretations,
+                patient_context=patient_context,
+                check_records=composer_checks,
+                warning=warning,
+            )
         extra_numbers = _answer_numbers(answer) - known_numbers
         if extra_numbers:
             # Drop the offending sentences instead of discarding the whole
@@ -2232,13 +2715,16 @@ async def compose_answer(
             raise ValueError(f"answer contains numbers not in evidence: {sorted(extra_numbers)}")
         answer["conflicts"] = detect_conflicts(problems)
         answer = _dedupe_answer(_clean_answer(answer))
-        answer["checks"] = _answer_checks(answer, verified, snapshot)
+        answer["checks"] = _answer_check_records(
+            answer, verified, snapshot, composer_checks
+        )
         return {
             "answer": answer,
             "summary": answer["bottomLine"],
             "summary_citations": sorted(used & known_ids),
             "summary_source": "llm",
             "summary_meta": meta,
+            "degraded": False,
         }
     except Exception as exc:
         log.warning(
@@ -2256,7 +2742,7 @@ async def compose_answer(
         )
 
 
-async def summarize_verified(problems, backend, prompts=None):
+async def summarize_verified(problems, backend, prompts=None, *, use_llm: bool = True):
     """Summarize only code-verified items; never summarize raw retrieval."""
     verified = []
     for problem in problems:
@@ -2298,6 +2784,10 @@ async def summarize_verified(problems, backend, prompts=None):
         for item in verified
         if item.get("citation")
     }
+    if not use_llm:
+        return _verified_summary(
+            verified, not_covered, source="deterministic", meta={}
+        )
     prompt = (prompts or {}).get("summary") or SUMMARY_PROMPT
     meta: dict = {}
     try:
@@ -2349,26 +2839,36 @@ async def summarize_verified(problems, backend, prompts=None):
             finish_reason=meta.get("finish_reason"),
             reasoning_tokens=meta.get("reasoning_tokens"),
         )
-        parts = [
-            f"{item['recommendation']}"
-            + (f" [{item['citation']}]" if item.get("citation") else "")
-            for item in verified[:3]
-        ]
-        summary = "Verified recommendations: " + " ".join(parts)
-        if not_covered:
-            summary += " Not covered: " + "; ".join(not_covered) + "."
-        return {
-            "summary": summary,
-            "summary_citations": sorted(
-                {
-                    str(item["citation"])
-                    for item in verified[:3]
-                    if item.get("citation")
-                }
-            ),
-            "summary_source": "fallback",
-            "summary_meta": meta,
-        }
+        return _verified_summary(verified, not_covered, source="fallback", meta=meta)
+
+
+def _verified_summary(
+    verified: list[dict],
+    not_covered: list[str],
+    *,
+    source: str,
+    meta: dict,
+) -> dict:
+    parts = [
+        f"{item['recommendation']}"
+        + (f" [{item['citation']}]" if item.get("citation") else "")
+        for item in verified[:3]
+    ]
+    summary = "Verified recommendations: " + " ".join(parts)
+    if not_covered:
+        summary += " Not covered: " + "; ".join(not_covered) + "."
+    return {
+        "summary": summary,
+        "summary_citations": sorted(
+            {
+                str(item["citation"])
+                for item in verified[:3]
+                if item.get("citation")
+            }
+        ),
+        "summary_source": source,
+        "summary_meta": meta,
+    }
 
 
 # ---------- whole request ----------
@@ -2746,7 +3246,19 @@ async def analyze(
             "Ordering and scores are provisional; verify the cited passages before acting."
         )
     for check in (answer_fields.get("answer") or {}).get("checks") or []:
-        warnings.append("Answer check: " + check)
+        if isinstance(check, dict):
+            if check.get("status") == "fail":
+                warnings.append(
+                    "Answer check failed ("
+                    + str(check.get("name"))
+                    + "): "
+                    + str(check.get("detail"))
+                )
+        else:
+            warnings.append("Answer check: " + str(check))
+    degraded_warning = answer_fields.get("degradedWarning")
+    if degraded_warning and degraded_warning not in warnings:
+        warnings.append(str(degraded_warning))
     for problem in problems:
         message = _status_message(problem)
         if message and message not in warnings:
@@ -2785,6 +3297,9 @@ async def analyze(
             for facet in problem.get("missingFacets") or []
         ],
     }
+    answer_fields["degraded"] = bool(
+        rerank_failed or answer_fields.get("degraded")
+    )
     return {
         "plan_source": plan_source,
         "plan": plan,
