@@ -502,21 +502,54 @@ def scope_issues(rec, quote):
     return out
 
 
-def verify_item(item, sources):
+def verify_item_checks(item, sources) -> dict[str, list[str]]:
+    """Run the deterministic verifier and return the result of each check.
+
+    The map is always populated in a fixed order so callers can record what was
+    checked even when every check passed. Empty lists mean the check passed.
+    """
     src = sources.get(item["tag"])
-    if not src: return ["cited source is not among the retrieved sources"]
-    text, issues = _norm(src["text"]), []
+    if not src:
+        return {
+            "source": ["cited source is not among the retrieved sources"],
+            "quote": [],
+            "numbers": [],
+            "support": [],
+            "strength": [],
+            "scope": [],
+        }
+    text = _norm(src["text"])
     frags = [f for f in re.split(r"\.\.\.|…", item["quote"]) if _norm(f)]
-    if not frags or any(_norm(f) not in text for f in frags): issues.append("quote not found in the cited source")
-    issues += U.number_issues(item["rec"], src["text"])
-    if support_ratio(item["rec"], src["text"]) < 0.5: issues.append("recommendation wording is not supported by the source text")
+    quote_issues = []
+    if not frags or any(_norm(f) not in text for f in frags):
+        quote_issues.append("quote not found in the cited source")
+    support_issues = []
+    if support_ratio(item["rec"], src["text"]) < 0.5:
+        support_issues.append("recommendation wording is not supported by the source text")
+    strength_issues = []
     if STRONG.search(item["rec"]) and SOFT.search(src["strength"] + " " + item["quote"]):
-        issues.append("wording is stronger than the source")
-    issues += scope_issues(item["rec"], item["quote"])
-    deduped = []
-    for issue in issues:
-        if issue not in deduped: deduped.append(issue)
+        strength_issues.append("wording is stronger than the source")
+    return {
+        "source": [],
+        "quote": quote_issues,
+        "numbers": U.number_issues(item["rec"], src["text"]),
+        "support": support_issues,
+        "strength": strength_issues,
+        "scope": scope_issues(item["rec"], item["quote"]),
+    }
+
+
+def _flatten_checks(checks: dict[str, list[str]]) -> list[str]:
+    deduped: list[str] = []
+    for issues in checks.values():
+        for issue in issues:
+            if issue not in deduped:
+                deduped.append(issue)
     return deduped
+
+
+def verify_item(item, sources):
+    return _flatten_checks(verify_item_checks(item, sources))
 
 
 def _best_span(quote, text):
@@ -543,6 +576,57 @@ def repair_item(item, sources, threshold=0.88):
     if best and best[0][0] >= threshold and best[0][1]:
         return item | {"tag": best[1]["id"], "quote": best[0][1], "repaired": "quote corrected to the source text"}
     return item
+
+
+def _checked_entry(
+    item: dict,
+    sources: dict,
+    stems: set[str],
+    snapshot,
+    *,
+    recommendation: str | None = None,
+    condition_stems: set[str] | None = None,
+) -> tuple[dict, list[str]]:
+    """Build an answer entry only after recording every deterministic check."""
+    item = repair_item(item, sources)
+    checks = verify_item_checks(item, sources)
+    src = sources.get(item["tag"])
+    checks["topic"] = []
+    if src and not on_topic(stems, src["text"] + " " + src["section"]):
+        checks["topic"].append("source does not mention the question topic")
+    conditional = _conditional_applicability(item, snapshot)
+    checks["conditional"] = [conditional] if conditional else []
+    if condition_stems:
+        checks["condition"] = []
+        if src and not on_topic(
+            condition_stems, src["text"] + " " + src["section"]
+        ):
+            checks["condition"].append(
+                "source does not mention the condition the question asks about"
+            )
+    issues = _flatten_checks(checks)
+    wording = recommendation if recommendation is not None else (
+        item["quote"].strip() or item["rec"]
+    )
+    entry: dict = {
+        "recommendation": wording,
+        "quote": item["quote"],
+        "checks": checks,
+    }
+    if item.get("repaired"):
+        entry["repaired"] = item["repaired"]
+    if item["tag"] in sources:
+        entry["citation"] = _cite(sources[item["tag"]])
+    return entry, issues
+
+
+def _record_entry(res: dict, entry: dict, issues: list[str]) -> None:
+    if issues:
+        rejected = entry | {"issues": issues}
+        if rejected not in res["unverified"]:
+            res["unverified"].append(rejected)
+    elif entry not in res["items"]:
+        res["items"].append(entry)
 
 
 # ---------- planning ----------
@@ -1315,25 +1399,8 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     stems = p.get("topic") if "topic" in p else topic_stems(p["title"])
     items = parse_items(out)
     for it in items:
-        it = repair_item(it, sources)
-        issues = verify_item(it, sources)
-        src_ = sources.get(it["tag"])
-        if src_ and not on_topic(stems, src_["text"] + " " + src_["section"]):
-            issues.append("source does not mention the question topic")
-        conditional = _conditional_applicability(it, snapshot)
-        if conditional:
-            issues.append(conditional)
-        # Draft from the verified source sentence. The model's rewritten line can
-        # carry the case condition into the guideline wording; the quote cannot.
-        wording = it["quote"].strip() or it["rec"]
-        entry = {"recommendation": wording, "quote": it["quote"]} | (
-            {"repaired": it["repaired"]} if it.get("repaired") else {}
-        )
-        if it["tag"] in sources:
-            entry["citation"] = _cite(sources[it["tag"]])
-        (res["unverified"] if issues else res["items"]).append(
-            entry | ({"issues": issues} if issues else {})
-        )
+        entry, issues = _checked_entry(it, sources, stems, snapshot)
+        _record_entry(res, entry, issues)
     if res["items"]:
         res["status"] = "partial" if res["missingFacets"] else "ok"
         res["notCoveredReason"] = (
@@ -1382,21 +1449,10 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
                 600 + 80 * k,
             )
             for it in parse_items(out):
-                it = repair_item(it, sources)
-                issues = verify_item(it, sources)
-                src_ = sources.get(it["tag"])
-                if src_ and not on_topic(stems, src_["text"] + " " + src_["section"]):
-                    issues.append("source does not mention the question topic")
-                conditional = _conditional_applicability(it, snapshot)
-                if conditional:
-                    issues.append(conditional)
-                if issues:
-                    continue
-                entry = {"recommendation": it["rec"], "quote": it["quote"]}
-                if it["tag"] in sources:
-                    entry["citation"] = _cite(sources[it["tag"]])
-                if entry not in res["items"]:
-                    res["items"].append(entry)
+                entry, issues = _checked_entry(
+                    it, sources, stems, snapshot, recommendation=it["rec"]
+                )
+                _record_entry(res, entry, issues)
             if res["items"]:
                 res["status"] = "partial" if res["missingFacets"] else "ok"
                 res["notCoveredReason"] = (
@@ -1406,6 +1462,9 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
             log.warning("targeted_extraction_failed", problem=p["title"], error=str(exc))
 
     if missing_terms:
+        condition_stems = topic_stems(p["title"], whole=True)
+        for term in expected_terms:
+            condition_stems -= _stems(term)
         candidates = []
         for source in sources.values():
             for sentence in re.split(r"(?<=[.!?])\s+", source["text"]):
@@ -1430,14 +1489,22 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
                 r"^(?:Recommendations for[^\n]*\n)+", "", display, flags=re.I
             )
             display = re.sub(r"\s+", " ", display).strip()
-            entry = {
-                "recommendation": display or quote,
+            item = {
+                "tag": source["id"],
+                "rec": display or quote,
                 "quote": quote,
-                "citation": _cite(source),
             }
-            if entry not in res["items"]:
-                res["items"].append(entry)
-            break
+            entry, issues = _checked_entry(
+                item,
+                sources,
+                stems,
+                snapshot,
+                recommendation=display or quote,
+                condition_stems=condition_stems,
+            )
+            _record_entry(res, entry, issues)
+            if not issues:
+                break
         if res["items"]:
             res["status"] = "partial" if res["missingFacets"] else "ok"
             res["notCoveredReason"] = (
