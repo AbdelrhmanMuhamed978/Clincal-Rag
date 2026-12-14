@@ -39,6 +39,11 @@ MAX_ITEMS = 30
 MAX_QUOTE_CHARS = 1200
 
 
+def count_items(problems: list[dict]) -> int:
+    """Count every verifier-admitted item, including items beyond the gate cap."""
+    return sum(len(problem.get("items") or []) for problem in problems)
+
+
 def _gate_items(problems: list[dict]) -> list[tuple[str, dict, dict]]:
     items: list[tuple[str, dict, dict]] = []
     for problem_index, problem in enumerate(problems):
@@ -109,10 +114,27 @@ def apply_decisions(problems: list[dict], decisions: list) -> list[dict]:
 
 async def run_semantic_gate(problems: list[dict], backend) -> dict:
     settings = get_settings()
-    result: dict = {"enabled": bool(settings.semantic_gate_enabled), "checked": 0, "rejected": 0}
+    total = count_items(problems)
+    result: dict = {
+        "enabled": bool(settings.semantic_gate_enabled),
+        "checked": 0,
+        "rejected": 0,
+        "total": total,
+        "skipped": total,
+    }
     if not settings.semantic_gate_enabled:
         return result
     gate_items = _gate_items(problems)
+    result["skipped"] = total - len(gate_items)
+    if result["skipped"]:
+        # The judge sees at most MAX_ITEMS. The caller turns this count into a
+        # visible degraded warning; never let the overflow vanish silently.
+        log.warning(
+            "semantic_gate_item_cap",
+            total=total,
+            checked=len(gate_items),
+            skipped=result["skipped"],
+        )
     if not gate_items:
         return result
     payload = [
@@ -153,3 +175,11 @@ async def run_semantic_gate(problems: list[dict], backend) -> dict:
     )
     result.update(checked=len(gate_items), rejected=len(rejected))
     return result
+
+
+def not_applied_warning(result: dict) -> str | None:
+    """Visible warning for items the semantic gate did not review."""
+    skipped = int(result.get("skipped") or 0)
+    if skipped <= 0:
+        return None
+    return f"semantic check not applied to {skipped} items"

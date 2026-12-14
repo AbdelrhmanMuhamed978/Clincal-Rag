@@ -3254,10 +3254,20 @@ async def analyze(
         )
     )
     reconcile(problems, fx)
+    gate_total = SG.count_items(problems)
     try:
-        await SG.run_semantic_gate(problems, backend)
+        gate_result = await SG.run_semantic_gate(problems, backend)
     except Exception as exc:
-        log.warning("semantic_gate_failed", error=str(exc))
+        log.warning("semantic_gate_failed", error=str(exc), unchecked=gate_total)
+        gate_result = {
+            "enabled": True,
+            "checked": 0,
+            "rejected": 0,
+            "total": gate_total,
+            "skipped": gate_total,
+            "error": True,
+        }
+    semantic_gate_degraded = bool(gate_result.get("skipped"))
     citations = assign_run_citations(problems)
     lookup_mode = _lookup_question(text, case_mode)
     if compose and not lookup_mode:
@@ -3297,6 +3307,9 @@ async def analyze(
             "The reranker is unavailable, so passages were ranked by reciprocal-rank fusion. "
             "Ordering and scores are provisional; verify the cited passages before acting."
         )
+    gate_warning = SG.not_applied_warning(gate_result)
+    if gate_warning:
+        warnings.append(gate_warning)
     for check in (answer_fields.get("answer") or {}).get("checks") or []:
         if isinstance(check, dict):
             if check.get("status") == "fail":
@@ -3350,14 +3363,14 @@ async def analyze(
         ],
     }
     answer_fields["degraded"] = bool(
-        rerank_failed or answer_fields.get("degraded")
+        rerank_failed or semantic_gate_degraded or answer_fields.get("degraded")
     )
     return {
         "plan_source": plan_source,
         "plan": plan,
         "plan_debug": plan_debug,
         "facts": fx,
-        "degraded": rerank_failed,
+        "degraded": bool(rerank_failed or semantic_gate_degraded),
         "rerankFailed": rerank_failed,
         "answerMode": "lookup" if lookup_mode else "composed",
         "caseSnapshot": snapshot.model_dump() if snapshot else None,

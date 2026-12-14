@@ -372,6 +372,8 @@ Audited: document upload/update/delete/plan, chunk-qa fix, document parse/chunk/
 
 **Repro idea:** fake the gate backend to raise; call `analyze`; confirm the answer is produced with no gate applied. Or build 31 problems with one item each and confirm the 31st is not in the gate payload.
 
+**Phase 1A fix:** `semantic_gate.run_semantic_gate` reports `total`/`skipped`, and `pipeline.analyze` converts any gate exception, timeout, or capped items into `degraded=True` plus the visible warning `semantic check not applied to N items`. Covered by `test_semantic_gate_degradation.py`.
+
 #### P2-4 — `VERIFIER_LOCKED` and `MIN_QUOTE_MATCH` are dead switches
 
 `Settings.verifier_locked` (config.py:134) and `Settings.min_quote_match` (135) are never read by runtime code. `default_config` hardcodes `"verifierLocked": True` (workspaces.py:52) and copies `minQuoteMatch` (50), but no code reads the `safety` block. `repair_item` hardcodes `threshold=0.88` (535) and is called without a threshold (1318, 1385).

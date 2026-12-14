@@ -87,7 +87,13 @@ def test_semantic_gate_disabled_does_not_call_the_model(monkeypatch):
         lambda: SimpleNamespace(semantic_gate_enabled=False),
     )
     result = asyncio.run(semantic_gate.run_semantic_gate([], Backend()))
-    assert result == {"enabled": False, "checked": 0, "rejected": 0}
+    assert result == {
+        "enabled": False,
+        "checked": 0,
+        "rejected": 0,
+        "total": 0,
+        "skipped": 0,
+    }
 
 
 def test_inference_mode_on_prem_blocks_external_provider(monkeypatch):

@@ -133,9 +133,10 @@ verdicts, not aspirations.
 1. The LLM drafts; deterministic code admits. **PARTIAL** — the main answer
    path calls the verifier, but the targeted induction/empiric fallback appends
    source sentences without `verify_item` (P0-4).
-2. The semantic gate may only reject an already-verified item. **ENFORCED, but
-   fail-open** — it can never admit, yet gate errors/timeouts skip the check and
-   it examines at most 30 items (P2-3).
+2. The semantic gate may only reject an already-verified item. **ENFORCED for
+   visibility** — it can never admit; errors, timeouts, and items beyond the
+   30-item cap mark the answer degraded and add `semantic check not applied to N
+   items`. Judge accuracy is Phase 2 work.
 3. Chunk text is always verbatim; chunk boundaries may change, text may not.
    **ENFORCED.**
 4. Every admitted recommendation carries a verbatim quote and a run-scoped

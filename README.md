@@ -425,8 +425,10 @@ This is the intended design. The Phase 0.6 read-only audit marked most of these
     cannot be disabled, but not every answer path invokes it (P0-4).
 11. A semantic (NLI/LLM) second gate may reject items the code verifier accepted;
     it can never admit an item the code rejected. Both decisions are logged
-    (`verifier_decisions`, `semantic_gate_decisions`). **PARTIAL** — the gate is
-    fail-open and capped at 30 items (P2-3).
+    (`verifier_decisions`, `semantic_gate_decisions`). **ENFORCED for
+    visibility** — gate errors, timeouts, and items beyond the 30-item cap set
+    `degraded` and add `semantic check not applied to N items`; judge accuracy
+    is not yet validated (Phase 2).
 12. Empiric therapy may only come from a `local_policy` document; it is labeled
     “Local protocol, not guideline evidence” and never presented as guideline
     evidence. **PARTIAL** — item selection is not semantic, so unrelated policy
