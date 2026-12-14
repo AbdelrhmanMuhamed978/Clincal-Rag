@@ -125,14 +125,14 @@ python scripts/dev_fake_inference.py
 
 ## Safety invariants
 
-These are the intended invariants. The Phase 0.6 read-only audit
-([`docs/safety-audit.md`](docs/safety-audit.md)) found that several are only
-partially enforced on reachable paths. Status labels below are the audit
-verdicts, not aspirations.
+These are the intended invariants. Status labels below reflect Phase 1A; the
+Phase 0.6 read-only audit ([`docs/safety-audit.md`](docs/safety-audit.md))
+records the pre-fix verdicts, and §1.1 of that document is the current
+finding-by-finding status.
 
-1. The LLM drafts; deterministic code admits. **PARTIAL** — the main answer
-   path calls the verifier, but the targeted induction/empiric fallback appends
-   source sentences without `verify_item` (P0-4).
+1. The LLM drafts; deterministic code admits. **ENFORCED** — the main answer path
+   and the targeted induction/empiric fallback both call the verifier; a failed
+   fallback becomes “not covered” (P0-4 fixed).
 2. The semantic gate may only reject an already-verified item. **ENFORCED for
    visibility** — it can never admit; errors, timeouts, and items beyond the
    30-item cap mark the answer degraded and add `semantic check not applied to N
@@ -140,33 +140,43 @@ verdicts, not aspirations.
 3. Chunk text is always verbatim; chunk boundaries may change, text may not.
    **ENFORCED.**
 4. Every admitted recommendation carries a verbatim quote and a run-scoped
-   citation. **PARTIAL** — ellipsis-composite quotes pass, and fallback items
-   bypass verification (P0-1, P0-4).
+   citation. **ENFORCED** — ellipsis-composite quotes are rejected by default
+   (P0-1) and fallback items are verified (P0-4).
 5. “Not covered” is a valid, first-class outcome. **ENFORCED.**
 6. Mutating assistant tools create proposals; a human approves them. **Not
    covered by the Phase 0.6 audit.**
 7. PHI is redacted at one outbound boundary when enabled; the database remains
-   PHI-bearing. **PARTIAL** — embedding, rerank, LLM, and web-search payloads
-   are redacted and assistant mode is off by default, but raw messages/facts
-   remain in MongoDB and nested log fields are not scrubbed (I10 residual).
+   PHI-bearing. **ENFORCED at egress, PARTIAL at rest** — embedding, rerank, LLM
+   and web-search payloads are redacted and assistant mode is off by default,
+   but raw messages/facts remain in MongoDB and nested log fields are not
+   scrubbed (I10 residual).
 8. `INFERENCE_MODE=on_prem` blocks external generation providers server-side.
    **ENFORCED.**
 
 ## Known gaps
 
-The Phase 0.6 audit found these open at the time of writing:
+Phase 1A closed fallback verification (P0-4), composer sanitization (P0-5),
+ellipsis stitching (P0-1), quote-match floors/settings (P2-4), outbound PHI
+egress (P1-1), tenant scoping (P1-2), audit coverage and the retention purge
+summary (P1-3), and semantic-gate visibility (P2-3). Remaining:
 
-- **P0 (unverified or wrong clinical text can appear verified):** fallback
-  bypass, composer prose without entailment checks, 50% support threshold with
-  no per-item drug/route/frequency/duration/population checks, ellipsis-composite
-  quotes, narrow scope/negation/condition lexicon, and strength escalation.
-- **P1 (privacy/tenant/audit):** assistant raw message/memory storage and nested
-  log fields (outbound egress is redacted), 21 repository/worker queries without
-  `workspaceId`, incomplete audit coverage, and retention purging audit events
-  without a purge event.
-- **P2 (quality/defense-in-depth):** `MIN_QUOTE_MATCH` and `VERIFIER_LOCKED` are
-  unused, the semantic gate is fail-open and capped at 30 items, and citation
-  assignment is not claim-level.
+- **Verifier accuracy (Phase 2, strict xfail):** 50% support with missing
+  drug/route/frequency/duration/population checks (P0-2), narrow
+  scope/negation/condition lexicon (P0-3), strength escalation (P0-6).
+- **Accuracy/quality:** non-claim-level citation assignment (P2-1), narrow
+  non-blocking answer-consistency checks (P2-2), unrelated empiric text
+  selection (P2-5), supersession via `indexStatus` (P2-6), assistant general
+  fallback advice (P2-7), manual chunk merge boilerplate (P2-8).
+- **Privacy residual:** outbound calls are redacted, but raw conversation
+  titles/messages, memory facts, run `inputText`, proposal payloads and audit
+  details remain in MongoDB, and nested log fields are not scrubbed (I10
+  residual).
+- **Audit residual:** application writes are helper-only and the retention
+  summary is protected, but `audit_events` is still mutable by an operator with
+  database credentials (P1-3 residual).
+- **Test debt:** retrieval query construction is not directly tested (I7);
+  contract-path, index-retry, lifecycle-query and duplicate verifier tests
+  remain weak (P3-4).
 
 See [`docs/safety-audit.md`](docs/safety-audit.md) for findings, synthetic repro
 evidence, inventories, and the status after Phase 1A.

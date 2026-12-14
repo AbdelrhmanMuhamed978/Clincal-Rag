@@ -3,15 +3,17 @@
 > **Research prototype. Not validated. Do not use with patient data or for clinical decisions.**
 
 A local-first, configurable clinical guideline assistant. The intended design is
-**code-verified citations**; the Phase 0.6 audit found reachable paths where that
-guarantee does not hold yet (see [Known gaps](#known-gaps)).
+**code-verified citations**. Phase 1A closed the structural bypasses the Phase
+0.6 audit found, but verifier coverage is still incomplete (P0-2/P0-3/P0-6), so
+do not assume every displayed statement is clinically correct yet (see
+[Known gaps](#known-gaps)).
 
-The LLM plans and drafts. Deterministic Python is meant to be the only admission
-path: it checks each recommendation against a verbatim quote from a retrieved
-source before it is shown. Where that gate runs, unsupported statements are
-rejected and problems with no verified answer are reported as **not covered**.
-The audit documents where the gate is bypassed or weakened; do not assume every
-displayed statement has passed it.
+The LLM plans and drafts. Deterministic Python is the only admission path: it
+checks each recommendation against a verbatim quote from a retrieved source
+before it is shown. Fallback and composer text now go through the same checks;
+unsupported statements are rejected and problems with no verified answer are
+reported as **not covered**. The verifier's atom, scope and strength checks are
+still incomplete, so passing the gate is not proof of clinical correctness.
 
 ---
 
@@ -342,12 +344,16 @@ Current backend suite covers:
 - deterministic facts, derived scores, flags, drug normalisation
 - rule evaluation from the database-shaped rule list
 - verifier: fabricated quotes, altered numbers, and selected scope/strength
-  cases; the audit lists 15 scope/condition misses and other synthetic repros
-  the current suite does not catch
+  cases; the P0-2/P0-3/P0-6 synthetic misses are pinned as strict xfails for
+  Phase 2
 - deterministic chunking: verbatim slices, page boundaries, no cross-page merges
 - password hashing, JWT round-trip, tampered token rejection
-- role enforcement helpers; there is no repository-level tenant-isolation test
-  yet (P1-2)
+- tenant scoping: required `workspace_id`, filter coverage, worker payload
+  assertion, AST guard, and cross-tenant route tests for documents, chunks,
+  runs, conversations and proposals
+- fallback verification, composer sanitization, ellipsis policy, safety
+  settings/floors, PHI egress redaction, audit coverage, protected retention
+  summary, and semantic-gate degradation
 - OpenAPI contract paths
 
 Integration tests against Atlas Local and Playwright E2E are the next layer; Docker is required for those.
@@ -390,39 +396,48 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 
 ## Safety model
 
-This is the intended design. The Phase 0.6 read-only audit marked most of these
-`PARTIAL`; status labels below are its verdicts. See
-[`docs/safety-audit.md`](docs/safety-audit.md) and [Known gaps](#known-gaps).
+This is the intended design. Status labels below reflect Phase 1A: the
+structural bypasses are fixed, while verifier-accuracy gaps remain pinned as
+strict xfails for Phase 2. See
+[`docs/safety-audit.md`](docs/safety-audit.md) (§1.1 is the post-Phase 1A
+status) and [Known gaps](#known-gaps).
 
-1. Every recommendation must cite a retrieved source. **PARTIAL** — the targeted
-   induction/empiric fallback can append source sentences without verification
-   (P0-4).
+1. Every recommendation must cite a retrieved source. **ENFORCED** — targeted
+   induction/empiric fallback candidates now go through the same verifier;
+   rejected candidates are shown as unverified and a failed fallback becomes
+   “not covered” (P0-4 fixed).
 2. The quote must be a normalised verbatim substring of the cited source.
-   **PARTIAL** — ellipsis-composite quotes pass (P0-1).
+   **ENFORCED** — ellipsis-composite quotes are rejected by default; the opt-in
+   path admits only a recommendation that is itself a contiguous source quote
+   (P0-1 fixed).
 3. Every number in the recommendation must appear in the source, or be an exact
    unit conversion of a source number (`2 g` ↔ `2000 mg`). Cross-dimension
-   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches. **PARTIAL** —
-   numbers are checked, but drug, route, frequency, duration and population
-   atoms are not checked per item, and support may be as low as 50% (P0-2).
+   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches. **PARTIAL —
+   XFAIL-TRACKED** — numbers are checked, but drug, route, frequency, duration
+   and population atoms are not checked per item, and support may be as low as
+   50% (P0-2).
 4. Wording must not be stronger than the source (`suggest` cannot become
-   `must`). **PARTIAL** — the vocabulary misses `suggest` → `recommended` and
-   `should` → `must` (P0-6).
+   `must`). **XFAIL-TRACKED** — the vocabulary misses `suggest` → `recommended`
+   and `should` → `must` (P0-6).
 5. Negations, populations, qualifiers and conditions must not be dropped or
    flipped (including pediatric-only quotes reused for adults and vice versa).
-   **PARTIAL** — only a fixed lexicon is checked; the audit records 15 synthetic
-   misses (P0-3).
+   **XFAIL-TRACKED** — only a fixed lexicon is checked; the audit records 15
+   synthetic misses (P0-3).
 6. Citation label, section, page, strength and draft status come from source
    metadata, never from the LLM. **ENFORCED.**
 7. Rejected statements are shown separately; problems with no verified statement
-   become “not covered”. **PARTIAL** — composer prose and fallback items are not
-   entailment-checked before display (P0-4, P0-5).
+   become “not covered”. **ENFORCED** — composer prose is checked against
+   verified evidence; unsupported sentences are dropped and the prose is
+   replaced by a deterministic degraded summary, and fallback items are no
+   longer admitted without verification (P0-4, P0-5 fixed).
 8. Draft guidelines are excluded by default and marked DRAFT when explicitly
    included. **ENFORCED, NOT TESTED** at the query-construction level (I7).
 9. Superseded guideline versions are excluded from retrieval and cannot be
    indexed. **PARTIAL** — exclusion relies on `indexStatus`, not the document
    `superseded` flag alone (P2-6).
-10. The verifier is code-only and cannot be disabled by config. **PARTIAL** — it
-    cannot be disabled, but not every answer path invokes it (P0-4).
+10. The verifier is code-only and cannot be disabled by config. **ENFORCED** —
+    every answer path invokes it (P0-4 fixed); individual verifier checks are
+    still incomplete (see 3–5).
 11. A semantic (NLI/LLM) second gate may reject items the code verifier accepted;
     it can never admit an item the code rejected. Both decisions are logged
     (`verifier_decisions`, `semantic_gate_decisions`). **ENFORCED for
@@ -439,27 +454,38 @@ This is the intended design. The Phase 0.6 read-only audit marked most of these
 
 ## Known gaps
 
-The Phase 0.6 audit found these open at the time of writing:
+Phase 1A closed the structural bypasses: fallback verification (P0-4), composer
+entailment/sanitization (P0-5), ellipsis stitching (P0-1), quote-match floors and
+environment-only verifier settings (P2-4), outbound PHI egress (P1-1), tenant
+scoping (P1-2), audit coverage and the retention purge summary (P1-3), and
+semantic-gate visibility (P2-3). Remaining open items:
 
-- **P0:** fallback verifier bypass (P0-4), composer prose without entailment
-  checks (P0-5), 50% support with missing atom checks (P0-2), ellipsis-composite
-  quotes (P0-1), narrow scope/condition lexicon (P0-3), strength escalation
-  (P0-6).
-- **P1:** assistant raw message/memory storage and nested log fields (outbound
-  egress is redacted, I10 residual), 21 repository/worker
-  queries lacking `workspaceId` (P1-2), incomplete audit coverage and an
-  unaudited retention purge (P1-3).
-- **P2:** unused `MIN_QUOTE_MATCH` / `VERIFIER_LOCKED` (P2-4), fail-open semantic
-  gate capped at 30 items (P2-3), non-claim-level citation assignment (P2-1).
+- **Verifier accuracy (Phase 2, strict xfail):** 50% support with missing
+  drug/route/frequency/duration/population checks (P0-2), narrow
+  scope/negation/condition lexicon (P0-3), strength escalation (P0-6).
+- **Accuracy/quality:** non-claim-level citation assignment (P2-1), narrow
+  non-blocking answer-consistency checks (P2-2), unrelated empiric text
+  selection (P2-5), supersession via `indexStatus` (P2-6), assistant general
+  fallback advice (P2-7), manual chunk merge boilerplate (P2-8).
+- **Privacy residual:** outbound calls are redacted, but raw conversation
+  titles/messages, memory facts, run `inputText`, proposal payloads and audit
+  details remain in MongoDB, and nested log fields are not scrubbed (I10
+  residual).
+- **Audit residual:** application writes are helper-only and the retention
+  summary is protected, but `audit_events` is still mutable by an operator with
+  database credentials (P1-3 residual).
+- **Test debt:** retrieval query construction is not directly tested (I7);
+  contract-path, index-retry, lifecycle-query and duplicate verifier tests
+  remain weak (P3-4).
 
 See [`docs/safety-audit.md`](docs/safety-audit.md) for evidence, synthetic
-repros, query inventories, and the status after Phase 1A.
+repros, query inventories, and the finding-by-finding status after Phase 1A.
 
 ---
 
 ## Security notes
 
-- Every workspace route checks membership and role; non-members receive 404 to avoid leaking existence. This is an API-layer check only: 21 repository/worker queries are not scoped by `workspaceId` (P1-2).
+- Every workspace route checks membership and role; non-members receive 404 to avoid leaking existence. The data layer is scoped as well: tenant repository methods require `workspace_id`, filters include `workspaceId`, worker payloads must match the persisted workspace, and an AST guard rejects unscoped tenant-collection queries.
 - Uploads are PDF-validated, size-limited and stored under a generated storage key. Filenames are reduced to a basename.
 - Access tokens are short-lived and kept in memory; refresh tokens are HttpOnly, rotated and stored hashed.
 - Colab requires `X-Inference-Token`; it must never be exposed without it.
@@ -482,8 +508,11 @@ repros, query inventories, and the status after Phase 1A.
   not traversed (I10 residual).
 - Retention is enforced by a daily ARQ cron (03:15 UTC): terminal runs and jobs,
   stale conversations/messages/memory and old audit events are deleted according
-  to `RETENTION_*_DAYS`. Retention deletes old audit events without writing a
-  purge event (P1-3).
+  to `RETENTION_*_DAYS`. Before deleting old audit events, retention writes a
+  content-free `retention.purged` summary marked `retentionProtected`; protected
+  events are never purged. `audit_events` is still a normal collection, so an
+  operator with database credentials can update or delete events (P1-3
+  residual).
 - Encryption at rest is a deployment responsibility: enable Atlas/Atlas Local
   encryption plus encrypted disks and encrypted backups. TLS is required between
   browser, API, MongoDB, Redis and inference in production.

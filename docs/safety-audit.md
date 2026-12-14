@@ -2,7 +2,7 @@
 
 - **Audit target:** commit `a89a94b` (`fix: restore green backend baseline and pre-existing test/type fixes`).
 - **Tree audited:** `9345b83` (Task 1, chunker running-header/footer guard, is the only commit on top of the target). Task 1 changes no verifier, quote-match, semantic-gate, PHI, retention, or retrieval-eligibility code.
-- **Date:** 2026-12-12.
+- **Date:** 2026-12-12 (status refreshed for Phase 1A on 2026-12-14).
 - **Mode:** read-only. No database, network, migration, or production data was touched. Every repro below uses synthetic strings and was run with the system Python 3.13 against `services/api` (`PYTHONPATH=services/api`).
 - **Scope:** the twelve safety invariants I1–I12, tenant-filter inventory, audit-coverage inventory, dead/duplicated code, unused settings, and weak tests.
 - **Out of scope:** runtime behaviour of the Colab inference server, Atlas index definitions in a live deployment, legal sufficiency of retention windows, and Phase 1 work.
@@ -21,6 +21,9 @@ Verdict legend:
 
 ## 1. Summary
 
+The verdict column records the tree at audit time. Section 1.1 records the
+status after Phase 1A and supersedes those verdicts for current claims.
+
 | ID | Invariant (working definition) | Verdict | Primary enforcing code | Why |
 |---|---|---|---|---|
 | I1 | Only the deterministic verifier may admit a clinical recommendation. | **PARTIAL** | `pipeline.answer_problem` 1317–1336; `semantic_gate.apply_decisions` 68–107 | Targeted induction/empiric fallback appends source sentences without calling `verify_item` (1408–1445). **P0-4** |
@@ -35,6 +38,79 @@ Verdict legend:
 | I10 | PHI is redacted before every outbound LLM, embedding, rerank, or web call, and logs/store are scrubbed. | **PARTIAL** | `analysis.prepare_run` 594–617; `analyze.extract_case` 168–173; `assistant._stream_chat` 419–842; `logging.scrub_phi` 13–18 | Analyze path is redacted; assistant chat sends and stores raw messages and sends raw queries to DuckDuckGo. **P1-1** |
 | I11 | Every documents/chunks/runs/conversations read and write is scoped by `workspaceId`. | **PARTIAL** | API `require_workspace_access`; `content.get_document`; `AtlasRetriever._filter` | 21 repository/worker queries use `_id` or `conversationId` only. No direct HTTP exploit was found, but the tenant guard is not enforced at the data layer. **P1-2** |
 | I12 | Deletion is terminal-only, and every corpus mutation emits an audit event. | **PARTIAL** | `retention.run_retention` 22–77; `audit.log_event` 11–31 | Terminal-only retention is enforced and tested; audit coverage is incomplete, and retention deletes audit events without logging that deletion. **P1-3** |
+
+### 1.1 Status after Phase 1A
+
+Status vocabulary: `FIXED` (the bypass is closed and pinned by a test),
+`XFAIL-TRACKED` (deliberately deferred to Phase 2, pinned by
+`xfail(strict=True)` so the suite fails when the fix lands), `OPEN` (not fixed
+in Phase 1A; reason recorded).
+
+| Finding | Status | Commit | Regression test | Notes |
+|---|---|---|---|---|
+| P0-1 ellipsis-composite quotes | **FIXED** | `aa2100f` | `test_quote_integrity.py` | Ellipsis quotes are rejected by default. With `ALLOW_ELLIPSIS_QUOTES=true`, an ellipsis quote is admitted only when the recommendation itself is a contiguous normalised source substring, so the audit composite repro still fails. |
+| P0-2 50% support and missing drug/route/frequency/duration/population atoms | **XFAIL-TRACKED** | `6245b96` | `test_verifier_ratchet.py` | Five strict xfails pin the route, drug, vasopressor, frequency and duration repros. The support threshold and atom logic were intentionally not changed in Phase 1A. |
+| P0-3 scope/negation/condition lexicon misses | **XFAIL-TRACKED** | `6245b96` | `test_verifier_ratchet.py` | Four strict xfails pin adult→all, ICU→hospitalized, used→contraindicated and `only when`→`when`. The lexicon is unchanged. |
+| P0-4 targeted induction/empiric fallback bypass | **FIXED** | `924dd04` | `test_fallback_verification.py` | Every targeted fallback candidate now goes through `_checked_entry`/`verify_item_checks`. Rejected candidates are recorded in `unverified`; a failed fallback leaves `status="unverified"` / `notCoveredReason="no_verified_quote"`, so the problem is reported as not covered. |
+| P0-5 composer prose is not entailment-checked | **FIXED** | `9144c84` | `test_composer_safety.py` | Composer sentences are atom-audited against their cited verified evidence. Any unsupported sentence is dropped and the whole LLM prose is replaced by a deterministic summary with `degraded=True` and a visible `degradedWarning`; `checks` is always a non-empty record. |
+| P0-6 strength escalation vocabulary | **XFAIL-TRACKED** | `6245b96` | `test_verifier_ratchet.py` | Three strict xfails pin `suggest`→`recommended` (empty and weak strength) and `should`→`must`. The strength vocabulary is unchanged. |
+| P1-1 assistant outbound PHI egress | **FIXED** | `c088cef` | `test_egress.py` | Every embedding, rerank, LLM and web-search payload passes one redaction wrapper. Assistant mode and its web tool are separate kill switches, both default false. The AST guard forbids direct inference HTTP calls outside the wrapper. |
+| P1-1 residual: raw storage and nested logs | **OPEN** | — | `test_egress.py` (documents the boundary) | Conversation titles/messages, memory facts, `runs.inputText`, proposal payloads and audit details remain unredacted in MongoDB by design; top-level log fields are scrubbed but nested lists/dicts are not traversed. This is now documented as an I10 residual, not silently claimed as scrubbed. Changing the stored representation is a larger data-model/privacy decision outside Phase 1A. |
+| P1-2 unscoped tenant queries | **FIXED** | `6370273` | `test_tenant_scoping.py` | Tenant repository methods take a required keyword-only `workspace_id`; every filter includes `workspaceId`; `jobs.enqueue` injects it; `_load_job` rejects a missing/mismatched payload workspace; an AST guard scans 13 tenant collections with a reasoned allowlist; cross-tenant route tests cover document, chunk, run, conversation and proposal. |
+| P1-3 incomplete audit coverage and unaudited retention purge | **FIXED** | `66e6ac9` | `test_audit_coverage.py`, `test_retention.py` | All audit writes go through `audit.log_event`; corpus-mutating routes and all six worker tasks emit events; retention writes a content-free, `retentionProtected` `retention.purged` summary before deleting old audit events, and protected events are never purged. The docs coverage table was updated. |
+| P1-3 residual: database-level append-only guard | **OPEN** | — | — | `audit_events` is still a normal collection. Application writes are helper-only and the retention summary is protected, but an operator with database credentials can update/delete events. Making the collection truly append-only needs a separate DB role/credentials and is a deployment change, not an application code change. |
+| P2-1 citation assignment is not claim-level | **OPEN** | — | — | `assign_run_citations` still gives every retrieved chunk a `C` id, and one valid citation anywhere still satisfies the composer. Claim-level support depends on Phase 2 verifier/atom work; it is not a structural admission bypass. |
+| P2-2 `_answer_checks` is narrow and non-blocking | **OPEN** | `9144c84` (partial) | `test_composer_safety.py` | `checks` now always records verified evidence, composer checks or deterministic rendering, and consistency; unsupported composer prose blocks/degrades. The `_answer_checks` consistency function itself is still narrow, and its `answer-consistency` failure is reported but does not block the answer. |
+| P2-3 semantic gate fail-open and 30-item cap | **FIXED** | `f237161` | `test_semantic_gate_degradation.py` | Gate errors, timeouts and items beyond `MAX_ITEMS` set `degraded=True` and add the exact warning `semantic check not applied to N items`; overflow is logged. Judge accuracy is still Phase 2 work. |
+| P2-4 dead `MIN_QUOTE_MATCH` / `VERIFIER_LOCKED` switches | **FIXED** | `5923c11` | `test_safety_settings.py` | `verify_item` and `repair_item` read `MIN_QUOTE_MATCH`; startup enforces a `0.88` floor and `VERIFIER_LOCKED=true` outside development; thresholds are environment-only; the workspace/frontend `safety` block was removed. |
+| P2-5 `_empiric_items` accepts unrelated text | **OPEN** | — | — | The composer atom audit now rejects unsupported drug/number atoms, but `_empiric_items` still accepts a number-free, zero-overlap sentence whenever `numbers_ok` is true. Semantic item selection remains Phase 2 work. |
+| P2-6 supersession relies on `indexStatus` | **OPEN** | — | — | Retrieval eligibility still filters `indexStatus` rather than the document `superseded` flag alone. Current writes set both, but pre-existing/partially migrated data needs a data migration or an additional filter; outside Phase 1A. |
+| P2-7 assistant general fallback gives clinical advice | **OPEN** | — | — | The assistant is off by default, but when enabled the no-verification fallback can still generate patient-specific advice under a label. It remains outside the verifier; Phase 2/3. |
+| P2-8 manual chunk merge omits boilerplate keys | **OPEN** | — | — | Task 1 fixed automatic chunking only. `content.merge_chunks` still recomputes `embeddingText` from verbatim text without copying `boilerplateKeys`; this is a retrieval-quality gap, not an admission bypass. |
+| P3-1 dead code | **FIXED** | `9144c84`, `5923c11` | `test_composer_safety.py`, `test_safety_settings.py` | `summarize_verified` is used by the degraded composer path; the workspace `safety` block was removed; `MIN_QUOTE_MATCH`/`VERIFIER_LOCKED` are consumed. |
+| P3-2 duplicated logic | **OPEN** | — | — | Quote/number/negation/status logic remains duplicated across modules. No Phase 1A safety bypass was found in the duplication; consolidation is maintainability work. |
+| P3-3 unused or ineffective settings | **FIXED** | `5923c11` | `test_safety_settings.py` | `MIN_QUOTE_MATCH` and `VERIFIER_LOCKED` are read and floor-checked; the workspace `safety` settings were removed. |
+| P3-4 weak or redundant tests | **OPEN** | — | — | Phase 1A added coverage for fallback, composer, ellipsis, settings, egress, tenant scoping, audit, semantic-gate degradation and the Phase 2 ratchet. Contract-path, index-retry, lifecycle-query and duplicate verifier tests are still weak; test-quality cleanup remains. |
+
+**Invariant status after Phase 1A:** I1, I2, I3, I11 `FIXED`; I4, I5, I6
+`XFAIL-TRACKED`; I10 `PARTIAL` (outbound fixed, raw store/log residual
+documented); I12 `FIXED` at the application layer with the DB-role residual
+above; I7 `OPEN` (`ENFORCED, NOT TESTED` — query construction still lacks a
+direct test); I8 `PARTIAL` (composer prose and fallback fixed; medication
+metadata and empiric selection retain P2-5); I9 `OPEN` (P2-1).
+
+**Why the remaining items are not `FIXED` in Phase 1A:**
+
+- P0-2, P0-3 and P0-6 require changing verifier accuracy logic (support
+  threshold, atom extraction, scope lexicon, strength scale). Phase 1A was
+  explicitly restricted from changing that logic, so they are pinned as strict
+  xfails for Phase 2.
+- P2-1, P2-2, P2-5, P2-6 and P2-7 are accuracy/defense-in-depth gaps rather
+  than reachable structural bypasses; each needs verifier or selection work
+  owned by Phase 2.
+- P2-8 is a retrieval-quality regression; it does not admit unverified text.
+- I7, P3-2 and P3-4 are test/maintainability debt. The I7 behavior is believed
+  correct but is not pinned by a query-construction test.
+- The P1 residuals need deployment or data-model changes (database roles,
+  stored-representation/privacy design), not a code-only fix. They are
+  documented so no current claim depends on them being closed.
+
+### 1.2 Phase 1A commit map
+
+| Task | Commit | Change |
+|---|---|---|
+| 0 | `15fa202` | Align safety claims with the audit verdicts; add banner and Known gaps. |
+| 1 | `924dd04` | Route targeted induction/empiric fallback items through the verifier. |
+| 2 | `9144c84` | Check composer prose against verified evidence; deterministic degraded answer; non-empty `checks`. |
+| 3 | `aa2100f` | Reject ellipsis-composite quotes by default; limited opt-in. |
+| 4 | `5923c11` | Enforce the quote-match floor and lock verifier settings. |
+| 5 | `c088cef` | Redact PHI at one outbound boundary; gate assistant and web search. |
+| 6 | `6370273` | Scope tenant queries and worker jobs by workspace. |
+| 7 | `66e6ac9` | Cover every corpus mutation and protect the retention summary. |
+| 8 | `f237161` | Mark semantic-gate errors, timeouts and capped items degraded and visible. |
+| 9 | `6245b96` | Pin P0-2, P0-3 and P0-6 as strict xfails for Phase 2. |
+
+Phase 0.6 baseline: audit commit `b2aa46d`; Task 1 chunker commit `9345b83`.
 
 ---
 
@@ -465,6 +541,9 @@ Post-audit Task 1 note: `content.merge_chunks` (467–527) sets `embeddingText` 
 
 ## 3. Invariant detail
 
+This section records the audit-time detail. See §1.1 for the post-Phase 1A
+status and the findings that remain open.
+
 ### I1 — Verifier admission
 
 **Enforcing code**
@@ -851,7 +930,17 @@ All audit writes go through `services/audit.py:log_event`; `tests/test_audit_cov
 
 ## 7. Bottom line
 
+At audit time:
+
 - The strongest parts are the normal verifier pipeline (I1/I2), the deterministic fallback/lookup answer, retrieval eligibility, terminal-only retention, and the analyze-path PHI redaction.
 - The most serious clinical risks are the targeted fallback (P0-4), the composer narrative (P0-5), the 50%-stem verifier with no atom checks (P0-2), ellipsis stitching (P0-1), the narrow scope/condition lexicon (P0-3), and strength escalation (P0-6).
 - The most serious privacy/tenant risks are the assistant’s unredacted outbound paths (P1-1), the 21 unscoped repository queries (P1-2), and incomplete audit coverage (P1-3).
 - No changes to safety logic, verifier thresholds, PHI handling, retention, or migrations were made by this audit. No Phase 1 work was started.
+
+**After Phase 1A:** P0-1, P0-4, P0-5 and the structural P1 items are fixed
+(§1.1). The remaining clinical risks are the verifier's support/atom coverage
+(P0-2), scope/condition lexicon (P0-3), strength escalation (P0-6), and the
+accuracy/selection residuals tracked as P2-1, P2-2, P2-5 and P2-7. The remaining
+privacy residuals are raw PHI at rest/nested logs (P1-1) and database-level
+audit immutability (P1-3); both are documented and neither is silently claimed
+as closed.
