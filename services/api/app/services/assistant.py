@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-import httpx
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import get_settings
@@ -21,6 +20,7 @@ from app.rag import model_registry, pipeline
 from app.repositories import content
 from app.repositories import conversation_memory as memory_repo
 from app.repositories import conversations as conversations_repo
+from app.services import egress
 from app.services import guidelines as guidelines_service
 from app.services import proposals as proposals_service
 from app.services.analysis import AnalysisBackend, AtlasRetriever, resolve_inference_choice
@@ -174,13 +174,11 @@ async def _web_search(query: str, limit: int = 5) -> dict[str, Any]:
     url = getattr(settings, "web_search_api_url", "") or "https://api.duckduckgo.com/"
     results: list[dict[str, str]] = []
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(
-                url,
-                params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
-            )
-            response.raise_for_status()
-            data = response.json()
+        data = await egress.fetch_json(
+            url,
+            params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
+            timeout=15,
+        )
     except Exception as exc:
         log.warning("web_search_failed", error=str(exc))
         data = {}
@@ -210,14 +208,12 @@ async def _web_search(query: str, limit: int = 5) -> dict[str, Any]:
         # Instant Answer often has no result for a clinical query. Use the
         # HTML endpoint as a real web-search fallback.
         try:
-            async with httpx.AsyncClient(timeout=20) as client:
-                response = await client.get(
-                    "https://html.duckduckgo.com/html/",
-                    params={"q": query},
-                    headers={"User-Agent": "Mozilla/5.0"},
-                )
-                response.raise_for_status()
-                text = response.text
+            text = await egress.fetch_text(
+                "https://html.duckduckgo.com/html/",
+                params={"q": query},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=20,
+            )
             blocks = re.findall(
                 r'<div class="links_main links_deep result__body">(.*?)</div>\s*</div>',
                 text,
@@ -256,7 +252,7 @@ async def _web_search(query: str, limit: int = 5) -> dict[str, Any]:
                     break
         except Exception as exc:
             log.warning("web_search_html_failed", error=str(exc))
-    return {"query": query, "results": results[:limit], "provider": "duckduckgo"}
+    return {"query": egress.redact_text(query), "results": results[:limit], "provider": "duckduckgo"}
 
 
 async def _execute_tool(
@@ -291,6 +287,14 @@ async def _execute_tool(
             "text": chunk.get("text"),
         }
     if tool == "web_search":
+        if not get_settings().assistant_web_search_enabled:
+            return {
+                "error": (
+                    "Web search is disabled on this deployment "
+                    "(ASSISTANT_WEB_SEARCH_ENABLED=false)"
+                ),
+                "results": [],
+            }
         return await _web_search(str(args.get("query") or ""))
     if tool == "data_health":
         settings = get_settings()

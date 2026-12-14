@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, ServiceUnavailable
 from app.core.logging import get_logger
 from app.repositories import workspaces as workspaces_repo
+from app.services import egress
 
 log = get_logger(__name__)
 
@@ -450,10 +451,12 @@ class InferenceService:
         }
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        return await self.colab.embed(texts)
+        return await self.colab.embed(egress.redact_texts(texts))
 
     async def rerank(self, query: str, documents: list[str]) -> list[float]:
-        return await self.colab.rerank(query, documents)
+        return await self.colab.rerank(
+            egress.redact_text(query), egress.redact_texts(documents)
+        )
 
     def auxiliary_provider(self, preferred: str | None = None) -> str:
         """Provider for ingestion/auxiliary generation (profiling, chunk QA).
@@ -487,6 +490,7 @@ class InferenceService:
         meta: dict[str, Any] | None = None,
         reasoning_effort: str | None = None,
     ) -> str:
+        prompt = egress.redact_text(prompt)
         if provider == "external":
             if get_settings().inference_mode == "on_prem":
                 raise ServiceUnavailable(

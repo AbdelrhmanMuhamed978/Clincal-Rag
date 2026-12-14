@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from pymongo.asynchronous.database import AsyncDatabase
 
+from app.core.config import get_settings
 from app.core.deps import ensure_verified, get_current_user, require_workspace_access
-from app.core.errors import NotFound
+from app.core.errors import AppError, NotFound
 from app.core.rate_limit import limiter
 from app.db.mongo import get_db
 from app.models.schemas import AssistantChatIn, ConversationCreateIn, MemoryFactIn
@@ -17,7 +18,22 @@ from app.repositories import conversations as conversations_repo
 from app.services import assistant, proposals
 from app.services.inference import get_inference_service
 
-router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["assistant"])
+
+def require_assistant_enabled() -> None:
+    """Hide every assistant route unless the deployment opted in."""
+    if not get_settings().assistant_enabled:
+        raise AppError(
+            "Assistant mode is disabled on this deployment (ASSISTANT_ENABLED=false).",
+            status_code=404,
+            code="assistant_disabled",
+        )
+
+
+router = APIRouter(
+    prefix="/workspaces/{workspace_id}",
+    tags=["assistant"],
+    dependencies=[Depends(require_assistant_enabled)],
+)
 
 
 def _conversation_out(doc: dict[str, Any]) -> dict[str, Any]:

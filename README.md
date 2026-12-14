@@ -381,6 +381,7 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 | `VERIFIER_LOCKED` | Must be true outside development; verifier thresholds are environment-only and cannot be overridden per request or workspace |
 | `MIN_QUOTE_MATCH` | Quote repair threshold; startup and verifier floor `0.88` |
 | `ALLOW_ELLIPSIS_QUOTES` | Off by default. When on, an ellipsis quote is accepted only if the recommendation is itself a contiguous source quote |
+| `ASSISTANT_ENABLED`, `ASSISTANT_WEB_SEARCH_ENABLED` | Assistant mode and its web-search tool; both off by default |
 | `PHI_REDACTION_ENABLED`, `PHI_NER_ENABLED` | Identifier redaction before inference |
 | `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | Retention windows |
 | `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | OpenTelemetry traces/metrics (needs the `otel` extra) |
@@ -442,7 +443,8 @@ The Phase 0.6 audit found these open at the time of writing:
   checks (P0-5), 50% support with missing atom checks (P0-2), ellipsis-composite
   quotes (P0-1), narrow scope/condition lexicon (P0-3), strength escalation
   (P0-6).
-- **P1:** assistant PHI egress and raw storage (P1-1), 21 repository/worker
+- **P1:** assistant raw message/memory storage and nested log fields (outbound
+  egress is redacted, I10 residual), 21 repository/worker
   queries lacking `workspaceId` (P1-2), incomplete audit coverage and an
   unaudited retention purge (P1-3).
 - **P2:** unused `MIN_QUOTE_MATCH` / `VERIFIER_LOCKED` (P2-4), fail-open semantic
@@ -463,11 +465,19 @@ repros, query inventories, and the status after Phase 1A.
 - Do not expose MongoDB or Redis publicly.
 - `INFERENCE_MODE=on_prem` keeps every request (prompts and PHI) on Colab/local
   inference and rejects external-provider selection server-side.
-- `PHI_NER_ENABLED=true` adds Presidio PERSON detection to redaction (install the
-  `phi` extra). On the analyze path, structured identifiers (EMAIL, URL, SSN,
-  MRN, PHONE) are redacted, and top-level structured log fields are scrubbed
-  before rendering. The assistant chat path currently sends and stores raw text
-  (P1-1), and nested log fields are not scrubbed (I10).
+- `PHI_REDACTION_ENABLED=true` (the default) redacts structured identifiers
+  (EMAIL, URL, SSN, MRN, PHONE) in one outbound boundary
+  (`services/egress.py`) before every embedding, rerank, LLM, and web-search
+  call. `PHI_NER_ENABLED=true` adds Presidio PERSON detection (install the `phi`
+  extra). Assistant mode is off by default; enable it with
+  `ASSISTANT_ENABLED=true` and its web tool separately with
+  `ASSISTANT_WEB_SEARCH_ENABLED=true`.
+- Raw storage: conversation titles and message content, conversation memory
+  facts, run `inputText`, proposal payloads, and audit details are stored
+  unredacted in MongoDB; `runs.llmText` and every outbound payload are redacted.
+  Retention applies to the stored records. Top-level structured log fields are
+  scrubbed with `redact_identifiers` before rendering; nested lists/dicts are
+  not traversed (I10 residual).
 - Retention is enforced by a daily ARQ cron (03:15 UTC): terminal runs and jobs,
   stale conversations/messages/memory and old audit events are deleted according
   to `RETENTION_*_DAYS`. Retention deletes old audit events without writing a

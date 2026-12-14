@@ -139,6 +139,11 @@ class Settings(BaseSettings):
     allow_ellipsis_quotes: bool = False
     semantic_gate_enabled: bool = True
     phi_redaction_enabled: bool = True
+    # Assistant mode is a separate clinical surface. It stores raw conversation
+    # text, so it stays off until a deployment explicitly enables it. Web search
+    # is a second, independent switch and also defaults off.
+    assistant_enabled: bool = False
+    assistant_web_search_enabled: bool = False
     # Optional Presidio PERSON detection. Requires the "phi" extra and a spaCy model.
     phi_ner_enabled: bool = False
     # Retention windows. Audit events default to seven years.

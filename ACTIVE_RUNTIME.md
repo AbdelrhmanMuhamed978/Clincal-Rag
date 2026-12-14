@@ -144,9 +144,10 @@ verdicts, not aspirations.
 5. “Not covered” is a valid, first-class outcome. **ENFORCED.**
 6. Mutating assistant tools create proposals; a human approves them. **Not
    covered by the Phase 0.6 audit.**
-7. PHI is redacted before inference when enabled; the database remains
-   PHI-bearing. **PARTIAL** — the analyze path redacts, but assistant chat sends
-   and stores raw text and sends raw queries to web search (P1-1).
+7. PHI is redacted at one outbound boundary when enabled; the database remains
+   PHI-bearing. **PARTIAL** — embedding, rerank, LLM, and web-search payloads
+   are redacted and assistant mode is off by default, but raw messages/facts
+   remain in MongoDB and nested log fields are not scrubbed (I10 residual).
 8. `INFERENCE_MODE=on_prem` blocks external generation providers server-side.
    **ENFORCED.**
 
@@ -158,9 +159,10 @@ The Phase 0.6 audit found these open at the time of writing:
   bypass, composer prose without entailment checks, 50% support threshold with
   no per-item drug/route/frequency/duration/population checks, ellipsis-composite
   quotes, narrow scope/negation/condition lexicon, and strength escalation.
-- **P1 (privacy/tenant/audit):** assistant PHI egress and raw storage, 21
-  repository/worker queries without `workspaceId`, incomplete audit coverage,
-  and retention purging audit events without a purge event.
+- **P1 (privacy/tenant/audit):** assistant raw message/memory storage and nested
+  log fields (outbound egress is redacted), 21 repository/worker queries without
+  `workspaceId`, incomplete audit coverage, and retention purging audit events
+  without a purge event.
 - **P2 (quality/defense-in-depth):** `MIN_QUOTE_MATCH` and `VERIFIER_LOCKED` are
   unused, the semantic gate is fail-open and capped at 30 items, and citation
   assignment is not claim-level.
