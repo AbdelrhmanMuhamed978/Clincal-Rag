@@ -173,24 +173,29 @@ async def link_supersession(
 
 async def set_document_status(
     db: AsyncDatabase,
+    *,
+    workspace_id: str,
     document_id: str,
     status: str,
     **extra: Any,
 ) -> None:
     fields = {"status": status, "updatedAt": now(), **extra}
-    await db.documents.update_one({"_id": document_id}, {"$set": fields})
+    await db.documents.update_one(
+        {"_id": document_id, "workspaceId": workspace_id}, {"$set": fields}
+    )
 
 
 async def set_document_profile(
     db: AsyncDatabase,
-    document_id: str,
     *,
+    workspace_id: str,
+    document_id: str,
     profile: dict[str, Any],
     plan: dict[str, Any],
     source: str,
 ) -> None:
     await db.documents.update_one(
-        {"_id": document_id},
+        {"_id": document_id, "workspaceId": workspace_id},
         {
             "$set": {
                 "documentProfile": profile,
@@ -204,11 +209,11 @@ async def set_document_profile(
 
 
 async def mark_profile_stale(
-    db: AsyncDatabase, document_id: str, *, error: str
+    db: AsyncDatabase, *, workspace_id: str, document_id: str, error: str
 ) -> None:
     """Keep the last successful LLM profile but record that re-profiling failed."""
     await db.documents.update_one(
-        {"_id": document_id},
+        {"_id": document_id, "workspaceId": workspace_id},
         {
             "$set": {
                 "documentProfile.profileStale": True,
@@ -221,10 +226,15 @@ async def mark_profile_stale(
 
 
 async def mark_index_failure(
-    db: AsyncDatabase, document_id: str, *, error: str, retryable: bool
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    document_id: str,
+    error: str,
+    retryable: bool,
 ) -> None:
     await db.documents.update_one(
-        {"_id": document_id},
+        {"_id": document_id, "workspaceId": workspace_id},
         {
             "$set": {
                 "indexError": error[:500],
@@ -236,9 +246,11 @@ async def mark_index_failure(
     )
 
 
-async def clear_index_failure(db: AsyncDatabase, document_id: str) -> None:
+async def clear_index_failure(
+    db: AsyncDatabase, *, workspace_id: str, document_id: str
+) -> None:
     await db.documents.update_one(
-        {"_id": document_id},
+        {"_id": document_id, "workspaceId": workspace_id},
         {
             "$unset": {"indexError": "", "indexErrorRetryable": "", "indexErrorAt": ""},
             "$set": {"updatedAt": now()},
@@ -247,10 +259,10 @@ async def clear_index_failure(db: AsyncDatabase, document_id: str) -> None:
 
 
 async def set_chunk_qa(
-    db: AsyncDatabase, document_id: str, qa: dict[str, Any]
+    db: AsyncDatabase, *, workspace_id: str, document_id: str, qa: dict[str, Any]
 ) -> None:
     await db.documents.update_one(
-        {"_id": document_id},
+        {"_id": document_id, "workspaceId": workspace_id},
         {"$set": {"chunkQA": qa, "chunkQAUpdatedAt": now(), "updatedAt": now()}},
     )
 
@@ -478,7 +490,9 @@ async def merge_chunks(
     document_id = chunks[0]["documentId"]
     if any(c["documentId"] != document_id for c in chunks):
         return None
-    last = await db.chunks.find({"documentId": document_id}).sort("chunkIndex", -1).limit(1).to_list(length=1)
+    last = await db.chunks.find(
+        {"workspaceId": workspace_id, "documentId": document_id}
+    ).sort("chunkIndex", -1).limit(1).to_list(length=1)
     next_index = (last[0]["chunkIndex"] + 1) if last else 0
     merged = {
         "_id": new_id(),
@@ -513,7 +527,10 @@ async def merge_chunks(
     }
     await db.chunks.insert_one(merged)
     await db.chunks.update_many(
-        {"_id": {"$in": [c["_id"] for c in chunks]}},
+        {
+            "workspaceId": workspace_id,
+            "_id": {"$in": [c["_id"] for c in chunks]},
+        },
         {
             "$set": {
                 "status": "rejected",
@@ -610,9 +627,11 @@ async def accepted_chunks(
 
 
 async def update_chunk_index(
-    db: AsyncDatabase, chunk_id: str, fields: dict[str, Any]
+    db: AsyncDatabase, *, workspace_id: str, chunk_id: str, fields: dict[str, Any]
 ) -> None:
-    await db.chunks.update_one({"_id": chunk_id}, {"$set": fields})
+    await db.chunks.update_one(
+        {"_id": chunk_id, "workspaceId": workspace_id}, {"$set": fields}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -706,14 +725,16 @@ async def publish_config(
             )
     try:
         await db.configs.update_one(
-            {"_id": config_id},
+            {"_id": config_id, "workspaceId": workspace_id},
             {"$set": {"status": "published", "publishedAt": now()}},
         )
     except DuplicateKeyError as exc:
         raise Conflict(
             "Another publish is in progress for this workspace. Reload and retry."
         ) from exc
-    return await db.configs.find_one({"_id": config_id})
+    return await db.configs.find_one(
+        {"_id": config_id, "workspaceId": workspace_id}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -861,9 +882,9 @@ async def delete_test_case(
 
 
 async def record_test_run(
-    db: AsyncDatabase, test_id: str, result: dict[str, Any]
+    db: AsyncDatabase, *, workspace_id: str, test_id: str, result: dict[str, Any]
 ) -> None:
     await db.test_cases.update_one(
-        {"_id": test_id},
+        {"_id": test_id, "workspaceId": workspace_id},
         {"$set": {"lastRun": result, "lastRunAt": now()}},
     )

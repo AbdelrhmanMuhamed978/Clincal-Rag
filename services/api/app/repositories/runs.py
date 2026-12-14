@@ -86,9 +86,13 @@ async def list_runs(
     return items, total
 
 
-async def update_run(db: AsyncDatabase, run_id: str, fields: dict[str, Any]) -> None:
+async def update_run(
+    db: AsyncDatabase, *, workspace_id: str, run_id: str, fields: dict[str, Any]
+) -> None:
     fields = {**fields, "updatedAt": now()}
-    await db.runs.update_one({"_id": run_id}, {"$set": fields})
+    await db.runs.update_one(
+        {"_id": run_id, "workspaceId": workspace_id}, {"$set": fields}
+    )
 
 
 async def create_job(
@@ -161,8 +165,13 @@ async def find_active_document_job(
     return await db.jobs.find_one(query, sort=[("createdAt", -1)])
 
 
-async def find_job_by_run(db: AsyncDatabase, run_id: str) -> dict[str, Any] | None:
-    return await db.jobs.find_one({"runId": run_id}, sort=[("createdAt", -1)])
+async def find_job_by_run(
+    db: AsyncDatabase, *, workspace_id: str, run_id: str
+) -> dict[str, Any] | None:
+    return await db.jobs.find_one(
+        {"runId": run_id, "workspaceId": workspace_id},
+        sort=[("createdAt", -1)],
+    )
 
 
 async def list_jobs(
@@ -176,6 +185,10 @@ async def list_jobs(
     )
 
 
-async def update_job(db: AsyncDatabase, job_id: str, fields: dict[str, Any]) -> None:
+async def update_job(
+    db: AsyncDatabase, *, workspace_id: str, job_id: str, fields: dict[str, Any]
+) -> None:
     fields = {**fields, "updatedAt": now()}
-    await db.jobs.update_one({"_id": job_id}, {"$set": fields})
+    await db.jobs.update_one(
+        {"_id": job_id, "workspaceId": workspace_id}, {"$set": fields}
+    )

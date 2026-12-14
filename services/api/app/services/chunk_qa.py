@@ -241,7 +241,9 @@ async def qa_document(
         "source": source,
         "llmMeta": llm_meta,
     }
-    await content.set_chunk_qa(db, document_id, result)
+    await content.set_chunk_qa(
+        db, workspace_id=workspace_id, document_id=document_id, qa=result
+    )
     return result
 
 

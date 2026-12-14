@@ -388,7 +388,10 @@ async def profile_document(
                 )
                 if prior_llm is not None:
                     await content.mark_profile_stale(
-                        db, document["_id"], error=error
+                        db,
+                        workspace_id=str(document["workspaceId"]),
+                        document_id=document["_id"],
+                        error=error,
                     )
                     log.warning(
                         "document_profile_retained",
@@ -447,7 +450,8 @@ async def profile_document(
     }
     await content.set_document_profile(
         db,
-        document["_id"],
+        workspace_id=str(document["workspaceId"]),
+        document_id=document["_id"],
         profile=profile,
         plan=plan.model_dump(),
         source=source,

@@ -53,7 +53,7 @@ async def enqueue(
         db,
         workspace_id=workspace_id,
         job_type=job_type,
-        payload=payload,
+        payload={**payload, "workspaceId": workspace_id},
         run_id=run_id,
         document_id=document_id,
     )
@@ -61,8 +61,9 @@ async def enqueue(
     if pool is None:
         await runs_repo.update_job(
             db,
-            job["_id"],
-            {"status": "failed", "error": "Redis/ARQ is unavailable"},
+            workspace_id=workspace_id,
+            job_id=job["_id"],
+            fields={"status": "failed", "error": "Redis/ARQ is unavailable"},
         )
         raise ServiceUnavailable(
             "Background worker is unavailable. Start Redis and the ARQ worker."
@@ -71,7 +72,10 @@ async def enqueue(
         await pool.enqueue_job(function, job["_id"], _job_id=job["_id"])
     except Exception as exc:
         await runs_repo.update_job(
-            db, job["_id"], {"status": "failed", "error": str(exc)}
+            db,
+            workspace_id=workspace_id,
+            job_id=job["_id"],
+            fields={"status": "failed", "error": str(exc)},
         )
         raise ServiceUnavailable("Could not enqueue the background job") from exc
     return job

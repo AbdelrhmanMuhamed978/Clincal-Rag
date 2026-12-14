@@ -191,7 +191,7 @@ async def resolve_proposal(
         raise AppError("Proposal is already resolved")
     if not approve:
         await db.proposals.update_one(
-            {"_id": proposal_id},
+            {"_id": proposal_id, "workspaceId": workspace_id},
             {
                 "$set": {
                     "status": "rejected",
@@ -212,7 +212,7 @@ async def resolve_proposal(
         return {"id": proposal_id, "status": "rejected"}
     result = await _apply(db, proposal, user_id=user_id)
     await db.proposals.update_one(
-        {"_id": proposal_id},
+        {"_id": proposal_id, "workspaceId": workspace_id},
         {
             "$set": {
                 "status": "applied",

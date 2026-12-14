@@ -88,7 +88,9 @@ async def index_document(
     if not chunks:
         if progress:
             await progress(95, "All accepted chunks are already indexed")
-        await content.clear_index_failure(db, document_id)
+        await content.clear_index_failure(
+            db, workspace_id=workspace_id, document_id=document_id
+        )
         return 0
 
     total = len(chunks)
@@ -111,8 +113,9 @@ async def index_document(
             for chunk, vector in zip(batch, vectors, strict=True):
                 await content.update_chunk_index(
                     db,
-                    chunk["_id"],
-                    {
+                    workspace_id=workspace_id,
+                    chunk_id=chunk["_id"],
+                    fields={
                         "embedding": vector,
                         "embeddingModel": inference.embedding_model,
                         "embeddingDim": len(vector),
@@ -129,14 +132,23 @@ async def index_document(
         for chunk in chunks:
             if chunk.get("indexStatus") != "indexed":
                 await content.update_chunk_index(
-                    db, chunk["_id"], {"indexStatus": status}
+                    db,
+                    workspace_id=workspace_id,
+                    chunk_id=chunk["_id"],
+                    fields={"indexStatus": status},
                 )
         await content.mark_index_failure(
-            db, document_id, error=str(exc), retryable=retryable
+            db,
+            workspace_id=workspace_id,
+            document_id=document_id,
+            error=str(exc),
+            retryable=retryable,
         )
         raise
 
-    await content.clear_index_failure(db, document_id)
+    await content.clear_index_failure(
+        db, workspace_id=workspace_id, document_id=document_id
+    )
     if progress:
         await progress(95, "Vector index updated")
     log.info(

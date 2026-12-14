@@ -44,11 +44,13 @@ def _document(with_prior: bool):
 
 
 def _run(document, monkeypatch, stale_calls, profile_calls):
-    async def fake_mark_stale(_db, document_id, *, error):
-        stale_calls.append((document_id, error))
+    async def fake_mark_stale(_db, *, workspace_id, document_id, error):
+        stale_calls.append((workspace_id, document_id, error))
 
-    async def fake_set_profile(_db, document_id, *, profile, plan, source):
-        profile_calls.append((document_id, source, plan))
+    async def fake_set_profile(
+        _db, *, workspace_id, document_id, profile, plan, source
+    ):
+        profile_calls.append((workspace_id, document_id, source, plan))
 
     monkeypatch.setattr(document_profile.content, "mark_profile_stale", fake_mark_stale)
     monkeypatch.setattr(document_profile.content, "set_document_profile", fake_set_profile)
@@ -92,6 +94,7 @@ def test_outage_keeps_previous_llm_plan(monkeypatch):
     assert result["profileStale"] is True
     assert "unavailable" in result["profileError"]
     assert len(stale_calls) == 1
+    assert stale_calls[0][:2] == ("ws-1", "doc-1")
     assert profile_calls == []
 
 
@@ -105,3 +108,4 @@ def test_outage_without_prior_llm_plan_writes_fallback(monkeypatch):
     assert result["profileStale"] is False
     assert stale_calls == []
     assert len(profile_calls) == 1
+    assert profile_calls[0][:2] == ("ws-1", "doc-1")

@@ -34,7 +34,9 @@ async def _attach_existing(
     run: dict,
 ) -> AnalyzeStartOut:
     """Return a usable reference for an existing run, recovering a lost job."""
-    job = await runs_repo.find_job_by_run(db, run["_id"])
+    job = await runs_repo.find_job_by_run(
+        db, workspace_id=workspace_id, run_id=run["_id"]
+    )
     if job:
         return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
     if run.get("status") in {"queued", "running"}:
@@ -142,8 +144,9 @@ async def start_analysis(
     except Exception as exc:
         await runs_repo.update_run(
             db,
-            run["_id"],
-            {"status": "failed", "stage": "failed", "error": str(exc)},
+            workspace_id=workspace_id,
+            run_id=run["_id"],
+            fields={"status": "failed", "stage": "failed", "error": str(exc)},
         )
         raise
     return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
@@ -191,8 +194,9 @@ async def cancel_analysis(
         return RunOut(**run_out(run))
     await runs_repo.update_run(
         db,
-        run_id,
-        {
+        workspace_id=workspace_id,
+        run_id=run_id,
+        fields={
             "status": "canceled",
             "stage": "canceled",
             "error": "Canceled by the user",

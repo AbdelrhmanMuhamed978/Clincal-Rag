@@ -401,7 +401,8 @@ async def update_chunking_plan(
     profile["planSource"] = "manual"
     await content.set_document_profile(
         db,
-        document_id,
+        workspace_id=workspace_id,
+        document_id=document_id,
         profile=profile,
         plan=body.model_dump(),
         source="manual",

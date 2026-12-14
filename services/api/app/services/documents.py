@@ -18,8 +18,12 @@ log = get_logger(__name__)
 Progress = Callable[[int, str], Awaitable[None]]
 
 
-async def _document_or_404(db: AsyncDatabase, document_id: str) -> dict[str, Any]:
-    document = await db.documents.find_one({"_id": document_id})
+async def _document_or_404(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> dict[str, Any]:
+    document = await db.documents.find_one(
+        {"_id": document_id, "workspaceId": workspace_id}
+    )
     if not document:
         raise NotFound("Document not found")
     return document
@@ -28,12 +32,15 @@ async def _document_or_404(db: AsyncDatabase, document_id: str) -> dict[str, Any
 async def parse_document(
     db: AsyncDatabase,
     *,
+    workspace_id: str,
     document_id: str,
     inference: InferenceService | None = None,
     progress: Progress | None = None,
 ) -> dict[str, int]:
-    document = await _document_or_404(db, document_id)
-    await content.set_document_status(db, document_id, "parsing")
+    document = await _document_or_404(db, workspace_id, document_id)
+    await content.set_document_status(
+        db, workspace_id=workspace_id, document_id=document_id, status="parsing"
+    )
     if progress:
         await progress(5, "Reading PDF")
 
@@ -122,7 +129,11 @@ async def parse_document(
             pdf.close()
 
         await content.set_document_status(
-            db, document_id, "chunking", pageCount=page_count
+            db,
+            workspace_id=workspace_id,
+            document_id=document_id,
+            status="chunking",
+            pageCount=page_count,
         )
         await chunking.chunk_document(
             db,
@@ -132,10 +143,14 @@ async def parse_document(
             progress=progress,
             inference=inference,
         )
-        await content.set_document_status(db, document_id, "review")
+        await content.set_document_status(
+            db, workspace_id=workspace_id, document_id=document_id, status="review"
+        )
         return {"pages": len(pages), "pageCount": page_count}
     except Exception:
-        await content.set_document_status(db, document_id, "failed")
+        await content.set_document_status(
+            db, workspace_id=workspace_id, document_id=document_id, status="failed"
+        )
         log.exception("document_parse_failed", document_id=document_id)
         raise
 
@@ -143,11 +158,12 @@ async def parse_document(
 async def profile_only(
     db: AsyncDatabase,
     *,
+    workspace_id: str,
     document_id: str,
     inference: InferenceService,
     progress: Progress | None = None,
 ) -> dict[str, Any]:
-    document = await _document_or_404(db, document_id)
+    document = await _document_or_404(db, workspace_id, document_id)
     pages = await content.list_pages(db, document["workspaceId"], document_id)
     if not pages:
         raise AppError("Parse the document before profiling it")
@@ -172,11 +188,12 @@ async def profile_only(
 async def chunk_qa_only(
     db: AsyncDatabase,
     *,
+    workspace_id: str,
     document_id: str,
     inference: InferenceService,
     progress: Progress | None = None,
 ) -> dict[str, Any]:
-    document = await _document_or_404(db, document_id)
+    document = await _document_or_404(db, workspace_id, document_id)
     return await chunk_qa.qa_document(
         db,
         document=document,
@@ -188,12 +205,15 @@ async def chunk_qa_only(
 async def chunk_only(
     db: AsyncDatabase,
     *,
+    workspace_id: str,
     document_id: str,
     inference: InferenceService | None = None,
     progress: Progress | None = None,
 ) -> int:
-    document = await _document_or_404(db, document_id)
-    await content.set_document_status(db, document_id, "chunking")
+    document = await _document_or_404(db, workspace_id, document_id)
+    await content.set_document_status(
+        db, workspace_id=workspace_id, document_id=document_id, status="chunking"
+    )
     try:
         pages = await content.list_pages(db, document["workspaceId"], document_id)
         count = await chunking.chunk_document(
@@ -204,10 +224,14 @@ async def chunk_only(
             progress=progress,
             inference=inference,
         )
-        await content.set_document_status(db, document_id, "review")
+        await content.set_document_status(
+            db, workspace_id=workspace_id, document_id=document_id, status="review"
+        )
         return count
     except Exception:
-        await content.set_document_status(db, document_id, "failed")
+        await content.set_document_status(
+            db, workspace_id=workspace_id, document_id=document_id, status="failed"
+        )
         log.exception("document_chunk_failed", document_id=document_id)
         raise
 
@@ -215,19 +239,26 @@ async def chunk_only(
 async def index_only(
     db: AsyncDatabase,
     *,
+    workspace_id: str,
     document_id: str,
     inference: InferenceService,
     progress: Progress | None = None,
 ) -> int:
-    document = await _document_or_404(db, document_id)
-    await content.set_document_status(db, document_id, "indexing")
+    document = await _document_or_404(db, workspace_id, document_id)
+    await content.set_document_status(
+        db, workspace_id=workspace_id, document_id=document_id, status="indexing"
+    )
     try:
         count = await indexing.index_document(
             db, document=document, inference=inference, progress=progress
         )
-        await content.set_document_status(db, document_id, "indexed")
+        await content.set_document_status(
+            db, workspace_id=workspace_id, document_id=document_id, status="indexed"
+        )
         return count
     except Exception:
-        await content.set_document_status(db, document_id, "failed")
+        await content.set_document_status(
+            db, workspace_id=workspace_id, document_id=document_id, status="failed"
+        )
         log.exception("document_index_failed", document_id=document_id)
         raise

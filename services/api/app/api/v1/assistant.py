@@ -134,7 +134,9 @@ async def get_conversation(
     )
     if not conversation:
         raise NotFound("Conversation not found")
-    messages = await conversations_repo.list_messages(db, conversation_id)
+    messages = await conversations_repo.list_messages(
+        db, workspace_id=workspace_id, conversation_id=conversation_id
+    )
     return {
         "conversation": _conversation_out(conversation),
         "messages": [_message_out(message) for message in messages],

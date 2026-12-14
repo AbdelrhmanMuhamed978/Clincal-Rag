@@ -102,7 +102,10 @@ async def _compact_if_needed(
     is what lets a long consultation keep running inside the model window.
     """
     conversation_id = str(conversation["_id"])
-    messages = await conversations_repo.list_messages(db, conversation_id)
+    workspace_id = str(conversation["workspaceId"])
+    messages = await conversations_repo.list_messages(
+        db, workspace_id=workspace_id, conversation_id=conversation_id
+    )
     through = int(conversation.get("summaryThrough") or 0)
     keep = COMPACT_KEEP_MESSAGES
     cutoff = len(messages) - keep
@@ -138,7 +141,12 @@ async def _compact_if_needed(
         "compactionCount": int(conversation.get("compactionCount") or 0) + 1,
         "compactedAt": datetime.now(UTC),
     }
-    await conversations_repo.update_conversation(db, conversation_id, fields)
+    await conversations_repo.update_conversation(
+        db,
+        workspace_id=workspace_id,
+        conversation_id=conversation_id,
+        fields=fields,
+    )
     conversation.update(fields)
     log.info(
         "conversation_compacted",
@@ -518,7 +526,7 @@ async def _stream_chat(
     history = [
         item
         for item in await conversations_repo.recent_messages(
-            db, conversation_id, limit=12
+            db, workspace_id=workspace_id, conversation_id=conversation_id, limit=12
         )
         if str(item.get("_id")) != str(user_message.get("_id"))
     ]
@@ -778,7 +786,12 @@ async def _stream_chat(
                 ASSISTANT_PROMPT.format(
                     memory=_memory_text(
                         conversation,
-                        await conversations_repo.recent_messages(db, conversation_id, limit=8),
+                        await conversations_repo.recent_messages(
+                            db,
+                            workspace_id=workspace_id,
+                            conversation_id=conversation_id,
+                            limit=8,
+                        ),
                         pinned,
                     ),
                     evidence=evidence_context or "No guideline passage contained a verified recommendation.",
@@ -855,8 +868,9 @@ async def _stream_chat(
     context_tokens = answer_prompt_tokens
     await conversations_repo.update_conversation(
         db,
-        conversation_id,
-        {
+        workspace_id=workspace_id,
+        conversation_id=conversation_id,
+        fields={
             "tokenCount": int(conversation.get("tokenCount") or 0)
             + int(usage.get("totalTokens") or 0),
             "contextTokens": context_tokens,

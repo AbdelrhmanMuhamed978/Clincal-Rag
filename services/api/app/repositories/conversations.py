@@ -62,10 +62,15 @@ async def get_conversation(
 
 
 async def update_conversation(
-    db: AsyncDatabase, conversation_id: str, fields: dict[str, Any]
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    conversation_id: str,
+    fields: dict[str, Any],
 ) -> None:
     await db.conversations.update_one(
-        {"_id": conversation_id}, {"$set": {**fields, "updatedAt": now()}}
+        {"_id": conversation_id, "workspaceId": workspace_id},
+        {"$set": {**fields, "updatedAt": now()}},
     )
 
 
@@ -75,7 +80,13 @@ async def delete_conversation(
     result = await db.conversations.delete_one(
         {"_id": conversation_id, "workspaceId": workspace_id, "userId": user_id}
     )
-    await db.messages.delete_many({"_id": {"$exists": True}, "conversationId": conversation_id})
+    await db.messages.delete_many(
+        {
+            "_id": {"$exists": True},
+            "conversationId": conversation_id,
+            "workspaceId": workspace_id,
+        }
+    )
     return bool(result.deleted_count)
 
 
@@ -107,17 +118,26 @@ async def add_message(
     }
     await db.messages.insert_one(message)
     await db.conversations.update_one(
-        {"_id": conversation_id},
+        {"_id": conversation_id, "workspaceId": workspace_id},
         {"$inc": {"messageCount": 1}, "$set": {"updatedAt": now()}},
     )
     return message
 
 
 async def list_messages(
-    db: AsyncDatabase, conversation_id: str, *, limit: int = 100
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    conversation_id: str,
+    limit: int = 100,
 ) -> list[dict[str, Any]]:
     items = (
-        await db.messages.find({"conversationId": conversation_id})
+        await db.messages.find(
+            {
+                "conversationId": conversation_id,
+                "workspaceId": workspace_id,
+            }
+        )
         .sort("createdAt", 1)
         .to_list(length=None)
     )
@@ -125,10 +145,19 @@ async def list_messages(
 
 
 async def recent_messages(
-    db: AsyncDatabase, conversation_id: str, *, limit: int = 10
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    conversation_id: str,
+    limit: int = 10,
 ) -> list[dict[str, Any]]:
     items = (
-        await db.messages.find({"conversationId": conversation_id})
+        await db.messages.find(
+            {
+                "conversationId": conversation_id,
+                "workspaceId": workspace_id,
+            }
+        )
         .sort("createdAt", -1)
         .limit(limit)
         .to_list(length=limit)

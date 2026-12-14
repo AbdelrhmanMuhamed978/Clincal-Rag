@@ -620,20 +620,22 @@ async def prepare_run(
 async def run_analysis(
     db: AsyncDatabase,
     *,
+    workspace_id: str,
     run_id: str,
     inference: InferenceService,
 ) -> dict[str, Any]:
     started = time.monotonic()
-    run = await db.runs.find_one({"_id": run_id})
+    run = await db.runs.find_one({"_id": run_id, "workspaceId": workspace_id})
     if not run:
         raise AppError("Analysis run not found")
     if run.get("status") == "canceled":
         return {}
 
     async def canceled() -> bool:
-        current = await db.runs.find_one({"_id": run_id}, {"status": 1})
+        current = await db.runs.find_one(
+            {"_id": run_id, "workspaceId": workspace_id}, {"status": 1}
+        )
         return bool(current and current.get("status") == "canceled")
-    workspace_id = run["workspaceId"]
     provider = run.get("provider") or get_settings().llm_provider
     model = run.get("model")
 
@@ -690,8 +692,9 @@ async def run_analysis(
 
     await runs_repo.update_run(
         db,
-        run_id,
-        {
+        workspace_id=workspace_id,
+        run_id=run_id,
+        fields={
             "status": "running",
             "stage": "starting",
             "progress": 2,
@@ -711,8 +714,9 @@ async def run_analysis(
             return
         await runs_repo.update_run(
             db,
-            run_id,
-            {"stage": message, "progress": progress, "status": "running"},
+            workspace_id=workspace_id,
+            run_id=run_id,
+            fields={"stage": message, "progress": progress, "status": "running"},
         )
 
     retriever = AtlasRetriever(
@@ -753,8 +757,9 @@ async def run_analysis(
         elapsed = round(time.monotonic() - started, 2)
         await runs_repo.update_run(
             db,
-            run_id,
-            {
+            workspace_id=workspace_id,
+            run_id=run_id,
+            fields={
                 "status": "failed",
                 "stage": "failed",
                 "error": str(exc),
@@ -810,8 +815,9 @@ async def run_analysis(
     rerank_failed = bool(result.get("rerankFailed"))
     await runs_repo.update_run(
         db,
-        run_id,
-        {
+        workspace_id=workspace_id,
+        run_id=run_id,
+        fields={
             "status": "done",
             "stage": "degraded" if degraded else "complete",
             "degraded": degraded,
@@ -841,8 +847,9 @@ async def run_analysis(
         )
         await content.record_test_run(
             db,
-            run["testCaseId"],
-            {
+            workspace_id=workspace_id,
+            test_id=run["testCaseId"],
+            result={
                 "runId": run_id,
                 "passed": passed,
                 "provider": provider,
