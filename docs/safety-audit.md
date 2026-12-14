@@ -139,6 +139,8 @@ _empiric_items([{"text": "Start dialysis immediately.", "citations": ["C1"]}],
 
 **Minimal fix direction:** raise the threshold and make it configurable, compare per cited item, and add atom-level checks (drug, route, frequency, duration, population) tied to the same citation.
 
+**Phase 1A ratchet:** `tests/test_verifier_ratchet.py` pins the route, drug, vasopressor, frequency and duration repros as `xfail(strict=True)`; Phase 2 must make them pass and remove the marker.
+
 ---
 
 #### P0-3 — Scope/negation/condition checks are a small lexicon; clinically meaningful changes pass
@@ -176,6 +178,8 @@ Exactly what is detected:
 One of these (`cond-timing`) has support exactly `0.50`, which also demonstrates the I4 boundary.
 
 **Minimal fix direction:** sentence-level entailment for scope/condition, or a structured extraction of population/setting/severity/condition and comparison of the structured values.
+
+**Phase 1A ratchet:** `tests/test_verifier_ratchet.py` pins the adult→all, ICU→hospitalized, used→contraindicated, and `only when`→`when` repros as `xfail(strict=True)`; Phase 2 must make them pass and remove the marker.
 
 ---
 
@@ -273,6 +277,8 @@ quote='We should use aspirin in these patients'             -> []
 A conditional suggestion becomes an unqualified recommendation, and “should” becomes “must”, with no issue.
 
 **Minimal fix direction:** normalize strength terms into an ordered scale and reject any increase, regardless of which synonym is used.
+
+**Phase 1A ratchet:** `tests/test_verifier_ratchet.py` pins `suggest`→`recommended` (empty and weak strength) and `should`→`must` as `xfail(strict=True)`; Phase 2 must make them pass and remove the marker.
 
 ---
 
