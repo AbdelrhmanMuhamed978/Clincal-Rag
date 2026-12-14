@@ -15,7 +15,7 @@ from app.models.schemas import AssistantChatIn, ConversationCreateIn, MemoryFact
 from app.rag import memory as memory_rag
 from app.repositories import conversation_memory as memory_repo
 from app.repositories import conversations as conversations_repo
-from app.services import assistant, proposals
+from app.services import assistant, audit, proposals
 from app.services.inference import get_inference_service
 
 
@@ -118,6 +118,14 @@ async def create_conversation(
         speed_mode=body.speedMode,
         reasoning_effort=body.reasoningEffort,
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="conversation.created",
+        entity="conversation",
+        entity_id=str(conversation["_id"]),
+    )
     return _conversation_out(conversation)
 
 
@@ -159,6 +167,14 @@ async def delete_conversation(
     )
     if not deleted:
         raise NotFound("Conversation not found")
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="conversation.deleted",
+        entity="conversation",
+        entity_id=conversation_id,
+    )
     return {"message": "Conversation deleted"}
 
 
@@ -205,6 +221,14 @@ async def put_conversation_memory_fact(
         user_id=str(user["_id"]),
         fact=body.model_dump(),
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="conversation.memory_fact_added",
+        entity="conversation",
+        entity_id=conversation_id,
+    )
     return _memory_out(document)
 
 
@@ -231,6 +255,14 @@ async def delete_conversation_memory_fact(
         conversation_id=conversation_id,
         key=key,
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="conversation.memory_fact_deleted",
+        entity="conversation",
+        entity_id=conversation_id,
+    )
     return _memory_out(document)
 
 
@@ -252,6 +284,14 @@ async def clear_conversation_memory(
         raise NotFound("Conversation not found")
     await memory_repo.clear(
         db, workspace_id=workspace_id, conversation_id=conversation_id
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="conversation.memory_cleared",
+        entity="conversation",
+        entity_id=conversation_id,
     )
     return {"message": "Conversation memory cleared"}
 

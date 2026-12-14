@@ -53,6 +53,14 @@ async def create_test(
         input_text=body.inputText,
         expected=body.expected,
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="test_case.created",
+        entity="test_case",
+        entity_id=str(case["_id"]),
+    )
     return TestCaseOut(**test_case_out(case))
 
 
@@ -76,6 +84,14 @@ async def update_test(
     )
     updated = await content.get_test_case(db, workspace_id, test_id)
     assert updated is not None
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="test_case.updated",
+        entity="test_case",
+        entity_id=test_id,
+    )
     return TestCaseOut(**test_case_out(updated))
 
 
@@ -145,4 +161,12 @@ async def run_tests(
                 testId=case["_id"], runId=run["_id"], jobId=str(job["_id"])
             )
         )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="test_case.runs_started",
+        entity="test_case",
+        details={"runs": len(refs)},
+    )
     return RunTestsOut(runs=refs)

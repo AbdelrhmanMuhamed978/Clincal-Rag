@@ -693,14 +693,14 @@ Full inventory in §5.1. API-layer enforcement is consistent: every route in `ap
 - Terminal runs: `done|failed|canceled` only.
 - Terminal jobs: `done|failed` only.
 - Conversations: stale by `updatedAt`; then messages and `conversation_memory` by `conversationId`, then conversations.
-- Audit events: older than `retention_audit_days` (default 2555 days).
+- Audit events: older than `retention_audit_days` (default 2555 days), excluding `retentionProtected` summaries.
 - No workspace filter on retention (intentional global sweep).
-- No audit event for retention deletions.
-- `audit_events` has no append-only guard; normal `delete_many` is used.
+- A content-free `retention.purged` summary is written before audit events are deleted; it carries `retentionProtected: true` and survives every later sweep.
+- `audit_events` writes go only through `audit.log_event`; deletes happen only in this sweep (enforced by `test_audit_coverage.py`).
 
-**Tests:** `test_retention.py::test_retention_deletes_only_terminal_expired_records`, `test_retention_is_noop_on_empty_database`; `test_env_example.py::test_all_retention_keys_are_tier1`.
+**Tests:** `test_retention.py::test_retention_deletes_only_terminal_expired_records`, `test_retention_is_noop_on_empty_database`; `test_audit_coverage.py` (audit inventory, worker events, protected purge summary, helper-only writes); `test_env_example.py::test_all_retention_keys_are_tier1`.
 
-**Verdict:** `PARTIAL`. Terminal-only retention is `ENFORCED+TESTED`; audit completeness is `PARTIAL` (P1-3).
+**Verdict:** `PARTIAL` at audit time; see “Status after Phase 1A” for the post-fix status.
 
 ---
 
@@ -780,6 +780,8 @@ Scoped for comparison: `content.get_document` (71), `get_chunk` (388), `list_doc
 
 ### 5.2 Audit-event coverage for corpus mutations
 
+All audit writes go through `services/audit.py:log_event`; `tests/test_audit_coverage.py` fails if a route or worker action in the inventory stops emitting its event, or if anything else writes, mutates, or deletes `audit_events` outside the helper and the retention sweep.
+
 | Mutation | Route/service | Audit action | Status |
 |---|---|---|---|
 | Document upload | `documents.py:84` | `document.uploaded` | Audited |
@@ -788,29 +790,31 @@ Scoped for comparison: `content.get_document` (71), `get_chunk` (388), `list_doc
 | Chunking plan update | `documents.py:373` | `document.plan_updated` | Audited |
 | Chunk-QA fix | `documents.py:459` | `chunk_qa.fix_applied` | Audited |
 | Parse/chunk/index/profile/chunk-QA enqueue | `_enqueue_document_job` 542–574 | `document.<job_type>_queued` | Audited |
-| Parse worker (pages/status) | `documents.parse_document` | — | **Not audited** |
-| Chunk worker (replace chunks) | `documents.chunk_document` | — | **Not audited** |
-| Index worker (embeddings/status) | `indexing.index_document` | — | **Not audited** |
-| Profile worker (`documentProfile`) | `document_profile` | — | **Not audited** |
-| Chunk-QA worker (`document.chunkQA`) | `chunk_qa` | — | **Not audited** |
+| Parse worker (pages/status) | `workers/tasks.py:parse_document_task` | `document.parsed` / `document.parse_failed` | Audited |
+| Chunk worker (replace chunks) | `workers/tasks.py:chunk_document_task` | `document.chunked` / `document.chunk_failed` | Audited |
+| Index worker (embeddings/status) | `workers/tasks.py:index_document_task` | `document.indexed` / `document.index_failed` | Audited |
+| Profile worker (`documentProfile`) | `workers/tasks.py:profile_document_task` | `document.profiled` / `document.profile_failed` | Audited |
+| Chunk-QA worker (`document.chunkQA`) | `workers/tasks.py:chunk_qa_task` | `document.chunk_qa_completed` / `document.chunk_qa_failed` | Audited |
 | Chunk update | `chunks.py:102` | `chunk.updated` | Audited |
 | Chunk archive | `chunks.py:159` | `chunk.archived` | Audited |
 | Chunk bulk accept | `chunks.py:189` | `chunk.bulk_accepted` | Audited |
 | Chunk merge | `chunks.py:218` | `chunk.merged` | Audited |
 | Config draft | `config.py:45` | `config.drafted` | Audited |
 | Config publish | `config.py:71` | `config.published` | Audited |
-| Rule create/update/delete | `rules.py:35/55/75` | — | **Not audited** |
-| Test-case create/update | `tests.py:38/59` | — | **Not audited** |
+| Rule create/update/delete | `rules.py` | `rule.created` / `rule.updated` / `rule.deleted` | Audited |
+| Test-case create/update | `tests.py` | `test_case.created` / `test_case.updated` | Audited |
 | Test-case delete | `tests.py:82` | `test_case.deleted` | Audited |
-| Abbreviations rebuild | `guidelines.py:69` | — | **Not audited** |
+| Test-case run | `tests.py:run_tests` | `test_case.runs_started` | Audited |
+| Abbreviations rebuild | `guidelines.py:69` | `abbreviations.rebuilt` | Audited |
 | Proposal create/apply/reject | `proposals.py:41/203/225` | `proposal.created/applied/rejected` | Audited |
-| Analyze start | `analyze.py:61` | — | **Not audited** (run creation) |
+| Analyze start | `analyze.py:start_analysis` | `analyze.started` | Audited |
+| Analyze worker completion | `workers/tasks.py:analyze_run_task` | `analyze.completed` / `analyze.failed` | Audited |
 | Analyze cancel | `analyze.py:176` | `analyze.canceled` | Audited |
-| Conversation create/delete | `assistant.py:85/128` | — | **Not audited** |
-| Memory fact add/delete/clear | `assistant.py:166/193/219` | — | **Not audited** |
-| Workspace/member changes | `workspaces.py` | — | **Not audited** |
-| Inference settings | `inference.py:47` | — | **Not audited** |
-| Retention deletions | `retention.py:22` | — | **Not audited** |
+| Conversation create/delete | `assistant.py` | `conversation.created` / `conversation.deleted` | Audited |
+| Memory fact add/delete/clear | `assistant.py` | `conversation.memory_fact_added` / `_deleted` / `conversation.memory_cleared` | Audited |
+| Workspace/member changes | `workspaces.py` | `workspace.created/updated/deleted`, `workspace.member_added/updated/removed` | Audited |
+| Inference settings | `inference.py:47` | `inference.settings_updated` | Audited |
+| Retention deletions | `retention.py:run_retention` | `retention.purged` (protected, content-free counts written before the purge) | Audited |
 
 ### 5.3 Tests that would not catch the P0 findings
 

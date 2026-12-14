@@ -12,6 +12,7 @@ from app.models.schemas import (
     InferenceSettingsOut,
     ProviderHealthOut,
 )
+from app.services import audit
 from app.services import workspaces as workspaces_service
 from app.services.inference import get_inference_service
 
@@ -61,5 +62,14 @@ async def update_settings_route(
         user_id=str(user["_id"]),
         provider=body.provider,
         model=body.model,
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="inference.settings_updated",
+        entity="workspace",
+        entity_id=workspace_id,
+        details={"provider": body.provider, "model": body.model},
     )
     return InferenceSettingsOut(**settings)

@@ -149,6 +149,15 @@ async def start_analysis(
             fields={"status": "failed", "stage": "failed", "error": str(exc)},
         )
         raise
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="analyze.started",
+        entity="run",
+        entity_id=run["_id"],
+        details={"jobId": str(job["_id"])},
+    )
     return AnalyzeStartOut(runId=run["_id"], jobId=str(job["_id"]))
 
 

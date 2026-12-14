@@ -25,6 +25,8 @@ class _Collection:
             if isinstance(cond, dict):
                 if "$in" in cond and doc.get(key) not in cond["$in"]:
                     return False
+                if "$ne" in cond and doc.get(key) == cond["$ne"]:
+                    return False
                 if "$lt" in cond:
                     value = doc.get(key)
                     if value is None or not value < cond["$lt"]:
@@ -32,6 +34,10 @@ class _Collection:
             elif doc.get(key) != cond:
                 return False
         return True
+
+    async def insert_one(self, doc):
+        self.docs.append(dict(doc))
+        return SimpleNamespace(inserted_id=doc.get("_id"))
 
     async def delete_many(self, flt):
         keep = [doc for doc in self.docs if not self._match(doc, flt)]
@@ -115,7 +121,12 @@ async def test_retention_deletes_only_terminal_expired_records(fake_settings):
     assert [doc["_id"] for doc in db.conversations.docs] == ["c-fresh"]
     assert [doc["_id"] for doc in db.messages.docs] == ["m2"]
     assert [doc["_id"] for doc in db.conversation_memory.docs] == ["cm2"]
-    assert [doc["_id"] for doc in db.audit_events.docs] == ["a-new"]
+    assert [doc["_id"] for doc in db.audit_events.docs][0] == "a-new"
+    purge = [
+        doc for doc in db.audit_events.docs if doc.get("action") == "retention.purged"
+    ]
+    assert len(purge) == 1
+    assert purge[0]["retentionProtected"] is True
 
 
 @pytest.mark.asyncio

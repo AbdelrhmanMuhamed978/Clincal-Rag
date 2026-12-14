@@ -17,6 +17,7 @@ from app.models.schemas import (
     WorkspaceUpdate,
 )
 from app.repositories import workspaces as workspaces_repo
+from app.services import audit
 from app.services import workspaces as workspaces_service
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -40,6 +41,14 @@ async def create_workspace(
     ensure_verified(user)
     workspace = await workspaces_service.create_workspace(
         db, name=body.name, owner=user
+    )
+    await audit.log_event(
+        db,
+        workspace_id=str(workspace["_id"]),
+        user_id=str(user["_id"]),
+        action="workspace.created",
+        entity="workspace",
+        entity_id=str(workspace["_id"]),
     )
     payload = workspace_out(workspace)
     payload["role"] = "owner"
@@ -70,6 +79,14 @@ async def update_workspace(
         db, workspace_id, user, roles={"owner"}
     )
     await workspaces_repo.update_workspace(db, workspace_id, body.name)
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="workspace.updated",
+        entity="workspace",
+        entity_id=workspace_id,
+    )
     workspace["name"] = body.name
     payload = workspace_out(workspace)
     payload["role"] = membership["role"]
@@ -85,6 +102,14 @@ async def delete_workspace(
     ensure_verified(user)
     await require_workspace_access(db, workspace_id, user, roles={"owner"})
     await workspaces_service.delete_workspace(db, workspace_id)
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="workspace.deleted",
+        entity="workspace",
+        entity_id=workspace_id,
+    )
     return MessageOut(message="Workspace deleted")
 
 
@@ -111,6 +136,15 @@ async def add_member(
     member = await workspaces_service.add_member(
         db, workspace_id=workspace_id, email=str(body.email), role=body.role
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="workspace.member_added",
+        entity="membership",
+        entity_id=member["userId"],
+        details={"role": member["role"]},
+    )
     return MemberOut(**member)
 
 
@@ -127,6 +161,15 @@ async def update_member(
     await workspaces_service.update_member_role(
         db, workspace_id=workspace_id, user_id=member_user_id, role=body.role
     )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="workspace.member_updated",
+        entity="membership",
+        entity_id=member_user_id,
+        details={"role": body.role},
+    )
     return MessageOut(message="Member role updated")
 
 
@@ -141,5 +184,13 @@ async def remove_member(
     await require_workspace_access(db, workspace_id, user, roles={"owner"})
     await workspaces_service.remove_member(
         db, workspace_id=workspace_id, user_id=member_user_id
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="workspace.member_removed",
+        entity="membership",
+        entity_id=member_user_id,
     )
     return MessageOut(message="Member removed")

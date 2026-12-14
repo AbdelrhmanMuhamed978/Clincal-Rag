@@ -13,6 +13,7 @@ from app.core.errors import Conflict, NotFound
 from app.db.mongo import get_db
 from app.models.schemas import MessageOut, RuleIn, RuleOut, RuleUpdate
 from app.repositories import content
+from app.services import audit
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/rules", tags=["rules"])
 
@@ -49,6 +50,14 @@ async def create_rule(
         rule = await content.create_rule(db, workspace_id, payload)
     except DuplicateKeyError as exc:
         raise Conflict("A rule with this ruleId already exists") from exc
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="rule.created",
+        entity="rule",
+        entity_id=str(rule["_id"]),
+    )
     return RuleOut(**rule_out(rule))
 
 
@@ -69,6 +78,14 @@ async def update_rule(
     rule = await db.rules.find_one({"_id": rule_id, "workspaceId": workspace_id})
     if not rule:
         raise NotFound("Rule not found")
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="rule.updated",
+        entity="rule",
+        entity_id=rule_id,
+    )
     return RuleOut(**rule_out(rule))
 
 
@@ -84,4 +101,12 @@ async def delete_rule(
         db, workspace_id, user, roles={"owner", "editor"}
     )
     await content.delete_rule(db, workspace_id, rule_id)
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="rule.deleted",
+        entity="rule",
+        entity_id=rule_id,
+    )
     return MessageOut(message="Rule deleted")

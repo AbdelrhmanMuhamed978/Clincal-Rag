@@ -10,6 +10,7 @@ from app.core.deps import ensure_verified, get_current_user, require_workspace_a
 from app.core.errors import NotFound
 from app.db.mongo import get_db
 from app.repositories import content
+from app.services import audit
 from app.services import guidelines as guidelines_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["guidelines"])
@@ -95,4 +96,13 @@ async def rebuild_abbreviations(
                 "entries": len(entries),
             }
         )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="abbreviations.rebuilt",
+        entity="workspace",
+        entity_id=workspace_id,
+        details={"documentsProcessed": len(results)},
+    )
     return {"documents": results, "documentsProcessed": len(results)}
