@@ -1,0 +1,89 @@
+{
+  "name": "Cross-guideline evaluation: CID 2010 (intra-abdominal) + ESC Dyslipidemia",
+  "documents": [
+    {"id": "dbde1c163bea44c2ac9f0d2d85876415", "fileName": "50-2-133.pdf", "topic": "intra-abdominal infection", "publicationDate": "2010-01-15"},
+    {"id": "7cc6cf013e204ac599a6391193b116cc", "fileName": "___25_Dyslipidemia_ESC.pdf", "topic": "dyslipidemia", "publicationDate": "2025-01-01"}
+  ],
+  "cases": [
+    {
+      "id": "cross-statin-periop",
+      "question": "How should statin therapy be managed perioperatively in a patient on chronic lipid-lowering therapy who now requires emergency abdominal surgery for complicated intra-abdominal infection?",
+      "claims": ["statin", "perioperative", "surgery"],
+      "evidence": ["statin", "lipid", "surgery", "perioperative"],
+      "requiresBothDocs": true,
+      "reason": "CID 2010 covers surgical/source control management; ESC covers statin therapy"
+    },
+    {
+      "id": "cross-sepsis-lipid",
+      "question": "What is the effect of severe intra-abdominal sepsis on lipid metabolism and should lipid-lowering therapy be adjusted during acute infection?",
+      "claims": ["sepsis", "lipid metabolism"],
+      "evidence": ["sepsis", "lipid", "inflammation", "infection"],
+      "requiresBothDocs": true,
+      "reason": "Sepsis effects on lipids require combining infection physiology with lipid management"
+    },
+    {
+      "id": "cross-critical-illness-lipid",
+      "question": "Should lipid-lowering therapy be continued or withheld in a critically ill patient with septic shock secondary to intra-abdominal infection?",
+      "claims": ["critical illness", "lipid-lowering"],
+      "evidence": ["critical", "shock", "lipid", "therapy"],
+      "requiresBothDocs": true,
+      "reason": "CID 2010 covers septic shock management; ESC covers lipid therapy continuation"
+    },
+    {
+      "id": "cross-cvr-post-sepsis",
+      "question": "What is the long-term cardiovascular risk for a patient who survives severe intra-abdominal sepsis and how should dyslipidemia be managed post-recovery?",
+      "claims": ["cardiovascular risk", "post-sepsis"],
+      "evidence": ["cardiovascular", "risk", "sepsis", "dyslipidemia"],
+      "requiresBothDocs": true,
+      "reason": "Requires linking sepsis outcomes to long-term CV risk and lipid management"
+    },
+    {
+      "id": "cross-inflammation-ldl",
+      "question": "How does chronic inflammation from recurrent intra-abdominal infections affect LDL cholesterol targets and cardiovascular risk stratification?",
+      "claims": ["inflammation", "LDL"],
+      "evidence": ["inflammation", "LDL", "cholesterol", "risk"],
+      "requiresBothDocs": true,
+      "reason": "Inflammation affects lipid interpretation; ESC covers LDL targets"
+    },
+    {
+      "id": "cross-antibiotic-statins",
+      "question": "Are there drug interactions between the empiric antibiotics recommended for complicated intra-abdominal infection and statin therapy for dyslipidemia?",
+      "claims": ["antibiotics", "statin", "interaction"],
+      "evidence": ["antibiotic", "statin", "interaction", "piperacillin", "carbapenem"],
+      "requiresBothDocs": true,
+      "reason": "CID 2010 lists empiric antibiotics; ESC covers statin drug interactions"
+    },
+    {
+      "id": "cross-fluid-critical",
+      "question": "What fluid resuscitation strategy is recommended for septic shock from intra-abdominal infection, and does dyslipidemia affect fluid management?",
+      "claims": ["fluid resuscitation", "septic shock"],
+      "evidence": ["fluid", "crystalloid", "shock", "resuscitation"],
+      "requiresBothDocs": false,
+      "reason": "Primarily CID 2010, but tests if dyslipidemia doc is incorrectly retrieved"
+    },
+    {
+      "id": "cross-source-control-cvr",
+      "question": "After source control for intra-abdominal infection, what cardiovascular monitoring is needed in a patient with known dyslipidemia?",
+      "claims": ["source control", "cardiovascular"],
+      "evidence": ["source control", "cardiovascular", "monitoring", "lipid"],
+      "requiresBothDocs": true,
+      "reason": "Post-operative CV monitoring requires both surgical and lipid knowledge"
+    },
+    {
+      "id": "single-cid-empiric",
+      "question": "What empiric antimicrobial therapy is recommended for health care-associated complicated intra-abdominal infection?",
+      "claims": ["empiric", "piperacillin"],
+      "evidence": ["piperacillin tazobactam", "cefepime", "carbapenem"],
+      "requiresBothDocs": false,
+      "reason": "Single-doc baseline from CID 2010 only"
+    },
+    {
+      "id": "single-esc-ldl-target",
+      "question": "What is the LDL cholesterol target for very high-risk patients according to ESC guidelines?",
+      "claims": ["LDL", "target"],
+      "evidence": ["LDL", "target", "very high-risk", "mmol"],
+      "requiresBothDocs": false,
+      "reason": "Single-doc baseline from ESC Dyslipidemia only"
+    }
+  ]
+}
