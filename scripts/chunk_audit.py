@@ -474,6 +474,13 @@ def build_document_from_pdf(
     plan.setdefault(
         "targetTokens", int(getattr(settings, "chunk_target_tokens", 220))
     )
+    header_content = chunker.normalize_header_content(
+        plan.get(
+            "embeddingHeaderContent",
+            getattr(settings, "embedding_header_content", "basic"),
+        )
+    )
+    plan.setdefault("embeddingHeaderContent", header_content)
     strategy = str(plan.get("chunkerStrategy") or "page_bounded_v2").strip().lower()
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     max_tokens = max(100, min(max_tokens, 500))
@@ -491,7 +498,9 @@ def build_document_from_pdf(
         candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
     if settings.chunk_context_headers:
         for chunk in candidates:
-            chunk["contextHeader"] = chunker.context_header(document, chunk)
+            chunk["contextHeader"] = chunker.context_header(
+                document, chunk, content=header_content
+            )
     return DocumentAuditInput(
         document_id=Path(path).name,
         name=Path(path).name,
@@ -647,6 +656,7 @@ def _analyze_document(
         except Exception:
             boilerplate_keys = set()
     include_header = bool(config.get("embedding_include_header", False))
+    include_semantic = bool(config.get("semantic_in_vector", False))
     rerank_char_limit = int(config.get("rerank_char_limit", RERANK_CHAR_LIMIT))
     chunk_max_tokens = int(config.get("chunk_max_tokens", 500))
     records: list[dict[str, Any]] = []
@@ -682,7 +692,9 @@ def _analyze_document(
             rerank_over_chars = False
         else:
             embed_input = chunker.embedding_input(
-                chunk, include_header=include_header
+                chunk,
+                include_header=include_header,
+                include_semantic=include_semantic,
             )
             rerank_input = str(chunk.get("embeddingText") or "").strip()
             if not rerank_input:
@@ -969,6 +981,10 @@ def audit_documents(
         "embedding_include_header": bool(
             config.get("embedding_include_header", False)
         ),
+        "embedding_header_content": chunker.normalize_header_content(
+            config.get("embedding_header_content", "basic")
+        ),
+        "semantic_in_vector": bool(config.get("semantic_in_vector", False)),
         "embedding_max_seq_length": int(embed_tokenizer.max_seq_length),
         "reranker_model": rerank_tokenizer.name,
         "reranker_tokenizer": rerank_tokenizer.info(),
@@ -1121,6 +1137,8 @@ def format_report(result: dict[str, Any]) -> str:
         f"Embedding: {cfg['embedding_model']} | max_seq_length="
         f"{cfg['embedding_max_seq_length']} ({embed_info.get('max_seq_length_source') or 'unknown'}) "
         f"| include_header={cfg['embedding_include_header']}"
+        f" | header_content={cfg.get('embedding_header_content', 'basic')}"
+        f" | semantic_in_vector={cfg.get('semantic_in_vector', False)}"
     )
     lines.append(
         f"Embed tokenizer: {embed_info['source']} | max_seq_length="
@@ -1302,6 +1320,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="override CHUNKER_STRATEGY for PDF mode",
     )
+    parser.add_argument(
+        "--embedding-header-content",
+        choices=["basic", "structured"],
+        default=None,
+        help="override EMBEDDING_HEADER_CONTENT for PDF mode",
+    )
     return parser.parse_args(argv)
 
 
@@ -1349,8 +1373,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.chunker_strategy is not None:
         chunker_strategy = str(args.chunker_strategy)
     chunk_target_tokens = int(getattr(settings, "chunk_target_tokens", 220))
+    header_content = chunker.normalize_header_content(
+        getattr(settings, "embedding_header_content", "basic")
+    )
+    if args.embedding_header_content is not None:
+        header_content = chunker.normalize_header_content(
+            args.embedding_header_content
+        )
     config = {
         "embedding_include_header": bool(settings.embedding_include_header),
+        "embedding_header_content": header_content,
+        "semantic_in_vector": bool(
+            getattr(settings, "semantic_in_vector", False)
+        ),
         "chunk_max_tokens": int(settings.chunk_max_tokens),
         "chunk_structure_enabled": structure_enabled,
         "chunker_strategy": chunker_strategy,
@@ -1392,6 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
                         "structureEnabled": structure_enabled,
                         "chunkerStrategy": chunker_strategy,
                         "targetTokens": chunk_target_tokens,
+                        "embeddingHeaderContent": header_content,
                     },
                     token_counter=embed_tokenizer,
                 )

@@ -172,6 +172,10 @@ async def chunk_document(
     plan.setdefault("structureEnabled", settings.chunk_structure_enabled)
     plan.setdefault("chunkerStrategy", settings.chunker_strategy)
     plan.setdefault("targetTokens", settings.chunk_target_tokens)
+    plan.setdefault(
+        "embeddingHeaderContent",
+        getattr(settings, "embedding_header_content", "basic"),
+    )
     strategy = str(
         plan.get("chunkerStrategy") or chunker.PAGE_BOUNDED_V2_STRATEGY
     ).strip().lower()
@@ -194,8 +198,13 @@ async def chunk_document(
     else:
         candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
     if settings.chunk_context_headers:
+        header_content = chunker.normalize_header_content(
+            plan.get("embeddingHeaderContent", "basic")
+        )
         for chunk in candidates:
-            chunk["contextHeader"] = chunker.context_header(document, chunk)
+            chunk["contextHeader"] = chunker.context_header(
+                document, chunk, content=header_content
+            )
     semantic_enabled = bool(
         plan.get("semantic")
         or (settings.chunk_semantic_enabled and inference is not None)
@@ -364,6 +373,9 @@ async def chunk_document(
                         chunker.embedding_input(
                             doc,
                             include_header=settings.embedding_include_header,
+                            include_semantic=getattr(
+                                settings, "semantic_in_vector", False
+                            ),
                         )
                     ),
                 )

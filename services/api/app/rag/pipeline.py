@@ -12,6 +12,7 @@ from app.core import metrics as METRICS
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.rag import case_snapshot as CS
+from app.rag import embed_tokens
 from app.rag import facts as F
 from app.rag import guidelines as GD
 from app.rag import labs as L
@@ -102,6 +103,7 @@ Evidence facets: {facets}
 Sources:
 {context}
 
+Some sources include a CONTEXT ONLY block with surrounding section text. That block is background context only: never cite it, never copy a QUOTE from it, and never use it as evidence. Every RECOMMENDATION and QUOTE must come from the numbered source text itself.
 First identify the exact decision requested. For a question about an induction regimen, include the named induction regimen, dose, duration and baseline toxicity monitoring. Do not substitute consolidation or maintenance therapy for induction.
 List up to {k} recommendations from the sources that directly address the problem and cover every evidence facet that is directly supported by a source. Stay close to the source wording: keep "suggest" as suggest and "recommend" as recommend, and copy numbers, doses and units exactly.
 Keep every population, severity and condition from the source (for example "severe", "adults", "unless a contraindication exists", "only if"). The QUOTE must contain those words. Keep negations ("not", "against", "no recommendation") exactly.
@@ -435,9 +437,67 @@ def _interleave(lists):
     return out
 
 
-def context_text(sources):
-    return "\n".join(f"[{s['id']}] {s['label']} | {s['section']} | p.{s['page']}" + (f" | {s['strength']}" if s["strength"] else "")
-                     + f"\n{s['text']}\n" for s in sources.values())
+def context_text(sources, parent_context=None):
+    blocks = []
+    for s in sources.values():
+        block = (
+            f"[{s['id']}] {s['label']} | {s['section']} | p.{s['page']}"
+            + (f" | {s['strength']}" if s["strength"] else "")
+            + f"\n{s['text']}\n"
+        )
+        parent = (parent_context or {}).get(s["id"])
+        if parent:
+            block += (
+                f"[CONTEXT ONLY — {s['id']} surrounding section, not citable "
+                f"evidence]\n{parent}\n"
+            )
+        blocks.append(block)
+    return "\n".join(blocks)
+
+
+def _parent_expansion_settings() -> tuple[bool, int]:
+    try:
+        settings = get_settings()
+        return (
+            bool(getattr(settings, "parent_expansion", True)),
+            int(getattr(settings, "parent_expansion_budget_tokens", 800)),
+        )
+    except Exception:
+        return True, 800
+
+
+def allocate_parent_context(
+    sources,
+    *,
+    enabled: bool | None = None,
+    budget_tokens: int | None = None,
+) -> dict[str, str]:
+    """Parent section text per source, shared within a per-problem token budget.
+
+    The parent is background context for the drafter and judge only. Citations,
+    highlights and the verifier keep pointing at the child unit's own text.
+    """
+    default_enabled, default_budget = _parent_expansion_settings()
+    if enabled is None:
+        enabled = default_enabled
+    if budget_tokens is None:
+        budget_tokens = default_budget
+    if not enabled or budget_tokens <= 0:
+        return {}
+    allocated: dict[str, str] = {}
+    remaining = int(budget_tokens)
+    for source_id, source in sources.items():
+        text = str(source.get("parentText") or "").strip()
+        if not text:
+            continue
+        if _norm(text) == _norm(str(source.get("text") or "")):
+            continue
+        cost = embed_tokens.estimate_tokens(text)
+        if cost > remaining:
+            continue
+        allocated[str(source_id)] = text
+        remaining -= cost
+    return allocated
 
 
 def _cite(s):
@@ -651,6 +711,7 @@ def _checked_entry(
     *,
     recommendation: str | None = None,
     condition_stems: set[str] | None = None,
+    context_only: str | None = None,
 ) -> tuple[dict, list[str]]:
     """Build an answer entry only after recording every deterministic check."""
     item = repair_item(item, sources)
@@ -678,6 +739,8 @@ def _checked_entry(
         "quote": item["quote"],
         "checks": checks,
     }
+    if context_only:
+        entry["contextOnly"] = context_only
     if item.get("repaired"):
         entry["repaired"] = item["repaired"]
     if item["tag"] in sources:
@@ -1219,11 +1282,15 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
     lists, errors = [], 0
     degraded_hits = 0
     facet_counts: dict[str, int] = {}
+    traces: list[dict] = []
     for facet, result in zip(facets, rets):
         if isinstance(result, Exception):
             errors += 1
             facet_counts[facet["name"]] = 0
             continue
+        trace = result.get("trace")
+        if isinstance(trace, dict):
+            traces.append({"facet": facet["name"], "phase": "facet", **trace})
         if result.get("degraded"):
             degraded_hits += 1
         ctx = result.get("context", "")
@@ -1263,6 +1330,11 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         for facet, result in zip(uncovered, refined_rets):
             if isinstance(result, Exception):
                 continue
+            trace = result.get("trace")
+            if isinstance(trace, dict):
+                traces.append(
+                    {"facet": facet["name"], "phase": "refined", **trace}
+                )
             if result.get("degraded"):
                 degraded_hits += 1
             ctx = result.get("context", "")
@@ -1306,6 +1378,9 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         for result in broad_rets:
             if isinstance(result, Exception):
                 continue
+            trace = result.get("trace")
+            if isinstance(trace, dict):
+                traces.append({"phase": "broad", **trace})
             if result.get("chunks"):
                 broad_lists.append(sources_from_chunks(result["chunks"]))
             elif result.get("context"):
@@ -1335,6 +1410,7 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         "missingFacets": [] if diagnostic else missing_facets,
         "diagnostic": diagnostic,
         "sources": srcs,
+        "retrievalTrace": traces,
         "errored": errors == len(rets),
         "degraded": degraded_hits > 0,
         "rerankFailed": degraded_hits > 0,
@@ -1421,6 +1497,7 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
             for source in sources.values()
         ],
         "llm_meta": {},
+        "retrievalTrace": ret.get("retrievalTrace") or [],
     }
     if ret["errored"]:
         return res | {
@@ -1430,6 +1507,7 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         }
     if not sources:
         return res
+    parent_context = allocate_parent_context(sources)
     k = p.get("max_items", 6)
     prompts = prompts or {}
     _ans_prompt = prompts.get("answer") or ANSWER_PROMPT
@@ -1447,7 +1525,7 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
             patient=patient,
             k=k,
             facets=facets,
-            context=context_text(sources),
+            context=context_text(sources, parent_context),
         ),
         600 + 80 * k,
     )
@@ -1464,7 +1542,13 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     stems = p.get("topic") if "topic" in p else topic_stems(p["title"])
     items = parse_items(out)
     for it in items:
-        entry, issues = _checked_entry(it, sources, stems, snapshot)
+        entry, issues = _checked_entry(
+            it,
+            sources,
+            stems,
+            snapshot,
+            context_only=parent_context.get(it["tag"]),
+        )
         _record_entry(res, entry, issues)
     if res["items"]:
         res["status"] = "partial" if res["missingFacets"] else "ok"
@@ -1509,13 +1593,18 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
                     patient=patient,
                     k=k,
                     facets=facets,
-                    context=context_text(sources),
+                    context=context_text(sources, parent_context),
                 ),
                 600 + 80 * k,
             )
             for it in parse_items(out):
                 entry, issues = _checked_entry(
-                    it, sources, stems, snapshot, recommendation=it["rec"]
+                    it,
+                    sources,
+                    stems,
+                    snapshot,
+                    recommendation=it["rec"],
+                    context_only=parent_context.get(it["tag"]),
                 )
                 _record_entry(res, entry, issues)
             if res["items"]:
@@ -1566,6 +1655,7 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
                 snapshot,
                 recommendation=display or quote,
                 condition_stems=condition_stems,
+                context_only=parent_context.get(item["tag"]),
             )
             _record_entry(res, entry, issues)
             if not issues:
@@ -3213,6 +3303,7 @@ async def analyze(
                 "unverified": [],
                 "sources": [],
                 "llm_meta": {},
+                "retrievalTrace": [],
             }
         try:
             return await answer_problem(
@@ -3244,6 +3335,7 @@ async def analyze(
                 "unverified": [],
                 "sources": [],
                 "llm_meta": meta,
+                "retrievalTrace": ret.get("retrievalTrace") or [],
             }
 
     await emit(f"Drafting and checking {len(plan)} answer(s)")

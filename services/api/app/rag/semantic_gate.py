@@ -21,6 +21,11 @@ A deterministic checker has already accepted every item below. Your only job
 is to reject an item when its recommendation is not fully entailed by its
 quoted passage. You must not add, rewrite or "improve" anything.
 
+Some items include a contextOnly field: background text from the surrounding
+section. contextOnly is NOT citable evidence. Judge entailment against the
+item's quote only; reject an item when its recommendation relies on wording
+that appears only in contextOnly and not in the quote.
+
 Reject when the recommendation adds or changes any of:
 - a dose, number, duration or unit that the quote does not state
 - a population (adults, children, pregnancy), severity or comorbidity
@@ -37,6 +42,8 @@ Return ONLY JSON, exactly one decision per item id:
 
 MAX_ITEMS = 30
 MAX_QUOTE_CHARS = 1200
+MAX_CONTEXT_CHARS = 1200
+MAX_TOTAL_CONTEXT_CHARS = 3000
 
 
 def count_items(problems: list[dict]) -> int:
@@ -137,14 +144,20 @@ async def run_semantic_gate(problems: list[dict], backend) -> dict:
         )
     if not gate_items:
         return result
-    payload = [
-        {
+    payload = []
+    remaining_context = MAX_TOTAL_CONTEXT_CHARS
+    for item_id, _, item in gate_items:
+        entry = {
             "id": item_id,
             "recommendation": str(item.get("recommendation") or ""),
             "quote": str(item.get("quote") or "")[:MAX_QUOTE_CHARS],
         }
-        for item_id, _, item in gate_items
-    ]
+        context_only = str(item.get("contextOnly") or "").strip()
+        if context_only and remaining_context > 0:
+            clipped = context_only[: min(MAX_CONTEXT_CHARS, remaining_context)]
+            entry["contextOnly"] = clipped
+            remaining_context -= len(clipped)
+        payload.append(entry)
     generate = getattr(backend, "generate_low_reasoning", None)
     if generate is None:
         generate = backend.generate

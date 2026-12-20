@@ -44,6 +44,7 @@ DEFAULT_CHILD_MAX_TOKENS = 300
 DEFAULT_REC_MAX_TOKENS = 200
 DEFAULT_PARENT_MAX_TOKENS = 800
 DEFAULT_HEADER_BUDGET_TOKENS = 48
+STRUCTURED_HEADER_EXTRA_TOKENS = 24
 DEFAULT_OVERLAP_SENTENCES = 1
 MIN_UNIT_TOKENS = 8
 
@@ -413,6 +414,9 @@ def build_units(
         0, int(plan.get("overlapSentences", DEFAULT_OVERLAP_SENTENCES))
     )
     header_budget = int(plan.get("headerBudgetTokens", DEFAULT_HEADER_BUDGET_TOKENS))
+    header_content = chunker.normalize_header_content(
+        plan.get("embeddingHeaderContent", "basic")
+    )
     excluded = {
         int(value) for value in (plan.get("excludePages") or []) if int(value) > 0
     }
@@ -625,10 +629,19 @@ def build_units(
         if cached is not None:
             return cached
         if document is not None:
-            header = chunker.context_header(document, {"section": leaf, "page": page})
+            header = chunker.context_header(
+                document,
+                {"section": leaf, "page": page},
+                content=header_content,
+            )
             value = count(header + "\n") + 1
         else:
             value = header_budget
+        if header_content == chunker.HEADER_CONTENT_STRUCTURED:
+            # The stored structured header also carries sectionPath, the
+            # recommendation number and strength; reserve room so the unit
+            # still fits the embedder limit after the header is prepended.
+            value += STRUCTURED_HEADER_EXTRA_TOKENS
         reserve_cache[key] = value
         return value
 

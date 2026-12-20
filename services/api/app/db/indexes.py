@@ -19,26 +19,41 @@ from app.core.logging import get_logger
 
 log = get_logger(__name__)
 
+VECTOR_FILTER_PATHS: list[str] = [
+    "workspaceId",
+    "documentId",
+    "indexStatus",
+    "guidelineStatus",
+    "society",
+    "year",
+    # Phase C3 unit filters (legacy chunks simply have no unitType/parentId).
+    "unitType",
+    "parentId",
+    "sectionPath",
+]
+
 VECTOR_FIELDS: list[dict[str, Any]] = [
     {"type": "vector", "path": "embedding", "numDimensions": 768, "similarity": "cosine"},
-    {"type": "filter", "path": "workspaceId"},
-    {"type": "filter", "path": "documentId"},
-    {"type": "filter", "path": "indexStatus"},
-    {"type": "filter", "path": "guidelineStatus"},
-    {"type": "filter", "path": "society"},
-    {"type": "filter", "path": "year"},
+    *[{"type": "filter", "path": path} for path in VECTOR_FILTER_PATHS],
+]
+
+TEXT_FIELDS: list[str] = [
+    "text",
+    "section",
+    "title",
+    "workspaceId",
+    "indexStatus",
+    "guidelineStatus",
+    # Phase C3: unit filters + BM25 semantic field (SEMANTIC_IN_TEXT_INDEX).
+    "sectionPath",
+    "unitType",
+    "parentId",
+    "semantic",
 ]
 
 TEXT_MAPPINGS = {
     "dynamic": False,
-    "fields": {
-        "text": {"type": "string"},
-        "section": {"type": "string"},
-        "title": {"type": "string"},
-        "workspaceId": {"type": "string"},
-        "indexStatus": {"type": "string"},
-        "guidelineStatus": {"type": "string"},
-    },
+    "fields": {name: {"type": "string"} for name in TEXT_FIELDS},
 }
 
 
@@ -158,6 +173,53 @@ async def _create_search_index(collection, model: SearchIndexModel) -> None:
     await _maybe_await(result)
 
 
+async def _update_search_index(collection, name: str, definition: dict[str, Any]) -> None:
+    update = getattr(collection, "update_search_index", None)
+    if update is None:
+        raise RuntimeError("pymongo does not support update_search_index")
+    result = update(name, definition)
+    await _maybe_await(result)
+
+
+def _index_definition(idx: dict[str, Any]) -> dict[str, Any]:
+    for key in ("latestDefinition", "definition"):
+        value = idx.get(key)
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _vector_definition(settings) -> dict[str, Any]:
+    definition = {"fields": [dict(field) for field in VECTOR_FIELDS]}
+    definition["fields"][0]["numDimensions"] = settings.embedding_dim
+    return definition
+
+
+def _vector_has_filters(idx: dict[str, Any]) -> bool:
+    """True when the index definition already declares every C3 filter path.
+
+    Unknown definition shapes return True so we never churn an index we cannot
+    inspect; Atlas returns ``latestDefinition`` for created indexes.
+    """
+    fields = _index_definition(idx).get("fields")
+    if not isinstance(fields, list):
+        return True
+    present = {
+        str(field.get("path"))
+        for field in fields
+        if isinstance(field, dict) and field.get("path")
+    }
+    return all(path in present for path in VECTOR_FILTER_PATHS)
+
+
+def _text_has_fields(idx: dict[str, Any]) -> bool:
+    mappings = _index_definition(idx).get("mappings")
+    fields = mappings.get("fields") if isinstance(mappings, dict) else None
+    if not isinstance(fields, dict):
+        return True
+    return all(name in fields for name in TEXT_FIELDS)
+
+
 async def _wait_until_queryable(
     collection,
     name: str,
@@ -201,12 +263,22 @@ async def ensure_vector_index(db, *, wait_seconds: int | None = None) -> dict[st
         existing = []
     for idx in existing:
         if idx.get("name") == name:
+            definition = _vector_definition(settings)
+            if not _vector_has_filters(idx):
+                try:
+                    await _update_search_index(collection, name, definition)
+                    log.info("vector_index_updated", index=name)
+                except Exception as exc:
+                    log.warning(
+                        "vector_index_update_failed", index=name, error=str(exc)
+                    )
+                else:
+                    return await _wait_until_queryable(collection, name, wait)
             if idx.get("queryable") or idx.get("status") == "READY":
                 return idx
             return await _wait_until_queryable(collection, name, wait)
 
-    definition = {"fields": [dict(f) for f in VECTOR_FIELDS]}
-    definition["fields"][0]["numDimensions"] = settings.embedding_dim
+    definition = _vector_definition(settings)
     model = SearchIndexModel(name=name, type="vectorSearch", definition=definition)
     try:
         await _create_search_index(collection, model)
@@ -231,6 +303,18 @@ async def ensure_text_index(db, *, wait_seconds: int | None = None) -> dict[str,
         existing = []
     for idx in existing:
         if idx.get("name") == name:
+            if not _text_has_fields(idx):
+                try:
+                    await _update_search_index(
+                        collection, name, {"mappings": TEXT_MAPPINGS}
+                    )
+                    log.info("text_index_updated", index=name)
+                except Exception as exc:
+                    log.warning(
+                        "text_index_update_failed", index=name, error=str(exc)
+                    )
+                else:
+                    return await _wait_until_queryable(collection, name, wait)
             if idx.get("queryable") or idx.get("status") == "READY":
                 return idx
             return await _wait_until_queryable(collection, name, wait)

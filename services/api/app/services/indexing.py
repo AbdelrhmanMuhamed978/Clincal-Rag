@@ -27,6 +27,7 @@ def count_truncated_embeddings(
     count_tokens: Callable[[str], int],
     limit: int,
     include_header: bool,
+    include_semantic: bool = False,
 ) -> int:
     """Embedding inputs that exceed the embedder limit (must be 0 at index time).
 
@@ -37,7 +38,11 @@ def count_truncated_embeddings(
         1
         for chunk in chunks
         if count_tokens(
-            chunker.embedding_input(chunk, include_header=include_header)
+            chunker.embedding_input(
+                chunk,
+                include_header=include_header,
+                include_semantic=include_semantic,
+            )
         )
         > limit
     )
@@ -71,6 +76,7 @@ async def index_document(
     progress: Progress | None = None,
 ) -> int:
     settings = get_settings()
+    include_semantic = bool(getattr(settings, "semantic_in_vector", False))
     workspace_id = document["workspaceId"]
     document_id = document["_id"]
     current = await content.get_document(db, workspace_id, document_id)
@@ -99,7 +105,9 @@ async def index_document(
     def _embedding_hash(chunk: dict[str, Any]) -> str:
         return hashlib.sha256(
             chunker.embedding_input(
-                chunk, include_header=settings.embedding_include_header
+                chunk,
+                include_header=settings.embedding_include_header,
+                include_semantic=include_semantic,
             ).encode("utf-8")
         ).hexdigest()
 
@@ -132,6 +140,7 @@ async def index_document(
         count_tokens=counter.count,
         limit=counter.max_seq_length,
         include_header=settings.embedding_include_header,
+        include_semantic=include_semantic,
     )
     if truncated_total:
         log.warning(
@@ -148,7 +157,9 @@ async def index_document(
             batch = chunks[start : start + BATCH_SIZE]
             texts = [
                 chunker.embedding_input(
-                    chunk, include_header=settings.embedding_include_header
+                    chunk,
+                    include_header=settings.embedding_include_header,
+                    include_semantic=include_semantic,
                 )
                 for chunk in batch
             ]

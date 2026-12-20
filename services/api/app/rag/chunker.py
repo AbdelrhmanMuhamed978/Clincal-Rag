@@ -208,13 +208,32 @@ def _merge_boilerplate_blocks(blocks: list[str], keys: set[str]) -> list[str]:
     return merged
 
 
-def context_header(document: dict[str, Any], chunk: dict[str, Any]) -> str:
+HEADER_CONTENT_BASIC = "basic"
+HEADER_CONTENT_STRUCTURED = "structured"
+
+
+def normalize_header_content(value: Any) -> str:
+    """Map the header-content setting to "basic" or "structured"."""
+    text = str(value or "").strip().lower()
+    if text in {"structured", "structure", "full"}:
+        return HEADER_CONTENT_STRUCTURED
+    return HEADER_CONTENT_BASIC
+
+
+def context_header(
+    document: dict[str, Any],
+    chunk: dict[str, Any],
+    *,
+    content: str = HEADER_CONTENT_BASIC,
+) -> str:
     """Short, deterministic context prepended to the embedded text.
 
     The stored chunk text stays verbatim; this header only exists so a row such
     as "Ceftriaxone 2 g IV q24h" is embedded with its guideline, section and
-    page instead of alone.
+    page instead of alone. ``content="structured"`` additionally carries the
+    sectionPath, recommendation number and strength for the C4 bake-off.
     """
+    structured = normalize_header_content(content) == HEADER_CONTENT_STRUCTURED
     parts = [str(document.get("title") or document.get("fileName") or "Guideline")]
     society = str(document.get("society") or "").strip()
     if society:
@@ -225,9 +244,24 @@ def context_header(document: dict[str, Any], chunk: dict[str, Any]) -> str:
     version = str(document.get("version") or "").strip()
     if version:
         parts.append(f"v{version}")
-    section = str(chunk.get("section") or "").strip()
-    if section:
-        parts.append(section)
+    section_path = [
+        str(part).strip()
+        for part in (chunk.get("sectionPath") or [])
+        if str(part).strip()
+    ]
+    if structured and section_path:
+        parts.append(" > ".join(section_path))
+    else:
+        section = str(chunk.get("section") or "").strip()
+        if section:
+            parts.append(section)
+    if structured:
+        recommendation = chunk.get("recommendation")
+        if recommendation is not None and str(recommendation).strip():
+            parts.append(f"Rec {str(recommendation).strip()}")
+        strength = chunk.get("grade") or chunk.get("strength")
+        if strength is not None and str(strength).strip():
+            parts.append(str(strength).strip())
     parts.append(f"p.{chunk.get('page')}")
     if chunk.get("table"):
         parts.append("table")
@@ -251,18 +285,27 @@ def embedding_text(chunk: dict[str, Any]) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def embedding_input(chunk: dict[str, Any], *, include_header: bool = True) -> str:
-    """Vector-search input: verbatim text, optionally prefixed by the header.
+def embedding_input(
+    chunk: dict[str, Any],
+    *,
+    include_header: bool = True,
+    include_semantic: bool = False,
+) -> str:
+    """Vector-search input: verbatim text, optionally header and semantics.
 
-    The LLM summary stays out of the vector so generic clinical wording does
-    not pull loosely related passages ahead of the verbatim match. Running
+    The LLM summary stays out of the vector by default so generic clinical
+    wording does not pull loosely related passages ahead of the verbatim match;
+    ``include_semantic=True`` opts in for the Phase C3 bake-off. Running
     headers and footers are omitted from this derived input; stored text is
     unchanged.
     """
     keys = set(chunk.get("boilerplateKeys") or [])
     text = _without_boilerplate(str(chunk.get("text") or "").strip(), keys)
     header = str(chunk.get("contextHeader") or "").strip() if include_header else ""
-    return "\n".join(part for part in (header, text) if part)
+    semantic = (
+        str(chunk.get("semantic") or "").strip() if include_semantic else ""
+    )
+    return "\n".join(part for part in (header, semantic, text) if part)
 
 
 def is_verbatim(chunk_text: str, page_text: str) -> bool:

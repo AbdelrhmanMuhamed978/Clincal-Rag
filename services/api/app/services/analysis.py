@@ -27,27 +27,88 @@ log = get_logger(__name__)
 Emit = Callable[[str], Awaitable[None]]
 
 
+#: Unit types that may appear as retrieval hits. Parent units are context
+#: only (stored, never embedded); legacy chunks have no unitType at all and
+#: manually merged review chunks stay retrievable.
+RETRIEVABLE_UNIT_TYPES = frozenset({"rec", "child", "table", "merged"})
+
+
+def _not_retrievable_reason(
+    doc: dict[str, Any], active_chunker_version: str | None = None
+) -> str:
+    """Why a chunk row cannot be a retrieval hit ("" when it can)."""
+    if doc.get("superseded"):
+        return "superseded"
+    if doc.get("indexStatus") != "indexed":
+        return "not_indexed"
+    unit_type = str(doc.get("unitType") or "").strip()
+    if unit_type == "parent":
+        return "parent_unit"
+    if unit_type and unit_type not in RETRIEVABLE_UNIT_TYPES:
+        return f"unit_type_{unit_type}"
+    active = str(active_chunker_version or "").strip()
+    if not active:
+        return ""
+    chunk_version = str(doc.get("chunkerVersion") or "").strip()
+    if chunk_version:
+        return "" if chunk_version == active else "inactive_chunker_version"
+    # Chunks written before versioning existed count as the v2 generation.
+    return "" if active == "2" else "inactive_chunker_version"
+
+
 def retrievable(
     doc: dict[str, Any], active_chunker_version: str | None = None
 ) -> bool:
-    """Only live, indexed chunks of the active chunker generation may retrieve.
+    """Only live, indexed child/rec/table hits of the active chunker generation.
 
     Parent context units (``unitType == "parent"``) are never embedded, and a
     document may only be searched through the chunker version recorded in its
     ``activeChunkerVersion``. Legacy documents without that field stay open.
     """
-    if doc.get("indexStatus") != "indexed" or doc.get("superseded"):
-        return False
-    if doc.get("unitType") == "parent":
-        return False
-    active = str(active_chunker_version or "").strip()
-    if not active:
-        return True
-    chunk_version = str(doc.get("chunkerVersion") or "").strip()
-    if chunk_version:
-        return chunk_version == active
-    # Chunks written before versioning existed count as the v2 generation.
-    return active == "2"
+    return not _not_retrievable_reason(doc, active_chunker_version)
+
+
+def build_retrieval_filter(
+    workspace_id: str,
+    include_draft: bool,
+    *,
+    unit_types: list[str] | tuple[str, ...] | None = None,
+    parent_id: str | None = None,
+    section_path: str | None = None,
+) -> dict[str, Any]:
+    """Atlas Vector Search filter: workspace/status always, unit filters optional."""
+    status: Any = {"$in": ["final", "draft"]} if include_draft else "final"
+    query: dict[str, Any] = {
+        "workspaceId": workspace_id,
+        "indexStatus": "indexed",
+        "guidelineStatus": status,
+    }
+    types = [str(value) for value in (unit_types or []) if str(value)]
+    if types:
+        query["unitType"] = types[0] if len(types) == 1 else {"$in": types}
+    if parent_id:
+        query["parentId"] = str(parent_id)
+    if section_path:
+        query["sectionPath"] = str(section_path)
+    return query
+
+
+def expand_to_parent(
+    hit: dict[str, Any], parent: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Return a copy of ``hit`` with its parent section attached as context.
+
+    The child hit (chunk_id, text, page, bbox) is untouched so citations,
+    highlights and the verifier stay scoped to the child unit; only
+    ``parent_text`` and parent page bounds are added for drafter/judge context.
+    """
+    expanded = dict(hit)
+    if not parent:
+        return expanded
+    expanded["parent_text"] = str(parent.get("text") or "")
+    expanded["parent_page_start"] = parent.get("pageStart") or parent.get("page")
+    expanded["parent_page_end"] = parent.get("pageEnd") or parent.get("page")
+    return expanded
 
 
 def _cosine(left: list[float], right: list[float]) -> float:
@@ -58,21 +119,36 @@ def _cosine(left: list[float], right: list[float]) -> float:
     return dot / norm if norm else 0.0
 
 
+def _section_cap_trace(
+    results: list[dict[str, Any]], cap: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep at most `cap` chunks per (document, section) and report drops."""
+    if cap <= 0:
+        return list(results), []
+    counts: dict[tuple[str, str], int] = {}
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    for result in results:
+        key = (str(result.get("document_id")), str(result.get("section")))
+        if counts.get(key, 0) >= cap:
+            dropped.append(
+                {
+                    "id": str(result.get("chunk_id")),
+                    "score": float(result.get("rerank_score") or 0.0),
+                    "reason": "section_cap",
+                }
+            )
+            continue
+        counts[key] = counts.get(key, 0) + 1
+        kept.append(result)
+    return kept, dropped
+
+
 def _section_cap(
     results: list[dict[str, Any]], cap: int
 ) -> list[dict[str, Any]]:
     """Keep at most `cap` chunks per (document, section)."""
-    if cap <= 0:
-        return list(results)
-    counts: dict[tuple[str, str], int] = {}
-    kept: list[dict[str, Any]] = []
-    for result in results:
-        key = (str(result.get("document_id")), str(result.get("section")))
-        if counts.get(key, 0) >= cap:
-            continue
-        counts[key] = counts.get(key, 0) + 1
-        kept.append(result)
-    return kept
+    return _section_cap_trace(results, cap)[0]
 
 
 def _mmr_select(
@@ -133,29 +209,58 @@ def _evidence_key(text: str) -> str:
     return re.sub(r"[\W_]+", " ", lowered).strip()
 
 
-def _dedupe_evidence(
+def _dedupe_evidence_trace(
     results: list[dict[str, Any]], *, per_page: int = 3
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Drop repeated fragments (same table extracted twice) and thin out pages."""
     kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
     keys: list[str] = []
     page_counts: dict[tuple[str, str], int] = {}
     for result in results:
         key = _evidence_key(result.get("text") or "")
         if not key:
+            dropped.append(
+                {
+                    "id": str(result.get("chunk_id")),
+                    "score": float(result.get("rerank_score") or 0.0),
+                    "reason": "empty_text",
+                }
+            )
             continue
         if any(
             key == other or (len(key) > 160 and (key in other or other in key))
             for other in keys
         ):
+            dropped.append(
+                {
+                    "id": str(result.get("chunk_id")),
+                    "score": float(result.get("rerank_score") or 0.0),
+                    "reason": "duplicate_text",
+                }
+            )
             continue
         page_key = (str(result.get("document_id")), str(result.get("page")))
         if page_counts.get(page_key, 0) >= per_page:
+            dropped.append(
+                {
+                    "id": str(result.get("chunk_id")),
+                    "score": float(result.get("rerank_score") or 0.0),
+                    "reason": "page_limit",
+                }
+            )
             continue
         keys.append(key)
         page_counts[page_key] = page_counts.get(page_key, 0) + 1
         kept.append(result)
-    return kept
+    return kept, dropped
+
+
+def _dedupe_evidence(
+    results: list[dict[str, Any]], *, per_page: int = 3
+) -> list[dict[str, Any]]:
+    """Drop repeated fragments (same table extracted twice) and thin out pages."""
+    return _dedupe_evidence_trace(results, per_page=per_page)[0]
 
 
 class AtlasRetriever:
@@ -172,6 +277,9 @@ class AtlasRetriever:
         top_k: int,
         num_candidates: int | None = None,
         candidate_limit: int | None = None,
+        unit_types: list[str] | tuple[str, ...] | None = None,
+        parent_id: str | None = None,
+        section_path: str | None = None,
     ) -> None:
         self.db = db
         self.inference = inference
@@ -181,14 +289,41 @@ class AtlasRetriever:
         self.top_k = max(1, min(top_k, 20))
         self.num_candidates = num_candidates
         self.candidate_limit = candidate_limit
+        self.unit_types = tuple(str(t) for t in (unit_types or ()) if str(t))
+        self.parent_id = parent_id
+        self.section_path = section_path
 
     def _filter(self) -> dict[str, Any]:
-        status = {"$in": ["final", "draft"]} if self.include_draft else "final"
-        return {
-            "workspaceId": self.workspace_id,
-            "indexStatus": "indexed",
-            "guidelineStatus": status,
-        }
+        return build_retrieval_filter(
+            self.workspace_id,
+            self.include_draft,
+            unit_types=self.unit_types,
+            parent_id=self.parent_id,
+            section_path=self.section_path,
+        )
+
+    def _text_filter_clauses(self) -> list[dict[str, Any]]:
+        filters: list[dict[str, Any]] = [
+            {"equals": {"path": "workspaceId", "value": self.workspace_id}},
+            {"equals": {"path": "indexStatus", "value": "indexed"}},
+        ]
+        if not self.include_draft:
+            filters.append(
+                {"equals": {"path": "guidelineStatus", "value": "final"}}
+            )
+        if self.unit_types:
+            filters.append(
+                {"in": {"path": "unitType", "value": list(self.unit_types)}}
+            )
+        if self.parent_id:
+            filters.append(
+                {"equals": {"path": "parentId", "value": self.parent_id}}
+            )
+        if self.section_path:
+            filters.append(
+                {"equals": {"path": "sectionPath", "value": self.section_path}}
+            )
+        return filters
 
     async def _active_versions(
         self, document_ids: set[str]
@@ -205,10 +340,35 @@ class AtlasRetriever:
             for row in rows
         }
 
+    async def expand_to_parent(self, hit: dict[str, Any]) -> dict[str, Any]:
+        """Single-hit helper: attach the stored parent section as context.
+
+        Returns a copy; the child hit stays the citation/highlight/verifier
+        target. With PARENT_EXPANSION off the hit is returned unchanged.
+        """
+        settings = get_settings()
+        if not bool(getattr(settings, "parent_expansion", True)):
+            return dict(hit)
+        parent_id = str(hit.get("parent_id") or "")
+        if not parent_id:
+            return dict(hit)
+        row = await self.db.chunks.find(
+            {
+                "_id": parent_id,
+                "workspaceId": self.workspace_id,
+                "unitType": "parent",
+            },
+            {"text": 1, "pageStart": 1, "pageEnd": 1, "page": 1},
+        ).to_list(length=1)
+        return expand_to_parent(hit, row[0] if row else None)
+
     async def _expand_parents(
         self, results: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """Fetch parent context by parentId (parents are stored, not embedded)."""
+        settings = get_settings()
+        if not bool(getattr(settings, "parent_expansion", True)):
+            return results
         parent_ids = sorted(
             {str(item.get("parent_id")) for item in results if item.get("parent_id")}
         )
@@ -223,14 +383,10 @@ class AtlasRetriever:
             {"text": 1, "pageStart": 1, "pageEnd": 1, "page": 1},
         ).to_list(length=None)
         by_id = {str(row.get("_id")): row for row in rows}
-        for item in results:
-            parent = by_id.get(str(item.get("parent_id") or ""))
-            if parent is None:
-                continue
-            item["parent_text"] = str(parent.get("text") or "")
-            item["parent_page_start"] = parent.get("pageStart") or parent.get("page")
-            item["parent_page_end"] = parent.get("pageEnd") or parent.get("page")
-        return results
+        return [
+            expand_to_parent(item, by_id.get(str(item.get("parent_id") or "")))
+            for item in results
+        ]
 
     async def _vector_search(self, query_vector: list[float]) -> list[dict[str, Any]]:
         settings = get_settings()
@@ -294,20 +450,16 @@ class AtlasRetriever:
         candidate_limit = self.candidate_limit or settings.vector_candidate_limit
         if not settings.hybrid_search_enabled:
             return []
-        filters = [
-            {"equals": {"path": "workspaceId", "value": self.workspace_id}},
-            {"equals": {"path": "indexStatus", "value": "indexed"}},
-        ]
-        if not self.include_draft:
-            filters.append(
-                {"equals": {"path": "guidelineStatus", "value": "final"}}
-            )
+        filters = self._text_filter_clauses()
+        paths = ["text", "section", "title"]
+        if bool(getattr(settings, "semantic_in_text_index", False)):
+            paths.append("semantic")
         stage = {
             "$search": {
                 "index": settings.text_index_name,
                 "compound": {
                     "must": [
-                        {"text": {"query": query, "path": ["text", "section", "title"]}}
+                        {"text": {"query": query, "path": paths}}
                     ],
                     "filter": filters,
                 },
@@ -364,16 +516,74 @@ class AtlasRetriever:
             raise pipeline.BackendError("Embedding provider returned no vector")
 
         settings = get_settings()
+        trace: dict[str, Any] = {
+            "query": query,
+            "variants": list(variants),
+            "stages": {},
+            "config": {
+                "embedding_include_header": bool(
+                    getattr(settings, "embedding_include_header", False)
+                ),
+                "semantic_in_vector": bool(
+                    getattr(settings, "semantic_in_vector", False)
+                ),
+                "semantic_in_text_index": bool(
+                    getattr(settings, "semantic_in_text_index", False)
+                ),
+                "parent_expansion": bool(
+                    getattr(settings, "parent_expansion", True)
+                ),
+                "parent_expansion_budget_tokens": int(
+                    getattr(settings, "parent_expansion_budget_tokens", 800)
+                ),
+                "mmr_enabled": bool(settings.mmr_enabled),
+                "mmr_lambda": float(settings.mmr_lambda),
+                "section_cap": int(settings.section_cap),
+                "top_k": self.top_k,
+                "min_score": float(self.min_score if min_score is None else min_score),
+                "unit_types": list(self.unit_types),
+                "parent_id": self.parent_id,
+                "section_path": self.section_path,
+            },
+        }
+
         vector_docs_by_id: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
-        for query_vector in all_vectors:
+        vector_best: dict[str, dict[str, Any]] = {}
+        vector_dropped: dict[str, str] = {}
+        for variant_index, query_vector in enumerate(all_vectors):
             vector_docs = await self._vector_search(query_vector)
             for rank, doc in enumerate(vector_docs):
-                if not retrievable(doc):
-                    continue
                 key = str(doc["_id"])
+                reason = _not_retrievable_reason(doc)
+                if reason:
+                    vector_dropped.setdefault(key, reason)
+                    continue
+                embedding = doc.get("embedding")
+                similarity = (
+                    _cosine(query_vector, embedding) if embedding else 0.0
+                )
+                previous = vector_best.get(key)
+                if previous is None or similarity > previous["score"]:
+                    vector_best[key] = {
+                        "id": key,
+                        "score": round(float(similarity), 6),
+                        "rank": rank,
+                        "variant": variant_index,
+                    }
                 vector_docs_by_id.setdefault(key, doc)
-                scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
+                scores[key] = scores.get(key, 0.0) + 1.0 / (
+                    settings.rrf_k + rank + 1
+                )
+        trace["stages"]["vector"] = {
+            "candidates": sorted(
+                vector_best.values(), key=lambda e: (-e["score"], e["rank"])
+            ),
+            "dropped": [
+                {"id": key, "reason": reason}
+                for key, reason in sorted(vector_dropped.items())
+            ],
+        }
 
         text_docs = await self._text_search(query)
         for variant in variants[1:]:
@@ -391,30 +601,79 @@ class AtlasRetriever:
         text_docs = deduped_text
 
         docs: dict[str, dict[str, Any]] = dict(vector_docs_by_id)
+        text_best: dict[str, dict[str, Any]] = {}
+        text_dropped: dict[str, str] = {}
         for rank, doc in enumerate(text_docs):
-            if not retrievable(doc):
-                continue
             key = str(doc["_id"])
+            reason = _not_retrievable_reason(doc)
+            if reason:
+                text_dropped.setdefault(key, reason)
+                continue
+            text_best.setdefault(
+                key,
+                {
+                    "id": key,
+                    "score": round(1.0 / (rank + 1), 6),
+                    "rank": rank,
+                },
+            )
             docs.setdefault(key, doc)
-            scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (
+                settings.rrf_k + rank + 1
+            )
+        trace["stages"]["text"] = {
+            "candidates": sorted(
+                text_best.values(), key=lambda e: e["rank"]
+            ),
+            "dropped": [
+                {"id": key, "reason": reason}
+                for key, reason in sorted(text_dropped.items())
+            ],
+        }
 
         active_versions = await self._active_versions(
             {str(doc.get("documentId") or "") for doc in docs.values()}
         )
+        rrf_dropped: list[dict[str, Any]] = []
         if active_versions:
-            docs = {
-                key: doc
-                for key, doc in docs.items()
-                if retrievable(
-                    doc, active_versions.get(str(doc.get("documentId") or ""))
-                )
-            }
+            kept_docs: dict[str, dict[str, Any]] = {}
+            for key, doc in docs.items():
+                active = active_versions.get(str(doc.get("documentId") or ""))
+                if retrievable(doc, active):
+                    kept_docs[key] = doc
+                else:
+                    rrf_dropped.append(
+                        {
+                            "id": key,
+                            "score": round(scores.get(key, 0.0), 6),
+                            "reason": _not_retrievable_reason(doc, active)
+                            or "inactive_chunker_version",
+                        }
+                    )
+            docs = kept_docs
 
         if not docs:
-            return {"context": "NOT_FOUND", "chunks": [], "degraded": False, "rerankFailed": False}
+            trace["stages"]["rrf"] = {"candidates": [], "dropped": rrf_dropped}
+            return {
+                "context": "NOT_FOUND",
+                "chunks": [],
+                "degraded": False,
+                "rerankFailed": False,
+                "trace": trace,
+            }
         METRICS.retrieval_candidates.record(len(docs))
 
         ordered = sorted(docs.values(), key=lambda d: scores[str(d["_id"])], reverse=True)
+        trace["stages"]["rrf"] = {
+            "candidates": [
+                {
+                    "id": str(doc["_id"]),
+                    "score": round(float(scores[str(doc["_id"])]), 6),
+                }
+                for doc in ordered
+            ],
+            "dropped": rrf_dropped,
+        }
         vector_by_id: dict[str, list[float]] = {
             str(doc["_id"]): vector
             for doc in docs.values()
@@ -442,11 +701,19 @@ class AtlasRetriever:
             rerank_failed = False
 
         results: list[dict[str, Any]] = []
-        threshold = 0.0 if rerank_failed else (
+        rerank_threshold = 0.0 if rerank_failed else (
             self.min_score if min_score is None else min_score
         )
+        rerank_dropped: list[dict[str, Any]] = []
         for doc, score in zip(ordered, rerank_scores, strict=True):
-            if score < threshold:
+            if score < rerank_threshold:
+                rerank_dropped.append(
+                    {
+                        "id": str(doc["_id"]),
+                        "score": round(float(score), 6),
+                        "reason": "below_min_score",
+                    }
+                )
                 continue
             metadata = doc.get("metadata") or {}
             results.append(
@@ -481,26 +748,108 @@ class AtlasRetriever:
                 }
             )
         results.sort(key=lambda d: d["rerank_score"], reverse=True)
-        results = _dedupe_evidence(results)
-        results = _section_cap(results, int(settings.section_cap))
+        trace["stages"]["rerank"] = {
+            "candidates": [
+                {"id": item["chunk_id"], "score": item["rerank_score"]}
+                for item in results
+            ],
+            "dropped": rerank_dropped,
+            "rerankFailed": rerank_failed,
+            "threshold": float(rerank_threshold),
+        }
+
+        results, dedupe_dropped = _dedupe_evidence_trace(results)
+        trace["stages"]["dedupe"] = {
+            "candidates": [
+                {"id": item["chunk_id"], "score": item["rerank_score"]}
+                for item in results
+            ],
+            "dropped": dedupe_dropped,
+        }
+        results, cap_dropped = _section_cap_trace(
+            results, int(settings.section_cap)
+        )
+        trace["stages"]["section_cap"] = {
+            "candidates": [
+                {"id": item["chunk_id"], "score": item["rerank_score"]}
+                for item in results
+            ],
+            "dropped": cap_dropped,
+            "cap": int(settings.section_cap),
+        }
+        mmr_dropped: list[dict[str, Any]] = []
         if settings.mmr_enabled and len(results) > 1:
+            before_mmr = results
             results = _mmr_select(
                 results, vector_by_id, self.top_k, float(settings.mmr_lambda)
             )
+            selected_ids = {item["chunk_id"] for item in results}
+            mmr_dropped = [
+                {
+                    "id": item["chunk_id"],
+                    "score": item["rerank_score"],
+                    "reason": "mmr_not_selected",
+                }
+                for item in before_mmr
+                if item["chunk_id"] not in selected_ids
+            ]
+        trace["stages"]["mmr"] = {
+            "candidates": [
+                {"id": item["chunk_id"], "score": item["rerank_score"]}
+                for item in results
+            ],
+            "dropped": mmr_dropped,
+            "enabled": bool(settings.mmr_enabled),
+        }
+        top_dropped = [
+            {
+                "id": item["chunk_id"],
+                "score": item["rerank_score"],
+                "reason": "top_k_limit",
+            }
+            for item in results[self.top_k :]
+        ]
         results = results[: self.top_k]
-        results = await self._expand_parents(results)
+        trace["stages"]["top_k"] = {
+            "candidates": [
+                {"id": item["chunk_id"], "score": item["rerank_score"]}
+                for item in results
+            ],
+            "dropped": top_dropped,
+            "top_k": self.top_k,
+        }
+        parent_enabled = bool(getattr(settings, "parent_expansion", True))
+        if parent_enabled:
+            results = await self._expand_parents(results)
+        trace["parent_expansion"] = {
+            "enabled": parent_enabled,
+            "expanded": [
+                item["chunk_id"] for item in results if item.get("parent_text")
+            ],
+            "missing": [
+                item["chunk_id"]
+                for item in results
+                if item.get("parent_id") and not item.get("parent_text")
+            ],
+        }
+        trace["final"] = [
+            {"id": item["chunk_id"], "score": item["rerank_score"]}
+            for item in results
+        ]
         if not results:
             return {
                 "context": "NOT_FOUND",
                 "chunks": [],
                 "degraded": rerank_failed,
                 "rerankFailed": rerank_failed,
+                "trace": trace,
             }
         return {
             "context": "\n\n".join(r["text"] for r in results),
             "chunks": results,
             "degraded": rerank_failed,
             "rerankFailed": rerank_failed,
+            "trace": trace,
         }
 
 

@@ -659,6 +659,85 @@ def test_merge_chunks_inherits_generation_and_structure_fields() -> None:
     assert inserted["status"] == "accepted"
 
 
+def test_chunk_document_structured_header_carries_section_path_rec_and_grade(
+    monkeypatch: Any,
+) -> None:
+    docs, _, _ = _run_chunk_document(
+        monkeypatch,
+        _settings(
+            chunker_strategy="structure_v3",
+            embedding_header_content="structured",
+        ),
+    )
+    recs = [doc for doc in docs if doc.get("unitType") == "rec"]
+    assert recs
+    header = recs[0]["contextHeader"]
+    assert "Diagnostic Evaluation" in header
+    assert "Rec " in header
+    assert "A-II" in header
+    assert header.endswith("p.1")
+
+
+def _run_index_document(
+    monkeypatch: Any, settings: SimpleNamespace, chunk: dict[str, Any]
+) -> list[str]:
+    async def fake_document(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return _document()
+
+    async def fake_accepted(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return [chunk]
+
+    async def fake_noop(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(indexing, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        embed_tokens,
+        "get_token_counter",
+        lambda _model: _FakeCounter(max_seq_length=350),
+    )
+    monkeypatch.setattr(content, "get_document", fake_document)
+    monkeypatch.setattr(content, "accepted_chunks", fake_accepted)
+    monkeypatch.setattr(content, "update_chunk_index", fake_noop)
+    monkeypatch.setattr(content, "clear_index_failure", fake_noop)
+    monkeypatch.setattr(content, "mark_index_failure", fake_noop)
+    inference = _FakeInference()
+    asyncio.run(
+        indexing.index_document(None, document=_document(), inference=inference)
+    )
+    return inference.embedded_texts
+
+
+def test_index_document_includes_semantic_in_vector_only_when_enabled(
+    monkeypatch: Any,
+) -> None:
+    rec = {
+        "_id": "c1",
+        "unitType": "rec",
+        "text": "We recommend norepinephrine.",
+        "contextHeader": "Guideline · p.1",
+        "semantic": "Summary sentence for reranking only.",
+        "indexStatus": "not_indexed",
+        "status": "accepted",
+        "chunkerVersion": "3",
+    }
+    off = _run_index_document(
+        monkeypatch, _settings(semantic_in_vector=False), rec
+    )
+    assert len(off) == 1
+    assert "Summary sentence" not in off[0]
+    on = _run_index_document(
+        monkeypatch, _settings(semantic_in_vector=True), rec
+    )
+    assert len(on) == 1
+    assert "Summary sentence for reranking only." in on[0]
+    assert on[0].splitlines() == [
+        "Guideline · p.1",
+        "Summary sentence for reranking only.",
+        "We recommend norepinephrine.",
+    ]
+
+
 def test_list_chunks_hides_parents_by_default_and_stats_exclude_them() -> None:
     db = _FakeDb()
     calls: list[dict[str, Any]] = []

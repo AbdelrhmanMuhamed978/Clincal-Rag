@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
     embedding_dim: int = 768
     embedding_include_header: bool = False
+    # Header content (Phase C3): "basic" keeps title/society/year/section/page;
+    # "structured" adds sectionPath, recommendation number and strength so the
+    # bake-off can compare header variants. Only affects newly stored headers.
+    embedding_header_content: str = "basic"
+    # Phase C3 switches (all off/safe by default so retrieval behaviour is
+    # unchanged until the bake-off compares variants).
+    semantic_in_vector: bool = False
+    semantic_in_text_index: bool = False
 
     external_llm_base_url: str = "https://api.openai.com/v1"
     external_llm_api_key: str = ""
@@ -114,6 +122,11 @@ class Settings(BaseSettings):
     mmr_enabled: bool = True
     mmr_lambda: float = 0.7
     section_cap: int = 3
+    # Phase C3: parent context is attached to a hit as non-citable background
+    # for the drafter/judge, shared within a per-problem token budget. The
+    # child unit stays the only citation/highlight/verifier target.
+    parent_expansion: bool = True
+    parent_expansion_budget_tokens: int = 800
 
     # Chunking
     chunk_max_tokens: int = 500
