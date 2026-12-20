@@ -11,7 +11,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.rag import chunker, embed_tokens
+from app.rag import chunker, embed_tokens, evidence_eligibility, rec_adapters
 from app.repositories import content
 from app.repositories.common import new_id, now
 from app.services import guidelines as guidelines_service
@@ -146,6 +146,55 @@ async def _semantic_summaries(
     return done
 
 
+def count_recommendation_matches(text: str) -> tuple[int, str]:
+    """Best recommendation-match count on one page across all adapters."""
+    best_name = ""
+    best_count = 0
+    for name, adapter in rec_adapters.ADAPTERS.items():
+        count = len(adapter.find(text))
+        if count > best_count:
+            best_name, best_count = name, count
+    return best_count, best_name
+
+
+def guard_exclude_pages(
+    pages: list[dict[str, Any]],
+    exclude_pages: Any,
+    *,
+    human_decision: bool = False,
+    min_matches: int = 2,
+) -> tuple[list[int], list[dict[str, Any]]]:
+    """Drop LLM-suggested exclusions for pages that contain recommendations.
+
+    The document-profile LLM may suggest ``excludePages``, but a page with at
+    least ``min_matches`` recommendation matches is never excluded without an
+    explicit human decision (a manually saved chunking plan).
+    """
+    requested = sorted(
+        {int(value) for value in (exclude_pages or []) if int(value) > 0}
+    )
+    if human_decision or not requested:
+        return requested, []
+    by_page = {
+        int(page.get("page") or 0): str(page.get("text") or "") for page in pages
+    }
+    kept: list[int] = []
+    rejected: list[dict[str, Any]] = []
+    for page_number in requested:
+        text = by_page.get(page_number)
+        if text is None:
+            kept.append(page_number)
+            continue
+        matches, adapter = count_recommendation_matches(text)
+        if matches >= min_matches:
+            rejected.append(
+                {"page": page_number, "matches": matches, "adapter": adapter}
+            )
+            continue
+        kept.append(page_number)
+    return kept, rejected
+
+
 async def chunk_document(
     db: AsyncDatabase,
     *,
@@ -176,6 +225,23 @@ async def chunk_document(
         "embeddingHeaderContent",
         getattr(settings, "embedding_header_content", "basic"),
     )
+    if plan.get("excludePages"):
+        human_decision = (
+            str(document.get("planSource") or "").strip().lower() == "manual"
+        )
+        guarded, rejected_pages = guard_exclude_pages(
+            pages,
+            plan.get("excludePages"),
+            human_decision=human_decision,
+        )
+        if rejected_pages:
+            log.warning(
+                "exclude_pages_guard_kept",
+                document_id=document.get("_id"),
+                plan_source=document.get("planSource"),
+                pages=rejected_pages,
+            )
+        plan["excludePages"] = guarded
     strategy = str(
         plan.get("chunkerStrategy") or chunker.PAGE_BOUNDED_V2_STRATEGY
     ).strip().lower()
@@ -197,6 +263,9 @@ async def chunk_document(
         )
     else:
         candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
+    # v3 units are labelled inside chunk_pages; legacy v2 chunks are labelled
+    # here so every stored unit carries evidenceEligible/nonEvidenceType.
+    evidence_eligibility.annotate_units(candidates, pages)
     if settings.chunk_context_headers:
         header_content = chunker.normalize_header_content(
             plan.get("embeddingHeaderContent", "basic")
@@ -336,6 +405,8 @@ async def chunk_document(
         }
         if chunk.get("sectionPath"):
             doc["sectionPath"] = list(chunk["sectionPath"])
+        doc["evidenceEligible"] = bool(chunk.get("evidenceEligible", True))
+        doc["nonEvidenceType"] = chunk.get("nonEvidenceType")
         for field in (
             "unitType",
             "pageStart",
@@ -412,12 +483,14 @@ async def chunk_document(
     unit_counts = Counter(
         str(doc.get("unitType") or "chunk") for doc in docs
     )
+    non_evidence = sum(1 for doc in docs if not doc.get("evidenceEligible", True))
     log.info(
         "document_chunked",
         document_id=document["_id"],
         chunker_strategy=strategy,
         active_chunker_version=active_version,
         unit_counts=dict(unit_counts),
+        non_evidence=non_evidence,
         candidates=len(candidates),
         accepted=len(docs),
         rejected=rejected,

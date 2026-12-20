@@ -1895,3 +1895,35 @@ def test_render_markdown_includes_ci_paired_and_loss_gain():
     assert "## Per-question loss/gain vs baseline S0 (Recall@5 after rerank)" in markdown
     assert "| S2 | Q1 | sepsis | numeric | lost | 1 | - | yes -> no |" in markdown
     assert "| S2 | Q2 | vte | table | gained | - | 3 | no -> yes |" in markdown
+
+
+def test_non_evidence_policy_filters_index_and_reports_units() -> None:
+    clinical = _chunk("We recommend norepinephrine as first-line vasopressor.", page=1, unit_type="rec")
+    clinical["evidenceEligible"] = True
+    clinical["nonEvidenceType"] = None
+    toc = _chunk(
+        "7.2.6 Anticoagulation in patients undergoing catheter ablation .... 46",
+        page=2,
+        unit_type="child",
+    )
+    toc["evidenceEligible"] = False
+    toc["nonEvidenceType"] = "toc"
+    doc = _doc("doc-a.pdf", [clinical, toc])
+    counter = FakeCounter()
+    strategy = bo.STRATEGY_BY_ID["S2"]
+    included = bo.build_strategy_index([doc], strategy, counter)
+    assert len(included.units) == 2
+    assert included.non_evidence_units == 0
+    excluded = bo.build_strategy_index(
+        [doc], strategy, counter, non_evidence_policy="exclude"
+    )
+    assert len(excluded.units) == 1
+    assert excluded.units[0].evidence_eligible is True
+    assert excluded.non_evidence_units == 1
+    assert excluded.non_evidence_by_type == {"toc": 1}
+    metrics = bo.index_metrics(excluded, counter, max_tokens=500)
+    assert metrics["non_evidence_policy"] == "exclude"
+    assert metrics["non_evidence_units_filtered"] == 1
+    assert metrics["non_evidence_by_type"] == {"toc": 1}
+    assert metrics["units_embeddable"] == 1
+    assert metrics["units_embeddable_before_filter"] == 2

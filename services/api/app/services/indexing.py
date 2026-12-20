@@ -87,11 +87,51 @@ async def index_document(
 
     accepted = await content.accepted_chunks(db, workspace_id, document_id)
     # Parent context units are stored for parentId expansion, never embedded.
-    embeddable = [
+    non_parent = [
         chunk for chunk in accepted if chunk.get("unitType") != "parent"
     ]
-    if not embeddable:
+    if not non_parent:
         raise AppError("Accept at least one chunk before indexing")
+    policy = (
+        str(getattr(settings, "non_evidence_policy", "exclude") or "exclude")
+        .strip()
+        .lower()
+    )
+    if policy not in {"exclude", "index_but_filter", "include"}:
+        policy = "exclude"
+    non_evidence_skipped = 0
+    if policy == "exclude":
+        non_evidence = [
+            chunk for chunk in non_parent if chunk.get("evidenceEligible") is False
+        ]
+        embeddable = [
+            chunk for chunk in non_parent if chunk.get("evidenceEligible") is not False
+        ]
+        non_evidence_skipped = len(non_evidence)
+        if not embeddable:
+            raise AppError(
+                "Accept at least one evidence-eligible chunk before indexing "
+                "(NON_EVIDENCE_POLICY=exclude)"
+            )
+        # A policy change from include/index_but_filter must not leave an
+        # excluded unit searchable through a stale embedding.
+        for chunk in non_evidence:
+            if chunk.get("indexStatus") == "indexed":
+                await content.update_chunk_index(
+                    db,
+                    workspace_id=workspace_id,
+                    chunk_id=chunk["_id"],
+                    fields={
+                        "embedding": None,
+                        "embeddingModel": None,
+                        "embeddingDim": None,
+                        "indexStatus": "not_indexed",
+                        "indexedAt": None,
+                        "embeddingHash": None,
+                    },
+                )
+    else:
+        embeddable = non_parent
 
     if progress:
         await progress(5, "Checking the vector index")
@@ -131,6 +171,8 @@ async def index_document(
             chunks=0,
             model=inference.embedding_model,
             embedding_truncated_total=0,
+            non_evidence_skipped=non_evidence_skipped,
+            non_evidence_policy=policy,
         )
         return 0
 
@@ -216,5 +258,7 @@ async def index_document(
         chunks=indexed,
         model=inference.embedding_model,
         embedding_truncated_total=truncated_total,
+        non_evidence_skipped=non_evidence_skipped,
+        non_evidence_policy=policy,
     )
     return indexed

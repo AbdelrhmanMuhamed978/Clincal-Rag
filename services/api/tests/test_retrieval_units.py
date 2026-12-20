@@ -325,7 +325,11 @@ def test_retrieval_filter_keeps_workspace_and_status_and_adds_unit_filters() -> 
         "workspaceId": "ws-1",
         "indexStatus": "indexed",
         "guidelineStatus": "final",
+        "evidenceEligible": {"$ne": False},
     }
+    assert "evidenceEligible" not in build_retrieval_filter(
+        "ws-1", False, non_evidence_policy="include"
+    )
     draft = build_retrieval_filter(
         "ws-1",
         True,

@@ -153,6 +153,8 @@ export interface Chunk {
   guidelineStatus: GuidelineStatus;
   indexStatus: string;
   metadata?: Record<string, unknown> | null;
+  evidenceEligible?: boolean;
+  nonEvidenceType?: string | null;
   createdAt?: string;
   reviewedAt?: string;
 }

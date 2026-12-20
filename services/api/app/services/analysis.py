@@ -32,15 +32,40 @@ Emit = Callable[[str], Awaitable[None]]
 #: manually merged review chunks stay retrievable.
 RETRIEVABLE_UNIT_TYPES = frozenset({"rec", "child", "table", "merged"})
 
+NON_EVIDENCE_POLICIES = frozenset({"exclude", "index_but_filter", "include"})
+
+
+def normalize_non_evidence_policy(value: Any) -> str:
+    policy = str(value or "exclude").strip().lower()
+    return policy if policy in NON_EVIDENCE_POLICIES else "exclude"
+
+
+def _resolved_non_evidence_policy(policy: str | None = None) -> str:
+    if policy is not None:
+        return normalize_non_evidence_policy(policy)
+    try:
+        configured = getattr(get_settings(), "non_evidence_policy", "exclude")
+    except Exception:
+        configured = "exclude"
+    return normalize_non_evidence_policy(configured)
+
 
 def _not_retrievable_reason(
-    doc: dict[str, Any], active_chunker_version: str | None = None
+    doc: dict[str, Any],
+    active_chunker_version: str | None = None,
+    *,
+    non_evidence_policy: str | None = None,
 ) -> str:
     """Why a chunk row cannot be a retrieval hit ("" when it can)."""
     if doc.get("superseded"):
         return "superseded"
     if doc.get("indexStatus") != "indexed":
         return "not_indexed"
+    if (
+        _resolved_non_evidence_policy(non_evidence_policy) != "include"
+        and doc.get("evidenceEligible") is False
+    ):
+        return "non_evidence"
     unit_type = str(doc.get("unitType") or "").strip()
     if unit_type == "parent":
         return "parent_unit"
@@ -57,15 +82,22 @@ def _not_retrievable_reason(
 
 
 def retrievable(
-    doc: dict[str, Any], active_chunker_version: str | None = None
+    doc: dict[str, Any],
+    active_chunker_version: str | None = None,
+    *,
+    non_evidence_policy: str | None = None,
 ) -> bool:
     """Only live, indexed child/rec/table hits of the active chunker generation.
 
     Parent context units (``unitType == "parent"``) are never embedded, and a
     document may only be searched through the chunker version recorded in its
     ``activeChunkerVersion``. Legacy documents without that field stay open.
+    Under NON_EVIDENCE_POLICY=exclude/index_but_filter, units labelled
+    ``evidenceEligible == False`` can never be retrieval hits.
     """
-    return not _not_retrievable_reason(doc, active_chunker_version)
+    return not _not_retrievable_reason(
+        doc, active_chunker_version, non_evidence_policy=non_evidence_policy
+    )
 
 
 def build_retrieval_filter(
@@ -75,6 +107,7 @@ def build_retrieval_filter(
     unit_types: list[str] | tuple[str, ...] | None = None,
     parent_id: str | None = None,
     section_path: str | None = None,
+    non_evidence_policy: str | None = None,
 ) -> dict[str, Any]:
     """Atlas Vector Search filter: workspace/status always, unit filters optional."""
     status: Any = {"$in": ["final", "draft"]} if include_draft else "final"
@@ -83,6 +116,9 @@ def build_retrieval_filter(
         "indexStatus": "indexed",
         "guidelineStatus": status,
     }
+    if _resolved_non_evidence_policy(non_evidence_policy) != "include":
+        # $ne also matches legacy chunks that predate the evidenceEligible field.
+        query["evidenceEligible"] = {"$ne": False}
     types = [str(value) for value in (unit_types or []) if str(value)]
     if types:
         query["unitType"] = types[0] if len(types) == 1 else {"$in": types}
@@ -293,6 +329,9 @@ class AtlasRetriever:
         self.parent_id = parent_id
         self.section_path = section_path
 
+    def _non_evidence_policy(self) -> str:
+        return _resolved_non_evidence_policy()
+
     def _filter(self) -> dict[str, Any]:
         return build_retrieval_filter(
             self.workspace_id,
@@ -300,6 +339,7 @@ class AtlasRetriever:
             unit_types=self.unit_types,
             parent_id=self.parent_id,
             section_path=self.section_path,
+            non_evidence_policy=self._non_evidence_policy(),
         )
 
     def _text_filter_clauses(self) -> list[dict[str, Any]]:
@@ -434,6 +474,8 @@ class AtlasRetriever:
                 "bboxes": 1,
                 "boundaryReason": 1,
                 "flags": 1,
+                "evidenceEligible": 1,
+                "nonEvidenceType": 1,
             }
         }
         try:
@@ -454,15 +496,18 @@ class AtlasRetriever:
         paths = ["text", "section", "title"]
         if bool(getattr(settings, "semantic_in_text_index", False)):
             paths.append("semantic")
+        compound: dict[str, Any] = {
+            "must": [{"text": {"query": query, "path": paths}}],
+            "filter": filters,
+        }
+        if self._non_evidence_policy() != "include":
+            compound["mustNot"] = [
+                {"equals": {"path": "evidenceEligible", "value": False}}
+            ]
         stage = {
             "$search": {
                 "index": settings.text_index_name,
-                "compound": {
-                    "must": [
-                        {"text": {"query": query, "path": paths}}
-                    ],
-                    "filter": filters,
-                },
+                "compound": compound,
             }
         }
         project = {
@@ -497,6 +542,8 @@ class AtlasRetriever:
                 "bboxes": 1,
                 "boundaryReason": 1,
                 "flags": 1,
+                "evidenceEligible": 1,
+                "nonEvidenceType": 1,
             }
         }
         try:
@@ -516,6 +563,7 @@ class AtlasRetriever:
             raise pipeline.BackendError("Embedding provider returned no vector")
 
         settings = get_settings()
+        policy = self._non_evidence_policy()
         trace: dict[str, Any] = {
             "query": query,
             "variants": list(variants),
@@ -544,6 +592,7 @@ class AtlasRetriever:
                 "unit_types": list(self.unit_types),
                 "parent_id": self.parent_id,
                 "section_path": self.section_path,
+                "non_evidence_policy": policy,
             },
         }
 
@@ -555,7 +604,7 @@ class AtlasRetriever:
             vector_docs = await self._vector_search(query_vector)
             for rank, doc in enumerate(vector_docs):
                 key = str(doc["_id"])
-                reason = _not_retrievable_reason(doc)
+                reason = _not_retrievable_reason(doc, non_evidence_policy=policy)
                 if reason:
                     vector_dropped.setdefault(key, reason)
                     continue
@@ -605,7 +654,7 @@ class AtlasRetriever:
         text_dropped: dict[str, str] = {}
         for rank, doc in enumerate(text_docs):
             key = str(doc["_id"])
-            reason = _not_retrievable_reason(doc)
+            reason = _not_retrievable_reason(doc, non_evidence_policy=policy)
             if reason:
                 text_dropped.setdefault(key, reason)
                 continue
@@ -639,14 +688,16 @@ class AtlasRetriever:
             kept_docs: dict[str, dict[str, Any]] = {}
             for key, doc in docs.items():
                 active = active_versions.get(str(doc.get("documentId") or ""))
-                if retrievable(doc, active):
+                if retrievable(doc, active, non_evidence_policy=policy):
                     kept_docs[key] = doc
                 else:
                     rrf_dropped.append(
                         {
                             "id": key,
                             "score": round(scores.get(key, 0.0), 6),
-                            "reason": _not_retrievable_reason(doc, active)
+                            "reason": _not_retrievable_reason(
+                                doc, active, non_evidence_policy=policy
+                            )
                             or "inactive_chunker_version",
                         }
                     )
@@ -744,6 +795,8 @@ class AtlasRetriever:
                     "bboxes": doc.get("bboxes") or [],
                     "boundary_reason": doc.get("boundaryReason") or "",
                     "flags": doc.get("flags") or {},
+                    "evidence_eligible": doc.get("evidenceEligible") is not False,
+                    "non_evidence_type": doc.get("nonEvidenceType"),
                     "rerank_score": float(score),
                 }
             )

@@ -150,6 +150,12 @@ class Settings(BaseSettings):
     # (chunkerVersion 3) sized with the real embedder tokenizer.
     chunker_strategy: str = "page_bounded_v2"
     chunk_target_tokens: int = 220
+    # Non-evidence units (front matter, TOC, references, acknowledgements,
+    # abbreviations, index) are labelled at chunk time by the deterministic
+    # classifier. "exclude" keeps them stored but never embeds or retrieves
+    # them; "index_but_filter" embeds them and drops them at retrieval;
+    # "include" restores the pre-Task-3 behaviour.
+    non_evidence_policy: Literal["exclude", "index_but_filter", "include"] = "exclude"
 
     # Evidence / safety
     verifier_locked: bool = True

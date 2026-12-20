@@ -285,6 +285,10 @@ class ChunkOut(APIModel):
     boundaryReason: str | None = None
     flags: dict[str, Any] | None = None
     alsoOnPages: list[int] | None = None
+    # Deterministic evidence-eligibility label (Task 3). Non-evidence units
+    # stay stored for the viewer/review but are never cited as evidence.
+    evidenceEligible: bool = True
+    nonEvidenceType: str | None = None
     createdAt: datetime | None = None
     reviewedAt: datetime | None = None
 

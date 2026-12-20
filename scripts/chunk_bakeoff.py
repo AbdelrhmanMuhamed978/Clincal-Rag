@@ -61,7 +61,7 @@ for _path in (str(API_DIR), str(SCRIPTS_DIR)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from app.rag import chunker, embed_tokens, query_expansion  # noqa: E402
+from app.rag import chunker, embed_tokens, evidence_eligibility, query_expansion  # noqa: E402
 from app.rag import pipeline as rag_pipeline  # noqa: E402
 from app.services import analysis as analysis_service  # noqa: E402
 
@@ -195,6 +195,7 @@ class BakeoffConfig:
     embedder_limit: int = EMBEDDER_LIMIT_DEFAULT
     chunk_max_tokens: int = CHUNK_MAX_TOKENS_DEFAULT
     rerank_candidate_limit: int = 0
+    non_evidence_policy: str = "include"
 
     @classmethod
     def from_settings(cls, settings: Any) -> BakeoffConfig:
@@ -215,6 +216,9 @@ class BakeoffConfig:
             embedder_limit=EMBEDDER_LIMIT_DEFAULT,
             chunk_max_tokens=int(
                 getattr(settings, "chunk_max_tokens", CHUNK_MAX_TOKENS_DEFAULT)
+            ),
+            non_evidence_policy=str(
+                getattr(settings, "non_evidence_policy", "include")
             ),
         )
 
@@ -253,6 +257,8 @@ class Unit:
     heading_only: bool
     over_limit: bool
     review_reasons: tuple[str, ...]
+    evidence_eligible: bool = True
+    non_evidence_type: str | None = None
 
 
 @dataclass
@@ -265,6 +271,9 @@ class StrategyIndex:
     total_units: int
     by_unit_type: dict[str, int]
     units_by_doc: dict[str, list[Unit]] = field(default_factory=dict)
+    non_evidence_units: int = 0
+    non_evidence_by_type: dict[str, int] = field(default_factory=dict)
+    non_evidence_policy: str = "include"
 
     def __post_init__(self) -> None:
         self.by_id = {unit.id: unit for unit in self.units}
@@ -712,6 +721,8 @@ def _unit_from_chunk(
     strategy: Strategy,
     counter: Any,
     max_tokens: int,
+    page_signals: dict[int, Any] | None = None,
+    page_count: int | None = None,
 ) -> Unit:
     text = str(chunk.get("text") or "").strip()
     page = int(chunk.get("page") or 0)
@@ -749,6 +760,22 @@ def _unit_from_chunk(
             reasons.append(name)
     if heading_only:
         reasons.append("headingOnly")
+    if "evidenceEligible" in chunk:
+        evidence_eligible = bool(chunk.get("evidenceEligible", True))
+        non_evidence_type = chunk.get("nonEvidenceType")
+    else:
+        non_evidence_type = evidence_eligibility.classify_unit(
+            text,
+            section=section or None,
+            section_path=[str(part) for part in (chunk.get("sectionPath") or [])]
+            or None,
+            page_signals=(page_signals or {}).get(page),
+            page_number=page or None,
+            page_count=page_count,
+            is_table=str(chunk.get("unitType") or "") == "table"
+            or bool(chunk.get("table")),
+        )
+        evidence_eligible = non_evidence_type is None
     return Unit(
         id=f"{document_id}#{index}",
         document_id=document_id,
@@ -780,6 +807,8 @@ def _unit_from_chunk(
         heading_only=heading_only,
         over_limit=over_limit,
         review_reasons=tuple(reasons),
+        evidence_eligible=evidence_eligible,
+        non_evidence_type=non_evidence_type,
     )
 
 
@@ -789,19 +818,31 @@ def build_strategy_index(
     counter: Any,
     *,
     max_tokens: int = CHUNK_MAX_TOKENS_DEFAULT,
+    non_evidence_policy: str = "include",
 ) -> StrategyIndex:
     """Build embeddable units and parent context units for one strategy.
 
     ``documents`` is a list of ``{"documentId", "title", "chunks"}`` where each
-    chunk is a dict as produced by the chunker (parents included).
+    chunk is a dict as produced by the chunker (parents included). Optional
+    ``page_signals``/``page_count`` let unlabelled chunks be classified with
+    the same deterministic evidence-eligibility rules as production.
+    Under ``exclude``/``index_but_filter`` non-evidence units are dropped from
+    the retrieval index and counted separately.
     """
+    policy = str(non_evidence_policy or "include").strip().lower()
+    if policy not in {"exclude", "index_but_filter", "include"}:
+        policy = "include"
     units: list[Unit] = []
     parents: dict[tuple[str, str], Unit] = {}
     total = 0
     by_type: Counter[str] = Counter()
+    non_evidence_units = 0
+    non_evidence_by_type: Counter[str] = Counter()
     for document in documents:
         document_id = str(document["documentId"])
         title = str(document.get("title") or document_id)
+        page_signals = document.get("page_signals") or {}
+        page_count = document.get("page_count")
         for index, chunk in enumerate(document.get("chunks") or []):
             unit = _unit_from_chunk(
                 document_id,
@@ -811,12 +852,18 @@ def build_strategy_index(
                 strategy=strategy,
                 counter=counter,
                 max_tokens=max_tokens,
+                page_signals=page_signals,
+                page_count=page_count,
             )
             total += 1
             by_type[unit.unit_type] += 1
             if unit.unit_type == "parent":
                 parent_key = str(chunk.get("parentKey") or chunk.get("parentId") or "")
                 parents[(document_id, parent_key)] = unit
+                continue
+            if policy != "include" and not unit.evidence_eligible:
+                non_evidence_units += 1
+                non_evidence_by_type[unit.non_evidence_type or "unknown"] += 1
                 continue
             units.append(unit)
     return StrategyIndex(
@@ -825,6 +872,9 @@ def build_strategy_index(
         parents=parents,
         total_units=total,
         by_unit_type=dict(sorted(by_type.items())),
+        non_evidence_units=non_evidence_units,
+        non_evidence_by_type=dict(sorted(non_evidence_by_type.items())),
+        non_evidence_policy=policy,
     )
 
 
@@ -1507,8 +1557,12 @@ def index_metrics(
         reasons.update(unit.review_reasons)
     return {
         "units_embeddable": len(units),
-        "units_parents": index.total_units - len(units),
+        "units_embeddable_before_filter": len(units) + index.non_evidence_units,
+        "units_parents": index.total_units - len(units) - index.non_evidence_units,
         "units_total": index.total_units,
+        "non_evidence_policy": index.non_evidence_policy,
+        "non_evidence_units_filtered": index.non_evidence_units,
+        "non_evidence_by_type": dict(index.non_evidence_by_type),
         "by_unit_type": dict(index.by_unit_type),
         "merged_units": sum(1 for unit in units if unit.unit_type == "merged"),
         "embedding_truncated_units": len(truncated),
@@ -2065,6 +2119,7 @@ def run_bakeoff(
     split: str = "dev",
     final: bool = False,
     baseline: str = "S0",
+    non_evidence_policy: str | None = None,
 ) -> dict[str, Any]:
     """Build every selected strategy, run the gold set and return the report."""
     import chunk_audit
@@ -2103,6 +2158,8 @@ def run_bakeoff(
         config = BakeoffConfig.from_settings(settings)
     if rerank_candidate_limit:
         config.rerank_candidate_limit = int(rerank_candidate_limit)
+    if non_evidence_policy:
+        config.non_evidence_policy = str(non_evidence_policy).strip().lower()
     chunk_cache: dict[str, dict[str, list[dict[str, Any]]]] = {}
     if chunk_cache_path is not None:
         chunk_cache_path = Path(chunk_cache_path)
@@ -2122,6 +2179,20 @@ def run_bakeoff(
         parsed.append(chunk_audit.parse_pdf_pages(pdf_path))
 
     variant_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    signals_cache: dict[str, tuple[dict[int, Any], int]] = {}
+
+    def page_signals_for(item: Any) -> tuple[dict[int, Any], int]:
+        cached_signals = signals_cache.get(item.name)
+        if cached_signals is None:
+            signals = {
+                int(page.get("page") or 0): evidence_eligibility.analyze_page(
+                    str(page.get("text") or "")
+                )
+                for page in item.pages
+            }
+            cached_signals = (signals, int(item.page_count))
+            signals_cache[item.name] = cached_signals
+        return cached_signals
 
     def documents_for(strategy: Strategy) -> list[dict[str, Any]]:
         key = variant_key(strategy, max_tokens=config.chunk_max_tokens)
@@ -2152,11 +2223,14 @@ def run_bakeoff(
                         )
                 elif progress:
                     progress(f"chunk cache hit {item.name} [{key}]")
+                signals, page_count = page_signals_for(item)
                 cached = {
                     "documentId": item.name,
                     "title": item.title,
                     "chunks": chunks,
                     "pageCount": item.page_count,
+                    "page_signals": signals,
+                    "page_count": page_count,
                 }
                 variant_cache[cache_key] = cached
             documents.append(cached)
@@ -2176,6 +2250,7 @@ def run_bakeoff(
             strategy,
             counter,
             max_tokens=config.chunk_max_tokens,
+            non_evidence_policy=config.non_evidence_policy,
         )
         backend: Any
         if backend_kind == "live":
@@ -2481,6 +2556,9 @@ def render_markdown(result: dict[str, Any]) -> str:
             + (" (FINAL: test split reported at milestone)" if final_flag else " (not final)")
             + f"; baseline for paired comparison: {split.get('baseline', 'S0')}"
         )
+    policy = (result.get("config") or {}).get("non_evidence_policy")
+    if policy:
+        lines.append(f"Non-evidence policy: {policy}")
     lines.append(
         "Recall cells show the point estimate and the 95% Wilson confidence "
         "interval in brackets; intervals overlap when a difference is small "
@@ -2552,6 +2630,25 @@ def render_markdown(result: dict[str, Any]) -> str:
         )
     lines.append("")
     _render_paired_sections(lines, result)
+
+    lines.append("## Non-evidence filter")
+    lines.append("")
+    lines.append("| Strategy | Policy | Units before filter | Non-evidence filtered | By type |")
+    lines.append("|---|---|---|---|---|")
+    for sid in _strategy_order(result):
+        m = result["strategies"][sid]["metrics"]
+        by_type = m.get("non_evidence_by_type") or {}
+        by_type_text = ", ".join(
+            f"{name}={count}" for name, count in sorted(by_type.items())
+        ) or "-"
+        before = m.get("units_embeddable_before_filter", m["units_embeddable"])
+        lines.append(
+            f"| {sid} | {m.get('non_evidence_policy', '-')} "
+            f"| {_fmt_num(before, 0)} "
+            f"| {_fmt_num(m.get('non_evidence_units_filtered', 0), 0)} "
+            f"| {by_type_text} |"
+        )
+    lines.append("")
 
     lines.append("## Units needing review")
     lines.append("")
@@ -2749,6 +2846,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="baseline strategy id for paired comparisons (default: S0)",
     )
     parser.add_argument(
+        "--non-evidence-policy",
+        choices=["exclude", "index_but_filter", "include"],
+        default=None,
+        help=(
+            "non-evidence unit policy for the retrieval index (default: from "
+            "settings, NON_EVIDENCE_POLICY=exclude; pass include to compare "
+            "without the filter)"
+        ),
+    )
+    parser.add_argument(
         "--validate-gold",
         action="store_true",
         help="validate the gold schema (and unit coverage when PDFs are given)",
@@ -2872,6 +2979,7 @@ def main(argv: list[str] | None = None) -> int:
             split=args.split,
             final=args.final,
             baseline=args.baseline,
+            non_evidence_policy=args.non_evidence_policy,
         )
         result["gold"]["path"] = str(gold_path)
 

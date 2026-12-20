@@ -46,6 +46,14 @@ function isTableChunk(chunk: Chunk): boolean {
   return Boolean((chunk.metadata as Record<string, unknown> | null)?.table);
 }
 
+function NonEvidenceBadge({ chunk }: { chunk: Chunk }) {
+  if (chunk.evidenceEligible !== false) return null;
+  const label = chunk.nonEvidenceType
+    ? `NON-EVIDENCE: ${chunk.nonEvidenceType.toUpperCase()}`
+    : "NON-EVIDENCE";
+  return <Badge tone="warning">{label}</Badge>;
+}
+
 function isDocumentBusy(document?: DocumentItem): boolean {
   if (!document) return false;
   const job = document.activeJob;
@@ -330,6 +338,7 @@ export function ChunksPage() {
               <StatusBadge status={focusedChunkQuery.data.status} />
               <StatusBadge status={focusedChunkQuery.data.indexStatus} />
               {isTableChunk(focusedChunkQuery.data) && <Badge tone="info">TABLE</Badge>}
+              <NonEvidenceBadge chunk={focusedChunkQuery.data} />
               <Button asChild variant="outline" size="sm">
                 <Link to={`/w/${workspaceId}/documents/${documentId}/view?page=${focusedChunkQuery.data.page}&chunk=${focusedChunkQuery.data.id}`}>
                   <Eye className="h-3.5 w-3.5" /> View in PDF
@@ -607,6 +616,7 @@ export function ChunksPage() {
                           <StatusBadge status={chunk.status} />
                           <StatusBadge status={chunk.indexStatus} />
                           {isTableChunk(chunk) && <Badge tone="info">TABLE</Badge>}
+                          <NonEvidenceBadge chunk={chunk} />
                           {chunk.section && (
                             <Badge tone="neutral" className="max-w-56 truncate">
                               {chunk.section}

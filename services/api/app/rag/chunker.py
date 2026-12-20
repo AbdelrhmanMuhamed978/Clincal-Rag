@@ -1018,6 +1018,9 @@ def chunk_pages(
             count_tokens=count_tokens,
             embedder_limit=embedder_limit,
         )
+        from app.rag import evidence_eligibility
+
+        evidence_eligibility.annotate_units(units, pages)
         if return_stack:
             return units, chunk_units.final_section_stack(units, section_stack)
         return units

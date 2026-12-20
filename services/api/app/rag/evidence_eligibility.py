@@ -920,6 +920,46 @@ def classify_unit(
     return (None, None) if return_reason else None
 
 
+def annotate_units(
+    units: Sequence[dict[str, Any]],
+    pages: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    page_signals: Mapping[int, PageSignals] | None = None,
+    page_count: int | None = None,
+) -> list[dict[str, Any]]:
+    """Label every unit in place with ``evidenceEligible``/``nonEvidenceType``.
+
+    ``pages`` supplies page texts for the page-level signals. When only
+    ``page_signals`` is given (for example a cache of parsed PDFs) the page
+    count may be passed explicitly.
+    """
+    signals: dict[int, PageSignals] = dict(page_signals or {})
+    if pages:
+        if page_count is None:
+            page_count = len(pages)
+        if not signals:
+            for page_rec in pages:
+                number = int(page_rec.get("page") or 0)
+                signals[number] = analyze_page(str(page_rec.get("text") or ""))
+    for unit in units:
+        page_no = int(unit.get("page") or 0)
+        is_table = str(unit.get("unitType") or "") == "table" or bool(
+            unit.get("table")
+        )
+        label = classify_unit(
+            str(unit.get("text") or ""),
+            section=unit.get("section"),
+            section_path=unit.get("sectionPath") or unit.get("section_path"),
+            page_signals=signals.get(page_no),
+            page_number=page_no or None,
+            page_count=page_count,
+            is_table=is_table,
+        )
+        unit["evidenceEligible"] = label is None
+        unit["nonEvidenceType"] = label
+    return list(units)
+
+
 def classify_units(
     units: Iterable[Mapping[str, Any]],
     pages: Sequence[Mapping[str, Any]] | None = None,
