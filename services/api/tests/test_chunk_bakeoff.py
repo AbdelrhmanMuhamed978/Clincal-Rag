@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -926,6 +927,181 @@ def test_run_bakeoff_end_to_end_synthetic(monkeypatch: pytest.MonkeyPatch):
     markdown_with_compare = bo.render_markdown(result)
     assert "## Compare vs previous run" in markdown_with_compare
     assert "| S4 |" in markdown_with_compare
+
+
+def test_live_backend_batches_embeddings_and_reranks(monkeypatch: pytest.MonkeyPatch):
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_request(self, method, path, payload=None):
+        calls.append((method, path, payload))
+        if path == "/health":
+            return {
+                "ok": True,
+                "embedding_model": "embed-test",
+                "reranker_model": "rerank-test",
+            }
+        if path == "/embed":
+            texts = payload["texts"]
+            return {
+                "vectors": [
+                    [1.0, 0.0, float(len(text) % 7), 0.5] for text in texts
+                ]
+            }
+        if path == "/rerank":
+            return {"scores": [float(len(doc)) for doc in payload["documents"]]}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(bo.LiveBackend, "_request", fake_request)
+    chunks = [_chunk(f"unit text {index}", page=1) for index in range(5)]
+    index = bo.build_strategy_index(
+        [_doc("doc.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter()
+    )
+    backend = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test/",
+        token="tok",
+        batch_size=2,
+        rerank_max_chars=4,
+    )
+    try:
+        assert len([c for c in calls if c[1] == "/health"]) == 1
+        embed_calls = [c for c in calls if c[1] == "/embed"]
+        assert [len(c[2]["texts"]) for c in embed_calls] == [2, 2, 1]
+        assert len(backend.embeddings) == 5
+        assert backend.dim == 4
+        assert "embed-test" in backend.description
+        assert "rerank-test" in backend.description
+
+        calls.clear()
+        vectors = backend.embed(["alpha", "alpha", "beta"])
+        assert len(vectors) == 3
+        assert vectors[0] == vectors[1]
+        assert [len(c[2]["texts"]) for c in calls if c[1] == "/embed"] == [2]
+        calls.clear()
+        backend.embed(["alpha", "beta"])
+        assert calls == []
+
+        calls.clear()
+        scores = backend.rerank("query", ["a", "bb", "ccc"])
+        rerank_calls = [c for c in calls if c[1] == "/rerank"]
+        assert [len(c[2]["documents"]) for c in rerank_calls] == [2, 1]
+        assert all(
+            len(doc) <= 4
+            for call in rerank_calls
+            for doc in call[2]["documents"]
+        )
+        assert scores == pytest.approx(
+            [
+                1.0 / (1.0 + math.exp(-1.0)),
+                1.0 / (1.0 + math.exp(-2.0)),
+                1.0 / (1.0 + math.exp(-3.0)),
+            ]
+        )
+    finally:
+        backend.close()
+
+
+def test_live_backend_rejects_mismatched_counts(monkeypatch: pytest.MonkeyPatch):
+    def fake_request(self, method, path, payload=None):
+        if path == "/health":
+            return {"embedding_model": "m", "reranker_model": "r"}
+        if path == "/embed":
+            return {"vectors": [[1.0, 0.0]]}
+        return {"scores": [0.5]}
+
+    monkeypatch.setattr(bo.LiveBackend, "_request", fake_request)
+    chunks = [_chunk("unit one", page=1), _chunk("unit two", page=2)]
+    index = bo.build_strategy_index(
+        [_doc("doc.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter()
+    )
+    with pytest.raises(RuntimeError, match="does not match input count"):
+        bo.LiveBackend(
+            index.units,
+            base_url="https://inference.test",
+            token="tok",
+            batch_size=2,
+        )
+    with pytest.raises(ValueError, match="requires a Colab base URL"):
+        bo.LiveBackend(index.units, base_url="", token="")
+
+
+def test_run_bakeoff_live_backend_records_backend(monkeypatch: pytest.MonkeyPatch):
+    _fake_run_setup(monkeypatch)
+
+    def fake_request(self, method, path, payload=None):
+        if path == "/health":
+            return {
+                "ok": True,
+                "embedding_model": "live-embed",
+                "reranker_model": "live-rerank",
+            }
+        if path == "/embed":
+            return {
+                "vectors": [
+                    [1.0, 0.0, 0.0, 0.0] for _ in payload["texts"]
+                ]
+            }
+        if path == "/rerank":
+            return {"scores": [0.9 for _ in payload["documents"]]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(bo.LiveBackend, "_request", fake_request)
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "How much crystalloid for septic shock within 3 hours?",
+                expected=[
+                    _expected(
+                        "We suggest at least 30 mL/kg crystalloid for septic shock within 3 hours.",
+                        page=2,
+                    )
+                ],
+            )
+        ]
+    )
+    validation = bo.validate_gold(gold)
+    settings = SimpleNamespace(
+        embedding_model="fake-model",
+        rrf_k=60,
+        vector_candidate_limit=80,
+        min_rerank=0.30,
+        top_k=12,
+        section_cap=3,
+        mmr_enabled=True,
+        mmr_lambda=0.7,
+        rerank_max_chars=4000,
+        parent_expansion_budget_tokens=800,
+        chunk_max_tokens=500,
+    )
+    result = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0", "S3"],
+        settings=settings,
+        counter=FakeCounter(),
+        backend_kind="live",
+        live_config={"base_url": "https://inference.test", "token": "tok"},
+    )
+    assert result["backend"]["kind"] == "live"
+    assert result["backend"]["name"] == "colab-live"
+    assert result["backend"]["health"]["embedding_model"] == "live-embed"
+    assert "live-embed" in result["backend"]["description"]
+    assert any("Live Colab inference backend" in note for note in result["notes"])
+    assert "Backend: colab-live" in bo.render_markdown(result)
+
+    with pytest.raises(SystemExit):
+        bo.run_bakeoff(
+            [Path("doc-a.pdf")],
+            gold,
+            validation,
+            strategies=["S0"],
+            settings=settings,
+            counter=FakeCounter(),
+            backend_kind="live",
+            live_config={"base_url": "", "token": ""},
+        )
 
 
 def test_gold_coverage_report_lists_unmatched_questions():

@@ -26,6 +26,8 @@ Usage:
     python scripts/chunk_bakeoff.py --gold docs/chunking/bakeoff_gold.json \
         --pdf-dir <dir> --out docs/chunking/bakeoff_results.json \
         --md docs/chunking/bakeoff_results.md
+    python scripts/chunk_bakeoff.py --gold ... --pdf-dir ... --backend live \
+        --colab-url <url> --colab-token <token> --out live.json --md live.md
     python scripts/chunk_bakeoff.py --gold ... --pdf-dir ... --compare prev.json
     python scripts/chunk_bakeoff.py --current results.json --compare prev.json
     python scripts/chunk_bakeoff.py --gold ... --pdf-dir ... --validate-gold
@@ -47,6 +49,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 API_DIR = REPO_ROOT / "services" / "api"
@@ -638,7 +642,62 @@ class BM25:
         return scored[:limit]
 
 
-class OfflineBackend:
+class _BackendBase:
+    """Shared vector/BM25 search over precomputed unit embeddings."""
+
+    name = "base"
+    description = ""
+
+    def __init__(
+        self,
+        units: list[Unit],
+        embeddings: list[list[float]],
+        *,
+        dim: int = EMBED_DIM,
+    ) -> None:
+        self.dim = dim
+        self.units = units
+        self.embeddings = embeddings
+        self.embedding_by_id = {
+            unit.id: vector
+            for unit, vector in zip(units, embeddings, strict=True)
+        }
+        self.bm25 = BM25(
+            [tokenize(f"{unit.text} {unit.section}") for unit in units]
+        )
+        self._token_cache: dict[str, set[str]] = {}
+        self._matrix: Any = None
+        try:
+            import numpy as np
+
+            if units:
+                self._matrix = np.asarray(embeddings, dtype=np.float32)
+            self._np = np
+        except Exception:
+            self._np = None
+
+    def vector_search(self, query_vector: list[float], limit: int) -> list[int]:
+        if self._matrix is not None:
+            np = self._np
+            query = np.asarray(query_vector, dtype=np.float32)
+            similarities = self._matrix @ query
+            order = np.lexsort((np.arange(similarities.shape[0]), -similarities))
+            return [int(index) for index in order[:limit]]
+        scored = [
+            (index, cosine(query_vector, vector))
+            for index, vector in enumerate(self.embeddings)
+        ]
+        scored.sort(key=lambda item: (-item[1], item[0]))
+        return [index for index, _ in scored[:limit]]
+
+    def text_search(self, query: str, limit: int) -> list[int]:
+        return [
+            index
+            for index, _ in self.bm25.search(tokenize(query), limit)
+        ]
+
+
+class OfflineBackend(_BackendBase):
     """Deterministic offline scorer used when no inference server is reachable."""
 
     name = "offline-proxy"
@@ -648,28 +707,11 @@ class OfflineBackend:
     )
 
     def __init__(self, units: list[Unit], *, dim: int = EMBED_DIM) -> None:
-        self.dim = dim
-        self.units = units
-        self.embeddings = [
+        self._embed_cache: dict[str, list[float]] = {}
+        embeddings = [
             hashed_embedding(tokenize(unit.embedding_input), dim) for unit in units
         ]
-        self.embedding_by_id = {
-            unit.id: vector for unit, vector in zip(units, self.embeddings, strict=True)
-        }
-        self.bm25 = BM25(
-            [tokenize(f"{unit.text} {unit.section}") for unit in units]
-        )
-        self._token_cache: dict[str, set[str]] = {}
-        self._embed_cache: dict[str, list[float]] = {}
-        self._matrix: Any = None
-        try:
-            import numpy as np
-
-            if units:
-                self._matrix = np.asarray(self.embeddings, dtype=np.float32)
-            self._np = np
-        except Exception:
-            self._np = None
+        super().__init__(units, embeddings, dim=dim)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
@@ -701,25 +743,137 @@ class OfflineBackend:
             scores.append(round(hit / total, 6))
         return scores
 
-    def vector_search(self, query_vector: list[float], limit: int) -> list[int]:
-        if self._matrix is not None:
-            np = self._np
-            query = np.asarray(query_vector, dtype=np.float32)
-            similarities = self._matrix @ query
-            order = np.lexsort((np.arange(similarities.shape[0]), -similarities))
-            return [int(index) for index in order[:limit]]
-        scored = [
-            (index, cosine(query_vector, vector))
-            for index, vector in enumerate(self.embeddings)
-        ]
-        scored.sort(key=lambda item: (-item[1], item[0]))
-        return [index for index, _ in scored[:limit]]
 
-    def text_search(self, query: str, limit: int) -> list[int]:
-        return [
-            index
-            for index, _ in self.bm25.search(tokenize(query), limit)
+class LiveBackend(_BackendBase):
+    """Real inference backend: embeddings and reranking from the Colab server.
+
+    Uses the same HTTP protocol as ``ColabProvider`` (``POST /embed`` and
+    ``POST /rerank`` with the ``X-Inference-Token`` header and at most 64
+    items per request).  Rerank scores are sigmoid-normalised to 0..1 exactly
+    like the production client.
+    """
+
+    name = "colab-live"
+    description = "PubMedBERT embeddings + bge-reranker via the Colab inference server"
+
+    def __init__(
+        self,
+        units: list[Unit],
+        *,
+        base_url: str,
+        token: str,
+        timeout: float = 120.0,
+        batch_size: int = 64,
+        rerank_max_chars: int = RERANK_MAX_CHARS_DEFAULT,
+        embed_cache: dict[str, list[float]] | None = None,
+        progress: Any = None,
+    ) -> None:
+        if not base_url or not token:
+            raise ValueError("Live backend requires a Colab base URL and token")
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.timeout = float(timeout)
+        self.batch_size = max(1, int(batch_size))
+        self.rerank_max_chars = int(rerank_max_chars)
+        self._client = httpx.Client(timeout=self.timeout, verify=False)
+        self._embed_cache: dict[str, list[float]] = (
+            embed_cache if embed_cache is not None else {}
+        )
+        self.health = self._fetch_health()
+        embedding_model = self.health.get("embedding_model") or "unknown"
+        reranker_model = self.health.get("reranker_model") or "unknown"
+        self.description = (
+            "PubMedBERT embeddings + bge-reranker via the Colab inference server "
+            f"(embedding={embedding_model}, reranker={reranker_model})"
+        )
+        texts = [unit.embedding_input for unit in units]
+        embeddings: list[list[float]] = []
+        for start in range(0, len(texts), self.batch_size):
+            batch = texts[start : start + self.batch_size]
+            vectors = self._embed_batch(batch)
+            embeddings.extend(vectors)
+            if progress:
+                progress(
+                    f"embed units {min(start + len(batch), len(texts))}/{len(texts)}"
+                )
+        dim = len(embeddings[0]) if embeddings else EMBED_DIM
+        super().__init__(units, embeddings, dim=dim)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        response = self._client.request(
+            method,
+            f"{self.base_url}{path}",
+            headers={
+                "X-Inference-Token": self.token,
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"inference {path} returned HTTP {response.status_code}: "
+                f"{response.text[:300]}"
+            )
+        return response.json()
+
+    def _fetch_health(self) -> dict[str, Any]:
+        return self._request("GET", "/health")
+
+    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        data = self._request("POST", "/embed", {"texts": texts})
+        vectors = data.get("vectors") or []
+        if len(vectors) != len(texts):
+            raise RuntimeError(
+                "Embedding response count does not match input count "
+                f"({len(vectors)} != {len(texts)})"
+            )
+        result = [[float(value) for value in vector] for vector in vectors]
+        dim = len(result[0])
+        if any(len(vector) != dim for vector in result):
+            raise RuntimeError("Embedding response contains inconsistent dimensions")
+        return result
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        missing = [
+            text for text in dict.fromkeys(texts) if text not in self._embed_cache
         ]
+        for start in range(0, len(missing), self.batch_size):
+            batch = missing[start : start + self.batch_size]
+            vectors = self._embed_batch(batch)
+            for text, vector in zip(batch, vectors, strict=True):
+                self._embed_cache[text] = vector
+        return [self._embed_cache[text] for text in texts]
+
+    def rerank(self, query: str, pairs: list[str]) -> list[float]:
+        scores: list[float] = []
+        for start in range(0, len(pairs), self.batch_size):
+            batch = [
+                str(pair)[: self.rerank_max_chars]
+                for pair in pairs[start : start + self.batch_size]
+            ]
+            data = self._request(
+                "POST", "/rerank", {"query": query, "documents": batch}
+            )
+            batch_scores = [float(score) for score in data.get("scores", [])]
+            if len(batch_scores) != len(batch):
+                raise RuntimeError(
+                    "Rerank response count does not match document count "
+                    f"({len(batch_scores)} != {len(batch)})"
+                )
+            scores.extend(batch_scores)
+        if scores and (min(scores) < 0 or max(scores) > 1):
+            scores = [1.0 / (1.0 + math.exp(-score)) for score in scores]
+        return scores
+
+    def close(self) -> None:
+        self._client.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1426,6 +1580,12 @@ def collect_pdf_paths(pdf_args: list[str], pdf_dir: str | None) -> list[Path]:
     return deduped
 
 
+def _prefixed_progress(strategy_id: str, reporter: Any | None) -> Any | None:
+    if reporter is None:
+        return None
+    return lambda message: reporter(f"{strategy_id} {message}")
+
+
 def run_bakeoff(
     pdf_paths: list[Path],
     gold: dict[str, Any],
@@ -1436,9 +1596,23 @@ def run_bakeoff(
     counter: Any | None = None,
     config: BakeoffConfig | None = None,
     progress: Any | None = None,
+    backend_kind: str = "offline",
+    live_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build every selected strategy, run the gold set and return the report."""
     import chunk_audit
+
+    if backend_kind not in {"offline", "live"}:
+        raise SystemExit(f"Unknown backend: {backend_kind}")
+    live_options = dict(live_config or {})
+    if backend_kind == "live" and (
+        not live_options.get("base_url") or not live_options.get("token")
+    ):
+        raise SystemExit(
+            "Live backend requires a Colab base URL and token "
+            "(--colab-url/--colab-token or COLAB_BASE_URL/COLAB_TOKEN)."
+        )
+    live_embed_cache: dict[str, list[float]] = {}
 
     if settings is None:
         from app.core.config import get_settings
@@ -1492,6 +1666,7 @@ def run_bakeoff(
 
     results: dict[str, dict[str, Any]] = {}
     backend_info: dict[str, Any] = {
+        "kind": backend_kind,
         "name": OfflineBackend.name,
         "description": OfflineBackend.description,
     }
@@ -1504,8 +1679,31 @@ def run_bakeoff(
             counter,
             max_tokens=config.chunk_max_tokens,
         )
-        backend = OfflineBackend(index.units)
-        metrics = evaluate_strategy(index, gold, backend, config, counter)
+        backend: Any
+        if backend_kind == "live":
+            backend = LiveBackend(
+                index.units,
+                base_url=str(live_options.get("base_url") or ""),
+                token=str(live_options.get("token") or ""),
+                timeout=float(live_options.get("timeout", 120.0)),
+                batch_size=int(live_options.get("batch_size", 64)),
+                rerank_max_chars=config.rerank_max_chars,
+                embed_cache=live_embed_cache,
+                progress=_prefixed_progress(strategy.id, progress),
+            )
+            backend_info = {
+                "kind": "live",
+                "name": backend.name,
+                "description": backend.description,
+                "health": dict(backend.health),
+            }
+        else:
+            backend = OfflineBackend(index.units)
+        try:
+            metrics = evaluate_strategy(index, gold, backend, config, counter)
+        finally:
+            if backend_kind == "live":
+                backend.close()
         results[strategy.id] = {
             "id": strategy.id,
             "label": strategy.label,
@@ -1541,9 +1739,14 @@ def run_bakeoff(
         "strategies": results,
         "decision": decision,
         "notes": [
-            "Offline deterministic backend screens all strategies under the "
-            "same scorer; re-confirm the winner with the real PubMedBERT / "
-            "bge-reranker inference server before any migration.",
+            (
+                "Live Colab inference backend (PubMedBERT embeddings + "
+                "bge-reranker) was used for every strategy."
+                if backend_kind == "live"
+                else "Offline deterministic backend screens all strategies under the "
+                "same scorer; re-confirm the winner with the real PubMedBERT / "
+                "bge-reranker inference server before any migration."
+            ),
             "No database writes and no migration were performed.",
             "Fresh chunking emits no unitType=merged units; section_cap keys on "
             "(document, section) and the parent budget is shared per problem, "
@@ -1839,6 +2042,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="existing results JSON to compare instead of running the bake-off",
     )
     parser.add_argument(
+        "--backend",
+        choices=["offline", "live"],
+        default="offline",
+        help="offline deterministic proxy (default) or live Colab embeddings/reranker",
+    )
+    parser.add_argument(
+        "--colab-url",
+        default="",
+        help="Colab inference base URL for --backend live (default: COLAB_BASE_URL)",
+    )
+    parser.add_argument(
+        "--colab-token",
+        default="",
+        help="Colab inference token for --backend live (default: COLAB_TOKEN)",
+    )
+    parser.add_argument(
         "--validate-gold",
         action="store_true",
         help="validate the gold schema (and unit coverage when PDFs are given)",
@@ -1922,12 +2141,24 @@ def main(argv: list[str] | None = None) -> int:
         selected_ids = [
             sid.strip() for sid in args.strategies.split(",") if sid.strip()
         ] or None
+        live_config: dict[str, Any] | None = None
+        if args.backend == "live":
+            from app.core.config import get_settings
+
+            settings = get_settings()
+            live_config = {
+                "base_url": args.colab_url or settings.colab_base_url,
+                "token": args.colab_token or settings.colab_token,
+                "timeout": settings.colab_timeout_seconds,
+            }
         result = run_bakeoff(
             pdf_paths,
             gold,
             gold_validation,
             strategies=selected_ids,
             progress=lambda message: print(f"[bakeoff] {message}", file=sys.stderr, flush=True),
+            backend_kind=args.backend,
+            live_config=live_config,
         )
         result["gold"]["path"] = str(gold_path)
 
