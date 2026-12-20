@@ -14,6 +14,7 @@ import pymupdf
 
 from app.core.logging import get_logger
 from app.models.schemas import ChunkingPlan
+from app.rag import rec_adapters
 from app.repositories import content
 from app.services.inference import InferenceError, resolve_aux_provider
 
@@ -45,6 +46,7 @@ Return exactly this shape:
     "preserveTables": true,
     "excludePages": [],
     "detectHeadings": true,
+    "gradeSystem": "idsa|kdigo|ssc|esc|generic|unknown",
     "notes": "short note"
   }},
   "confidence": 0.0
@@ -55,6 +57,11 @@ Rules:
 - Keep recommendation boxes, tables and their headings together.
 - Exclude front matter only if it contains no clinical recommendations.
 - Use page numbers from the supplied sample.
+- gradeSystem is only a suggestion for the recommendation grading style
+  (idsa: "(A-II)"; kdigo: "(1A)" / "Not Graded"; ssc: "strong/weak
+  recommendation, ... certainty evidence"; esc: "Class I, Level A";
+  generic: ungraded wording; unknown if unsure). It is verified against the
+  document text before use.
 - Return JSON only, no markdown.
 """
 
@@ -150,6 +157,10 @@ def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan | None:
         excludePages=sorted(set(excluded)),
         detectHeadings=_as_bool(value.get("detectHeadings"), True),
         notes=str(value.get("notes") or "")[:300],
+        gradeSystem=rec_adapters.normalize_adapter_name(
+            value.get("gradeSystem")
+        )
+        or "",
     )
 
 
@@ -169,6 +180,7 @@ def _parse_profile(
                 "preserveTables",
                 "excludePages",
                 "detectHeadings",
+                "gradeSystem",
                 "notes",
             )
             if key in data

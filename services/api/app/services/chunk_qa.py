@@ -148,6 +148,8 @@ async def qa_document(
                 "workspaceId": workspace_id,
                 "documentId": document_id,
                 "status": {"$ne": "deleted"},
+                # Parent context units are stored for expansion, not reviewed.
+                "unitType": {"$ne": "parent"},
             }
         )
         .sort("chunkIndex", 1)
@@ -273,6 +275,8 @@ async def apply_fix(
                 "workspaceId": workspace_id,
                 "documentId": document_id,
                 "status": {"$ne": "deleted"},
+                # Parent context units are stored for expansion, not reviewed.
+                "unitType": {"$ne": "parent"},
             }
         )
         .sort("chunkIndex", 1)

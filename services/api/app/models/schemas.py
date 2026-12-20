@@ -143,6 +143,9 @@ class ChunkingPlan(APIModel):
     excludePages: list[int] = Field(default_factory=list)
     detectHeadings: bool = True
     notes: str = ""
+    # Optional LLM suggestion for the recommendation grade system. It is only
+    # a hint: chunk_units accepts it when the adapter finds >= 3 matches.
+    gradeSystem: str = ""
 
 
 class DocumentProfileOut(APIModel):
@@ -210,6 +213,7 @@ class DocumentOut(APIModel):
     profileStale: bool = False
     indexError: str | None = None
     indexErrorRetryable: bool = False
+    activeChunkerVersion: str | None = None
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
 
@@ -271,6 +275,16 @@ class ChunkOut(APIModel):
     guidelineStatus: GuidelineStatus = "final"
     indexStatus: str = "not_indexed"
     metadata: dict[str, Any] | None = None
+    # Structure-first units (chunker v3); absent on legacy page-bounded chunks.
+    unitType: str | None = None
+    parentId: str | None = None
+    sectionPath: list[str] | None = None
+    pageStart: int | None = None
+    pageEnd: int | None = None
+    bboxes: list[list[float]] | None = None
+    boundaryReason: str | None = None
+    flags: dict[str, Any] | None = None
+    alsoOnPages: list[int] | None = None
     createdAt: datetime | None = None
     reviewedAt: datetime | None = None
 

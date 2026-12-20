@@ -408,6 +408,8 @@ def sources_from_chunks(chunks):
                 "indexStatus": c.get("index_status"),
                 "table": bool(c.get("table")),
                 "bbox": c.get("bbox") or [],
+                "unitType": c.get("unit_type") or "",
+                "parentText": c.get("parent_text") or "",
             }
         )
     return out

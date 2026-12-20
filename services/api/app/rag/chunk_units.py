@@ -718,6 +718,10 @@ def build_units(
         unit["parentId"] = None
         unit["bboxes"] = []
         unit["textSource"] = text_source
+        if text_source == "table_cells":
+            # Synthesized table text ("Table (page N)\nheader | ...") is built
+            # from extracted cells, not a page substring (same rule as v2).
+            unit["verbatim"] = True
         unit["flags"]["overLimit"] = False
         parent_units.append(unit)
         return key, start, end

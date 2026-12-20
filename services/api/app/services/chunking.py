@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -10,9 +11,9 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.rag import chunker
+from app.rag import chunker, embed_tokens
 from app.repositories import content
-from app.repositories.common import now
+from app.repositories.common import new_id, now
 from app.services import guidelines as guidelines_service
 from app.services.inference import InferenceService, resolve_aux_provider
 
@@ -169,10 +170,29 @@ async def chunk_document(
         "boilerplatePageRatio", settings.chunk_boilerplate_page_ratio
     )
     plan.setdefault("structureEnabled", settings.chunk_structure_enabled)
+    plan.setdefault("chunkerStrategy", settings.chunker_strategy)
+    plan.setdefault("targetTokens", settings.chunk_target_tokens)
+    strategy = str(
+        plan.get("chunkerStrategy") or chunker.PAGE_BOUNDED_V2_STRATEGY
+    ).strip().lower()
+    structure_v3 = strategy in chunker.STRUCTURE_V3_STRATEGIES
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     # PubMedBERT and the BGE reranker are both capped at 512 tokens.
     max_tokens = max(100, min(max_tokens, 500))
-    candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
+    if structure_v3:
+        # Size units against the real embedder tokenizer and its max_seq_length
+        # so no embedding input is silently truncated.
+        counter = embed_tokens.get_token_counter(settings.embedding_model)
+        candidates = chunker.chunk_pages(
+            pages,
+            max_tokens=max_tokens,
+            plan=plan,
+            document=document,
+            count_tokens=counter.count,
+            embedder_limit=counter.max_seq_length,
+        )
+    else:
+        candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
     if settings.chunk_context_headers:
         for chunk in candidates:
             chunk["contextHeader"] = chunker.context_header(document, chunk)
@@ -182,11 +202,15 @@ async def chunk_document(
     )
     semantics = 0
     if semantic_enabled and inference is not None:
+        # Parent context units are stored, not embedded or summarised.
+        semantic_targets = [
+            chunk for chunk in candidates if chunk.get("unitType") != "parent"
+        ]
         semantics = await _semantic_summaries(
             db,
             document=document,
             inference=inference,
-            chunks=candidates,
+            chunks=semantic_targets,
             limit=int(
                 plan.get("semanticMaxChunks") or settings.chunk_semantic_max_chunks
             ),
@@ -200,11 +224,12 @@ async def chunk_document(
         if not chunk.get("verbatim"):
             rejected += 1
             continue
-        key = chunker.content_hash(chunker.normalize(chunk["text"]))
-        if key in seen_hashes:
-            duplicates += 1
-            continue
-        seen_hashes.add(key)
+        if chunk.get("unitType") != "parent":
+            key = chunker.content_hash(chunker.normalize(chunk["text"]))
+            if key in seen_hashes:
+                duplicates += 1
+                continue
+            seen_hashes.add(key)
         accepted.append(chunk)
     if not accepted:
         raise AppError("Chunker produced no verbatim chunks for this document")
@@ -226,9 +251,17 @@ async def chunk_document(
     if progress:
         await progress(55, "Validating chunk text against source pages")
 
+    # Parent context units get their stored ids first so every rec/child/table
+    # unit can point at them with parentId.
+    parent_ids: dict[str, str] = {}
+    for chunk in accepted:
+        if chunk.get("unitType") == "parent" and chunk.get("parentKey"):
+            parent_ids[str(chunk["parentKey"])] = new_id()
+
     docs: list[dict[str, Any]] = []
     carried = 0
     for index, chunk in enumerate(accepted):
+        is_parent = chunk.get("unitType") == "parent"
         text = chunk["text"]
         text_hash = chunker.content_hash(text)
         metadata = {
@@ -252,6 +285,11 @@ async def chunk_document(
                     "grade": chunk.get("grade"),
                 }
             )
+        if chunk.get("gradeSystem"):
+            metadata["gradeSystem"] = chunk["gradeSystem"]
+        chunker_version = str(
+            chunk.get("chunkerVersion") or chunker.CHUNKER_VERSION
+        )
         doc: dict[str, Any] = {
             "workspaceId": document["workspaceId"],
             "documentId": document["_id"],
@@ -260,11 +298,11 @@ async def chunk_document(
             "text": text,
             "contextHeader": chunk.get("contextHeader") or "",
             "semantic": chunk.get("semantic") or "",
-            "embeddingText": chunker.embedding_text(chunk),
+            "embeddingText": "" if is_parent else chunker.embedding_text(chunk),
             "boilerplateKeys": list(chunk.get("boilerplateKeys") or []),
-            "chunkerVersion": chunker.CHUNKER_VERSION,
+            "chunkerVersion": chunker_version,
             "chunkIndex": index,
-            "status": "pending",
+            "status": "accepted" if is_parent else "pending",
             "strength": chunk.get("grade") or "",
             "population": chunk.get("population") or "",
             "society": document.get("society", ""),
@@ -289,8 +327,34 @@ async def chunk_document(
         }
         if chunk.get("sectionPath"):
             doc["sectionPath"] = list(chunk["sectionPath"])
+        for field in (
+            "unitType",
+            "pageStart",
+            "pageEnd",
+            "bboxes",
+            "boundaryReason",
+            "flags",
+            "alsoOnPages",
+        ):
+            value = chunk.get(field)
+            if value is not None:
+                doc[field] = value
+        if is_parent:
+            doc["_id"] = parent_ids.get(str(chunk.get("parentKey") or "")) or new_id()
+            doc["parentId"] = None
+            doc["embed"] = False
+        else:
+            parent_key = chunk.get("parentKey")
+            if parent_key is None:
+                parent_key = chunk.get("parentId")
+            if parent_key is not None:
+                doc["parentId"] = parent_ids.get(str(parent_key))
+            elif chunk.get("unitType"):
+                doc["parentId"] = None
+            if chunk.get("unitType"):
+                doc["embed"] = True
         previous = previous_states.get(text_hash)
-        if previous:
+        if previous and not is_parent:
             doc.update(
                 _carry_fields(
                     previous,
@@ -311,6 +375,15 @@ async def chunk_document(
         db, document["workspaceId"], document["_id"]
     )
     await content.insert_chunks(db, docs)
+    active_version = (
+        chunker.CHUNKER_VERSION_V3 if structure_v3 else chunker.CHUNKER_VERSION
+    )
+    await content.set_active_chunker_version(
+        db,
+        workspace_id=document["workspaceId"],
+        document_id=document["_id"],
+        version=active_version,
+    )
     try:
         await guidelines_service.rebuild_document_glossary(
             db,
@@ -324,9 +397,15 @@ async def chunk_document(
         )
     if progress:
         await progress(80, f"Stored {len(docs)} chunks for review")
+    unit_counts = Counter(
+        str(doc.get("unitType") or "chunk") for doc in docs
+    )
     log.info(
         "document_chunked",
         document_id=document["_id"],
+        chunker_strategy=strategy,
+        active_chunker_version=active_version,
+        unit_counts=dict(unit_counts),
         candidates=len(candidates),
         accepted=len(docs),
         rejected=rejected,

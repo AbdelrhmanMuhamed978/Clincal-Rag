@@ -267,6 +267,16 @@ async def set_chunk_qa(
     )
 
 
+async def set_active_chunker_version(
+    db: AsyncDatabase, *, workspace_id: str, document_id: str, version: str
+) -> None:
+    """Record which chunker generation retrieval may use for this document."""
+    await db.documents.update_one(
+        {"_id": document_id, "workspaceId": workspace_id},
+        {"$set": {"activeChunkerVersion": version, "updatedAt": now()}},
+    )
+
+
 async def delete_document(db: AsyncDatabase, workspace_id: str, document_id: str) -> None:
     await db.chunks.delete_many({"workspaceId": workspace_id, "documentId": document_id})
     await db.document_pages.delete_many(
@@ -302,6 +312,7 @@ async def replace_pages(
             "text": page["text"],
             "blocks": page.get("blocks") or [],
             "tables": page.get("tables") or [],
+            "figures": page.get("figures") or {},
             "width": page.get("width"),
             "height": page.get("height"),
         }
@@ -371,6 +382,7 @@ async def list_chunks(
     page: int | None = None,
     limit: int = 100,
     offset: int = 0,
+    include_parents: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     query: dict[str, Any] = {"workspaceId": workspace_id}
     if document_id:
@@ -383,6 +395,10 @@ async def list_chunks(
         query["indexStatus"] = index_status
     if page is not None:
         query["page"] = int(page)
+    if not include_parents:
+        # Parent context chunks are fetched by parentId, not reviewed or
+        # embedded; keep them out of the reviewer-facing listing by default.
+        query["unitType"] = {"$ne": "parent"}
     total = await db.chunks.count_documents(query)
     items = (
         await db.chunks.find(query)
@@ -494,16 +510,35 @@ async def merge_chunks(
         {"workspaceId": workspace_id, "documentId": document_id}
     ).sort("chunkIndex", -1).limit(1).to_list(length=1)
     next_index = (last[0]["chunkIndex"] + 1) if last else 0
+    merged_text = "\n\n".join(c["text"] for c in chunks)
+    merged_version = (
+        chunks[0].get("chunkerVersion") or chunker.CHUNKER_VERSION
+    )
+    merged_pages = [
+        int(c.get("page") or 0) for c in chunks if c.get("page") is not None
+    ]
     merged = {
         "_id": new_id(),
         "workspaceId": workspace_id,
         "documentId": document_id,
         "page": chunks[0]["page"],
         "section": chunks[0].get("section"),
-        "text": "\n\n".join(c["text"] for c in chunks),
+        "text": merged_text,
         "contextHeader": chunks[0].get("contextHeader") or "",
         "semantic": "",
-        "chunkerVersion": chunker.CHUNKER_VERSION,
+        # A reviewer-merged chunk inherits the generation of its sources so
+        # the document's active chunker filter still returns it.
+        "chunkerVersion": merged_version,
+        "unitType": "merged",
+        "parentId": None,
+        "sectionPath": list(chunks[0].get("sectionPath") or []),
+        "pageStart": min(merged_pages) if merged_pages else chunks[0]["page"],
+        "pageEnd": max(merged_pages) if merged_pages else chunks[0]["page"],
+        "bboxes": [
+            bbox for c in chunks for bbox in (c.get("bboxes") or [])
+        ][:80],
+        "boundaryReason": "merge",
+        "flags": {},
         "chunkIndex": next_index,
         "status": "accepted",
         "strength": chunks[0].get("strength", ""),
@@ -513,12 +548,12 @@ async def merge_chunks(
         "guidelineStatus": chunks[0].get("guidelineStatus", "final"),
         "metadata": {"mergedFrom": chunk_ids},
         "contentHash": hashlib.sha256(
-            "\n\n".join(c["text"] for c in chunks).encode("utf-8")
+            merged_text.encode("utf-8")
         ).hexdigest(),
         "embeddingText": (
             (chunks[0].get("contextHeader") or "")
             + ("\n" if chunks[0].get("contextHeader") else "")
-            + "\n\n".join(c["text"] for c in chunks)
+            + merged_text
         ),
         "indexStatus": "not_indexed",
         "reviewedBy": reviewer_id,
@@ -552,6 +587,9 @@ async def chunk_stats(
         return {}
     pipeline: list[dict[str, Any]] = [
         {"$match": {"workspaceId": workspace_id, "documentId": {"$in": document_ids}}},
+        # Parent context chunks are stored but not embedded or reviewed, so
+        # reviewer-facing counts cover only retrievable units.
+        {"$match": {"unitType": {"$ne": "parent"}}},
         {
             "$group": {
                 "_id": "$documentId",

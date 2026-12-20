@@ -399,7 +399,11 @@ def _count_heading_like_lines(pages: list[dict[str, Any]]) -> int:
 
 
 def build_document_from_pdf(
-    path: Path, settings: Any, *, plan: dict[str, Any] | None = None
+    path: Path,
+    settings: Any,
+    *,
+    plan: dict[str, Any] | None = None,
+    token_counter: Any | None = None,
 ) -> DocumentAuditInput:
     """Parse + chunk one PDF in memory exactly like the production parse job."""
     import pymupdf
@@ -439,6 +443,7 @@ def build_document_from_pdf(
                     "text": text,
                     "blocks": blocks,
                     "tables": tables,
+                    "figures": pdf_repair.page_figures(page),
                     "width": float(page.rect.width),
                     "height": float(page.rect.height),
                 }
@@ -462,9 +467,28 @@ def build_document_from_pdf(
         "structureEnabled",
         bool(getattr(settings, "chunk_structure_enabled", False)),
     )
+    plan.setdefault(
+        "chunkerStrategy",
+        str(getattr(settings, "chunker_strategy", "page_bounded_v2")),
+    )
+    plan.setdefault(
+        "targetTokens", int(getattr(settings, "chunk_target_tokens", 220))
+    )
+    strategy = str(plan.get("chunkerStrategy") or "page_bounded_v2").strip().lower()
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     max_tokens = max(100, min(max_tokens, 500))
-    candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
+    if strategy in chunker.STRUCTURE_V3_STRATEGIES:
+        counter = token_counter or load_embedding_tokenizer(settings.embedding_model)
+        candidates = chunker.chunk_pages(
+            pages,
+            max_tokens=max_tokens,
+            plan=plan,
+            document=document,
+            count_tokens=counter.count,
+            embedder_limit=int(counter.max_seq_length),
+        )
+    else:
+        candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
     if settings.chunk_context_headers:
         for chunk in candidates:
             chunk["contextHeader"] = chunker.context_header(document, chunk)
@@ -490,32 +514,55 @@ def _summarize_records(
     rec_units_detected: int,
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    total = len(records)
-    embed_tokens = [int(r["embedding_tokens"]) for r in records]
-    raw_tokens = [int(r["raw_tokens"]) for r in records]
-    cuts = [int(r["cut_tokens"]) for r in records]
+    embeddable = [r for r in records if not r.get("parent")]
+    total = len(embeddable)
+    embed_tokens = [int(r["embedding_tokens"]) for r in embeddable]
+    raw_tokens = [int(r["raw_tokens"]) for r in embeddable]
+    cuts = [int(r["cut_tokens"]) for r in embeddable]
     truncated = [cut for cut in cuts if cut > 0]
-    rerank_chars = [int(r["rerank_chars"]) for r in records]
-    over_tokens = sum(1 for r in records if r["rerank_over_tokens"])
-    over_chars = sum(1 for r in records if r["rerank_over_chars"])
+    rerank_chars = [int(r["rerank_chars"]) for r in embeddable]
+    over_tokens = sum(1 for r in embeddable if r["rerank_over_tokens"])
+    over_chars = sum(1 for r in embeddable if r["rerank_over_chars"])
     over_either = sum(
-        1 for r in records if r["rerank_over_tokens"] or r["rerank_over_chars"]
+        1 for r in embeddable if r["rerank_over_tokens"] or r["rerank_over_chars"]
     )
-    section_missing = sum(1 for r in records if r["section_missing"])
-    section_running = sum(1 for r in records if r["section_running_header"])
-    section_sentence = sum(1 for r in records if r["section_sentence_like"])
-    tiny = sum(1 for r in records if r["tiny"])
-    huge = sum(1 for r in records if r["huge"])
-    heading_only = sum(1 for r in records if r["heading_only"])
+    section_missing = sum(1 for r in embeddable if r["section_missing"])
+    section_running = sum(1 for r in embeddable if r["section_running_header"])
+    section_sentence = sum(1 for r in embeddable if r["section_sentence_like"])
+    tiny = sum(1 for r in embeddable if r["tiny"])
+    huge = sum(1 for r in embeddable if r["huge"])
+    heading_only = sum(1 for r in embeddable if r["heading_only"])
+    unit_type_counts = Counter(str(r.get("unit_type") or "legacy") for r in records)
+
+    def flag_count(name: str) -> int:
+        return sum(
+            1 for r in embeddable if bool((r.get("flags") or {}).get(name))
+        )
+
     return {
         "chunk_count": total,
+        "total_units": len(records),
+        "parent_count": len(records) - total,
         "by_type": {
-            "normal": sum(1 for r in records if r["chunk_type"] == "normal"),
-            "table": sum(1 for r in records if r["chunk_type"] == "table"),
+            "normal": sum(1 for r in embeddable if r["chunk_type"] == "normal"),
+            "table": sum(1 for r in embeddable if r["chunk_type"] == "table"),
             "recommendation": sum(
-                1 for r in records if r["chunk_type"] == "recommendation"
+                1 for r in embeddable if r["chunk_type"] == "recommendation"
             ),
         },
+        "by_unit_type": dict(unit_type_counts),
+        "over_limit_chunks": flag_count("overLimit"),
+        "grade_missing_chunks": flag_count("gradeMissing"),
+        "figure_adjacent_chunks": flag_count("figureAdjacent"),
+        "heading_uncertain_chunks": flag_count("headingUncertain"),
+        "also_on_pages_chunks": sum(
+            1 for r in embeddable if r.get("also_on_pages")
+        ),
+        "rec_with_grade": sum(
+            1
+            for r in embeddable
+            if r.get("unit_type") == "rec" and r.get("recommendation_grade")
+        ),
         "embedding_input_tokens": summarize_tokens(embed_tokens),
         "raw_text_tokens": summarize_tokens(raw_tokens),
         "embedding_truncated_chunks": len(truncated),
@@ -613,9 +660,10 @@ def _analyze_document(
     for position, chunk in enumerate(doc.chunks):
         text = str(chunk.get("text") or "").strip()
         page = int(chunk.get("page") or 0)
+        is_parent = chunk.get("unitType") == "parent"
         is_table = _chunk_is_table(chunk)
         rec_value = _chunk_recommendation(chunk)
-        rec_tagged = rec_value is not None
+        rec_tagged = rec_value is not None or chunk.get("unitType") == "rec"
         section_raw = chunk.get("section")
         section = " ".join(str(section_raw).split()) if section_raw is not None else ""
         section_missing = not section
@@ -623,34 +671,49 @@ def _analyze_document(
             section, boilerplate_keys
         )
         section_sentence = bool(section) and is_sentence_like_section(section)
-        embed_input = chunker.embedding_input(
-            chunk, include_header=include_header
-        )
-        rerank_input = str(chunk.get("embeddingText") or "").strip()
-        if not rerank_input:
-            rerank_input = chunker.embedding_text(chunk)
-        if not rerank_input:
-            rerank_input = text
-        embed_tokens = embed_tokenizer.count(embed_input)
-        raw_tokens = embed_tokenizer.count(text)
-        cut_tokens = max(0, embed_tokens - int(embed_tokenizer.max_seq_length))
-        rerank_tokens = rerank_tokenizer.count(rerank_input)
-        rerank_chars = len(rerank_input)
-        rerank_over_tokens = rerank_tokens > int(rerank_tokenizer.max_seq_length)
-        rerank_over_chars = rerank_chars > rerank_char_limit
+        if is_parent:
+            # Parent context units are stored, not embedded or reranked.
+            embed_tokens = 0
+            raw_tokens = embed_tokenizer.count(text)
+            cut_tokens = 0
+            rerank_tokens = 0
+            rerank_chars = 0
+            rerank_over_tokens = False
+            rerank_over_chars = False
+        else:
+            embed_input = chunker.embedding_input(
+                chunk, include_header=include_header
+            )
+            rerank_input = str(chunk.get("embeddingText") or "").strip()
+            if not rerank_input:
+                rerank_input = chunker.embedding_text(chunk)
+            if not rerank_input:
+                rerank_input = text
+            embed_tokens = embed_tokenizer.count(embed_input)
+            raw_tokens = embed_tokenizer.count(text)
+            cut_tokens = max(0, embed_tokens - int(embed_tokenizer.max_seq_length))
+            rerank_tokens = rerank_tokenizer.count(rerank_input)
+            rerank_chars = len(rerank_input)
+            rerank_over_tokens = rerank_tokens > int(rerank_tokenizer.max_seq_length)
+            rerank_over_chars = rerank_chars > rerank_char_limit
         norm = chunker.normalize(text)
         duplicate = bool(norm) and norm in seen_text
-        if norm:
+        if norm and not is_parent:
             seen_text.add(norm)
         heading_only = (
-            len(text) < HEADING_ONLY_MAX_CHARS
+            not is_parent
+            and len(text) < HEADING_ONLY_MAX_CHARS
             and bool(text)
             and chunker.is_heading(text)
         )
-        tiny = raw_tokens < TINY_TOKEN_THRESHOLD
-        huge = embed_tokens > chunk_max_tokens
+        tiny = not is_parent and raw_tokens < TINY_TOKEN_THRESHOLD
+        huge = not is_parent and embed_tokens > chunk_max_tokens
         if rec_tagged:
-            rec_id = str(rec_value)
+            rec_id = (
+                str(rec_value)
+                if rec_value is not None
+                else f"unit-{chunk.get('chunkIndex', position)}"
+            )
             rec_units.add((page, rec_id))
             tagged_text_by_page.setdefault(page, []).append(norm)
         if not use_pages_for_phrases:
@@ -674,12 +737,28 @@ def _analyze_document(
                 "chunk_id": str(chunk_id),
                 "chunk_index": chunk_index,
                 "chunk_type": (
-                    "table"
+                    "parent"
+                    if is_parent
+                    else "table"
                     if is_table
                     else "recommendation"
                     if rec_tagged
                     else "normal"
                 ),
+                "unit_type": str(
+                    chunk.get("unitType")
+                    or (
+                        "table"
+                        if is_table
+                        else "recommendation"
+                        if rec_tagged
+                        else "normal"
+                    )
+                ),
+                "parent": is_parent,
+                "flags": dict(chunk.get("flags") or {}),
+                "also_on_pages": list(chunk.get("alsoOnPages") or []),
+                "recommendation_grade": str(chunk.get("grade") or ""),
                 "table": is_table,
                 "recommendation_tagged": rec_tagged,
                 "embedding_tokens": embed_tokens,
@@ -814,7 +893,7 @@ def audit_documents(
         )
 
     ranked = sorted(
-        all_records,
+        (record for record in all_records if not record.get("parent")),
         key=lambda r: (
             -severity(r),
             -int(r["cut_tokens"]),
@@ -876,6 +955,14 @@ def audit_documents(
             }
         )
 
+    chunker_strategy = str(
+        config.get("chunker_strategy") or "page_bounded_v2"
+    ).strip().lower()
+    chunker_version = (
+        chunker.CHUNKER_VERSION_V3
+        if chunker_strategy in chunker.STRUCTURE_V3_STRATEGIES
+        else chunker.CHUNKER_VERSION
+    )
     config_out = {
         "embedding_model": embed_tokenizer.name,
         "embedding_tokenizer": embed_tokenizer.info(),
@@ -891,7 +978,9 @@ def audit_documents(
         "chunk_structure_enabled": bool(
             config.get("chunk_structure_enabled", False)
         ),
-        "chunker_version": chunker.CHUNKER_VERSION,
+        "chunker_strategy": chunker_strategy,
+        "chunker_version": chunker_version,
+        "chunk_target_tokens": int(config.get("chunk_target_tokens", 220)),
         "semantic_summaries_included": False,
     }
     return {
@@ -1097,6 +1186,36 @@ def format_report(result: dict[str, Any]) -> str:
             f"{_fmt_pct(row['section_sentence_like_pct']):>7}"
         )
     lines.append("")
+    structured = any(
+        any(
+            row.get("by_unit_type", {}).get(key, 0)
+            for key in ("rec", "child", "parent", "merged")
+        )
+        for row in rows
+    )
+    if structured:
+        lines.append("Structure-first units and QA flags (chunker v3)")
+        header_s = (
+            f"{'document':<{width}} {'rec':>5} {'child':>5} {'table':>5} "
+            f"{'parent':>6} {'merged':>6} {'overLim':>7} {'gradeMiss':>9} "
+            f"{'figAdj':>6} {'headUnc':>7} {'alsoPgs':>7}"
+        )
+        lines.append(header_s)
+        lines.append("-" * len(header_s))
+        for row in rows:
+            counts = row.get("by_unit_type", {})
+            lines.append(
+                f"{_doc_label(row['name'], width):<{width}} "
+                f"{counts.get('rec', 0):>5} {counts.get('child', 0):>5} "
+                f"{counts.get('table', 0):>5} {counts.get('parent', 0):>6} "
+                f"{counts.get('merged', 0):>6} "
+                f"{row.get('over_limit_chunks', 0):>7} "
+                f"{row.get('grade_missing_chunks', 0):>9} "
+                f"{row.get('figure_adjacent_chunks', 0):>6} "
+                f"{row.get('heading_uncertain_chunks', 0):>7} "
+                f"{row.get('also_on_pages_chunks', 0):>7}"
+            )
+        lines.append("")
     lines.append(
         "Quality, headings and recommendation detection "
         "(headings/page = heuristic vs font-size diagnostic)"
@@ -1177,6 +1296,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="override CHUNK_STRUCTURE_ENABLED for PDF mode",
     )
+    parser.add_argument(
+        "--chunker-strategy",
+        choices=["page_bounded_v2", "structure_v3"],
+        default=None,
+        help="override CHUNKER_STRATEGY for PDF mode",
+    )
     return parser.parse_args(argv)
 
 
@@ -1218,10 +1343,18 @@ def main(argv: list[str] | None = None) -> int:
         int(getattr(settings, "rerank_max_chars", RERANK_CHAR_LIMIT)),
         RERANK_CHAR_LIMIT,
     )
+    chunker_strategy = str(
+        getattr(settings, "chunker_strategy", "page_bounded_v2")
+    )
+    if args.chunker_strategy is not None:
+        chunker_strategy = str(args.chunker_strategy)
+    chunk_target_tokens = int(getattr(settings, "chunk_target_tokens", 220))
     config = {
         "embedding_include_header": bool(settings.embedding_include_header),
         "chunk_max_tokens": int(settings.chunk_max_tokens),
         "chunk_structure_enabled": structure_enabled,
+        "chunker_strategy": chunker_strategy,
+        "chunk_target_tokens": chunk_target_tokens,
         "rerank_char_limit": rerank_char_limit,
         "boilerplate_band_ratio": float(settings.chunk_boilerplate_band_ratio),
         "boilerplate_min_pages": int(settings.chunk_boilerplate_min_pages),
@@ -1255,7 +1388,12 @@ def main(argv: list[str] | None = None) -> int:
                 build_document_from_pdf(
                     pdf_path,
                     settings,
-                    plan={"structureEnabled": structure_enabled},
+                    plan={
+                        "structureEnabled": structure_enabled,
+                        "chunkerStrategy": chunker_strategy,
+                        "targetTokens": chunk_target_tokens,
+                    },
+                    token_counter=embed_tokenizer,
                 )
             )
         mode = "pdf"

@@ -27,9 +27,27 @@ log = get_logger(__name__)
 Emit = Callable[[str], Awaitable[None]]
 
 
-def retrievable(doc: dict[str, Any]) -> bool:
-    """Only live, indexed chunks may enter retrieval or reranking."""
-    return doc.get("indexStatus") == "indexed" and not doc.get("superseded")
+def retrievable(
+    doc: dict[str, Any], active_chunker_version: str | None = None
+) -> bool:
+    """Only live, indexed chunks of the active chunker generation may retrieve.
+
+    Parent context units (``unitType == "parent"``) are never embedded, and a
+    document may only be searched through the chunker version recorded in its
+    ``activeChunkerVersion``. Legacy documents without that field stay open.
+    """
+    if doc.get("indexStatus") != "indexed" or doc.get("superseded"):
+        return False
+    if doc.get("unitType") == "parent":
+        return False
+    active = str(active_chunker_version or "").strip()
+    if not active:
+        return True
+    chunk_version = str(doc.get("chunkerVersion") or "").strip()
+    if chunk_version:
+        return chunk_version == active
+    # Chunks written before versioning existed count as the v2 generation.
+    return active == "2"
 
 
 def _cosine(left: list[float], right: list[float]) -> float:
@@ -172,6 +190,48 @@ class AtlasRetriever:
             "guidelineStatus": status,
         }
 
+    async def _active_versions(
+        self, document_ids: set[str]
+    ) -> dict[str, str]:
+        ids = sorted(value for value in document_ids if value)
+        if not ids:
+            return {}
+        rows = await self.db.documents.find(
+            {"_id": {"$in": ids}, "workspaceId": self.workspace_id},
+            {"activeChunkerVersion": 1},
+        ).to_list(length=None)
+        return {
+            str(row.get("_id")): str(row.get("activeChunkerVersion") or "")
+            for row in rows
+        }
+
+    async def _expand_parents(
+        self, results: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Fetch parent context by parentId (parents are stored, not embedded)."""
+        parent_ids = sorted(
+            {str(item.get("parent_id")) for item in results if item.get("parent_id")}
+        )
+        if not parent_ids:
+            return results
+        rows = await self.db.chunks.find(
+            {
+                "_id": {"$in": parent_ids},
+                "workspaceId": self.workspace_id,
+                "unitType": "parent",
+            },
+            {"text": 1, "pageStart": 1, "pageEnd": 1, "page": 1},
+        ).to_list(length=None)
+        by_id = {str(row.get("_id")): row for row in rows}
+        for item in results:
+            parent = by_id.get(str(item.get("parent_id") or ""))
+            if parent is None:
+                continue
+            item["parent_text"] = str(parent.get("text") or "")
+            item["parent_page_start"] = parent.get("pageStart") or parent.get("page")
+            item["parent_page_end"] = parent.get("pageEnd") or parent.get("page")
+        return results
+
     async def _vector_search(self, query_vector: list[float]) -> list[dict[str, Any]]:
         settings = get_settings()
         num_candidates = self.num_candidates or settings.vector_num_candidates
@@ -209,6 +269,15 @@ class AtlasRetriever:
                 "semantic": 1,
                 "embeddingText": 1,
                 "embedding": 1,
+                "chunkerVersion": 1,
+                "unitType": 1,
+                "parentId": 1,
+                "sectionPath": 1,
+                "pageStart": 1,
+                "pageEnd": 1,
+                "bboxes": 1,
+                "boundaryReason": 1,
+                "flags": 1,
             }
         }
         try:
@@ -267,6 +336,15 @@ class AtlasRetriever:
                 "semantic": 1,
                 "embeddingText": 1,
                 "embedding": 1,
+                "chunkerVersion": 1,
+                "unitType": 1,
+                "parentId": 1,
+                "sectionPath": 1,
+                "pageStart": 1,
+                "pageEnd": 1,
+                "bboxes": 1,
+                "boundaryReason": 1,
+                "flags": 1,
             }
         }
         try:
@@ -319,6 +397,18 @@ class AtlasRetriever:
             key = str(doc["_id"])
             docs.setdefault(key, doc)
             scores[key] = scores.get(key, 0.0) + 1.0 / (settings.rrf_k + rank + 1)
+
+        active_versions = await self._active_versions(
+            {str(doc.get("documentId") or "") for doc in docs.values()}
+        )
+        if active_versions:
+            docs = {
+                key: doc
+                for key, doc in docs.items()
+                if retrievable(
+                    doc, active_versions.get(str(doc.get("documentId") or ""))
+                )
+            }
 
         if not docs:
             return {"context": "NOT_FOUND", "chunks": [], "degraded": False, "rerankFailed": False}
@@ -378,6 +468,15 @@ class AtlasRetriever:
                     "text": doc.get("text", ""),
                     "table": bool(metadata.get("table")),
                     "bbox": metadata.get("tableBBox") or [],
+                    "unit_type": doc.get("unitType") or "",
+                    "chunker_version": doc.get("chunkerVersion") or "",
+                    "parent_id": str(doc.get("parentId") or ""),
+                    "section_path": doc.get("sectionPath") or [],
+                    "page_start": doc.get("pageStart"),
+                    "page_end": doc.get("pageEnd"),
+                    "bboxes": doc.get("bboxes") or [],
+                    "boundary_reason": doc.get("boundaryReason") or "",
+                    "flags": doc.get("flags") or {},
                     "rerank_score": float(score),
                 }
             )
@@ -389,6 +488,7 @@ class AtlasRetriever:
                 results, vector_by_id, self.top_k, float(settings.mmr_lambda)
             )
         results = results[: self.top_k]
+        results = await self._expand_parents(results)
         if not results:
             return {
                 "context": "NOT_FOUND",

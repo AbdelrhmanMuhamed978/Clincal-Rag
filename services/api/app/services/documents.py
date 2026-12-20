@@ -82,6 +82,7 @@ async def parse_document(
                             "text": text,
                             "blocks": blocks,
                             "tables": tables,
+                            "figures": pdf_repair.page_figures(page),
                             "width": float(page.rect.width),
                             "height": float(page.rect.height),
                         }

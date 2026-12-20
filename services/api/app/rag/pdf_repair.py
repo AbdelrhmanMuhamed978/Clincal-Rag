@@ -273,3 +273,53 @@ def repair_rows(
         ]
         for row in rows
     ]
+
+FIGURE_LARGE_AREA_RATIO = 0.08
+
+
+def figure_info(
+    image_bboxes: list[list[float]], page_width: float, page_height: float
+) -> dict[str, Any]:
+    """Summarise image coverage of a page for the ``figureAdjacent`` flag.
+
+    ``largeImage`` is true when one image covers at least 8% of the page area
+    (a figure or algorithm box) or the images together cover that much.
+    """
+    width = max(1.0, float(page_width))
+    height = max(1.0, float(page_height))
+    area = width * height
+    total = 0.0
+    count = 0
+    large = False
+    for bbox in image_bboxes:
+        if len(bbox) < 4:
+            continue
+        try:
+            x0, y0, x1, y1 = (float(value) for value in bbox[:4])
+        except (TypeError, ValueError):
+            continue
+        covered = max(0.0, min(x1, width) - max(x0, 0.0)) * max(
+            0.0, min(y1, height) - max(y0, 0.0)
+        )
+        if covered <= 0:
+            continue
+        count += 1
+        total += covered
+        if covered / area >= FIGURE_LARGE_AREA_RATIO:
+            large = True
+    ratio = min(1.0, total / area)
+    return {
+        "imageCount": count,
+        "imageAreaRatio": round(ratio, 4),
+        "largeImage": bool(large or ratio >= FIGURE_LARGE_AREA_RATIO),
+    }
+
+
+def page_figures(page: pymupdf.Page) -> dict[str, Any]:
+    """Image coverage for one parsed page; never raises."""
+    try:
+        infos = page.get_image_info() or []
+        bboxes = [list(info.get("bbox") or []) for info in infos]
+        return figure_info(bboxes, float(page.rect.width), float(page.rect.height))
+    except Exception:
+        return {"imageCount": 0, "imageAreaRatio": 0.0, "largeImage": False}

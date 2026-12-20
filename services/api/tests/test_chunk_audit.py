@@ -390,3 +390,84 @@ def test_load_workspace_documents_reads_scoped_rows(
     assert [p["page"] for p in doc_input.pages] == [1, 2]
     assert doc_input.page_count == 2
     assert chunks.projections and chunks.projections[0] == {"embedding": 0}
+
+
+def test_audit_reports_v3_unit_types_flags_and_skips_parents_in_embed_metrics() -> None:
+    chunks = [
+        {
+            "unitType": "parent",
+            "page": 1,
+            "pageStart": 1,
+            "pageEnd": 1,
+            "section": "Shock",
+            "sectionPath": ["Shock"],
+            "text": "Parent subsection text " * 30,
+            "chunkIndex": 0,
+            "flags": {},
+        },
+        {
+            "unitType": "rec",
+            "page": 1,
+            "pageStart": 1,
+            "pageEnd": 1,
+            "section": "Shock",
+            "sectionPath": ["Shock"],
+            "text": "1. We recommend norepinephrine (A-II).",
+            "chunkIndex": 1,
+            "recommendation": 1,
+            "grade": "A-II",
+            "flags": {
+                "figureAdjacent": True,
+                "headingUncertain": False,
+                "gradeMissing": False,
+                "overLimit": False,
+            },
+        },
+        {
+            "unitType": "child",
+            "page": 1,
+            "pageStart": 1,
+            "pageEnd": 1,
+            "section": "Shock",
+            "sectionPath": ["Shock"],
+            "text": "We suggest reassessment within one hour. " * 3,
+            "chunkIndex": 2,
+            "alsoOnPages": [2],
+            "flags": {
+                "figureAdjacent": False,
+                "headingUncertain": True,
+                "gradeMissing": False,
+                "overLimit": False,
+            },
+        },
+    ]
+    pages = [{"page": 1, "text": "1. We recommend norepinephrine (A-II)."}]
+    doc = ca.DocumentAuditInput(
+        document_id="doc-v3",
+        name="v3.pdf",
+        chunks=chunks,
+        pages=pages,
+        page_count=1,
+    )
+    result = ca.audit_documents(
+        [doc],
+        embed_tokenizer=FakeTokenizer(max_seq_length=50),
+        rerank_tokenizer=FakeTokenizer(max_seq_length=50),
+        config=_config() | {"chunker_strategy": "structure_v3"},
+    )
+    overall = result["overall"]
+    assert overall["total_units"] == 3
+    assert overall["parent_count"] == 1
+    assert overall["chunk_count"] == 2  # embeddable units only
+    assert overall["by_unit_type"] == {"parent": 1, "rec": 1, "child": 1}
+    assert overall["over_limit_chunks"] == 0
+    assert overall["figure_adjacent_chunks"] == 1
+    assert overall["heading_uncertain_chunks"] == 1
+    assert overall["also_on_pages_chunks"] == 1
+    assert overall["recommendation_units_detected"] == 1
+    assert overall["rec_with_grade"] == 1
+    assert result["config"]["chunker_strategy"] == "structure_v3"
+    assert result["config"]["chunker_version"] == "3"
+    assert len(result["worst_examples"]) == 2
+    report = ca.format_report(result)
+    assert "Structure-first units and QA flags" in report

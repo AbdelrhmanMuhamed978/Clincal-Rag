@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.db.indexes import ensure_vector_index
-from app.rag import chunker
+from app.rag import chunker, embed_tokens
 from app.repositories import content
 from app.repositories.common import now
 from app.services.inference import InferenceService
@@ -19,6 +19,28 @@ from app.services.inference import InferenceService
 log = get_logger(__name__)
 Progress = Callable[[int, str], Awaitable[None]]
 BATCH_SIZE = 64
+
+
+def count_truncated_embeddings(
+    chunks: list[dict[str, Any]],
+    *,
+    count_tokens: Callable[[str], int],
+    limit: int,
+    include_header: bool,
+) -> int:
+    """Embedding inputs that exceed the embedder limit (must be 0 at index time).
+
+    The inference server truncates silently; counting here makes any oversize
+    unit visible instead of relying on that truncation.
+    """
+    return sum(
+        1
+        for chunk in chunks
+        if count_tokens(
+            chunker.embedding_input(chunk, include_header=include_header)
+        )
+        > limit
+    )
 
 _RETRYABLE_HINTS = (
     "429",
@@ -58,7 +80,11 @@ async def index_document(
         raise AppError("Superseded guidelines cannot be indexed for retrieval")
 
     accepted = await content.accepted_chunks(db, workspace_id, document_id)
-    if not accepted:
+    # Parent context units are stored for parentId expansion, never embedded.
+    embeddable = [
+        chunk for chunk in accepted if chunk.get("unitType") != "parent"
+    ]
+    if not embeddable:
         raise AppError("Accept at least one chunk before indexing")
 
     if progress:
@@ -79,7 +105,7 @@ async def index_document(
 
     chunks = [
         chunk
-        for chunk in accepted
+        for chunk in embeddable
         if not (
             chunk.get("indexStatus") == "indexed"
             and chunk.get("embeddingHash") == _embedding_hash(chunk)
@@ -91,7 +117,29 @@ async def index_document(
         await content.clear_index_failure(
             db, workspace_id=workspace_id, document_id=document_id
         )
+        log.info(
+            "document_indexed",
+            document_id=document_id,
+            chunks=0,
+            model=inference.embedding_model,
+            embedding_truncated_total=0,
+        )
         return 0
+
+    counter = embed_tokens.get_token_counter(settings.embedding_model)
+    truncated_total = count_truncated_embeddings(
+        chunks,
+        count_tokens=counter.count,
+        limit=counter.max_seq_length,
+        include_header=settings.embedding_include_header,
+    )
+    if truncated_total:
+        log.warning(
+            "embedding_truncated_total",
+            document_id=document_id,
+            embedding_truncated_total=truncated_total,
+            embedder_limit=counter.max_seq_length,
+        )
 
     total = len(chunks)
     indexed = 0
@@ -156,5 +204,6 @@ async def index_document(
         document_id=document_id,
         chunks=indexed,
         model=inference.embedding_model,
+        embedding_truncated_total=truncated_total,
     )
     return indexed
