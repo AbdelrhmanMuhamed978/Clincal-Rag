@@ -262,7 +262,7 @@ def _merge_overlaps(
     return merged
 
 
-def _sentences(text: str) -> list[tuple[int, int]]:
+def sentence_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     start = 0
     for match in _SENTENCE_END_RE.finditer(text):
@@ -461,7 +461,7 @@ class GenericAdapter(RecommendationAdapter):
 
     def find(self, text: str) -> list[RecommendationMatch]:
         matches: list[RecommendationMatch] = []
-        for start, end in _sentences(text):
+        for start, end in sentence_spans(text):
             sentence = text[start:end]
             if len(sentence) > _MAX_STATEMENT_CHARS:
                 continue

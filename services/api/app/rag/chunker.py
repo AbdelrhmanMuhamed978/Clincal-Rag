@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections.abc import Callable
 from typing import Any, Literal, overload
 
 from app.rag import structure
@@ -18,6 +19,11 @@ WORDS_PER_TOKEN = 0.75
 # Bump whenever chunk boundaries or chunk metadata semantics change. The value
 # is stored on every chunk so a re-index can compare generations.
 CHUNKER_VERSION = "2"
+# Structure-first units (Phase C2) are a separate generation produced only
+# when plan["chunkerStrategy"] == "structure_v3".
+CHUNKER_VERSION_V3 = "3"
+STRUCTURE_V3_STRATEGIES = frozenset({"structure_v3", "structure", "v3"})
+PAGE_BOUNDED_V2_STRATEGY = "page_bounded_v2"
 BOILERPLATE_BAND_RATIO = 0.12
 BOILERPLATE_MIN_PAGES = 3
 BOILERPLATE_PAGE_RATIO = 0.30
@@ -910,6 +916,9 @@ def chunk_pages(
     *,
     section_stack: Any = None,
     return_stack: Literal[False] = False,
+    document: dict[str, Any] | None = None,
+    count_tokens: Callable[[str], int] | None = None,
+    embedder_limit: int | None = None,
 ) -> list[dict[str, Any]]: ...
 
 
@@ -921,6 +930,9 @@ def chunk_pages(
     *,
     section_stack: Any = None,
     return_stack: Literal[True],
+    document: dict[str, Any] | None = None,
+    count_tokens: Callable[[str], int] | None = None,
+    embedder_limit: int | None = None,
 ) -> tuple[list[dict[str, Any]], structure.SectionStack]: ...
 
 
@@ -931,6 +943,9 @@ def chunk_pages(
     *,
     section_stack: Any = None,
     return_stack: bool = False,
+    document: dict[str, Any] | None = None,
+    count_tokens: Callable[[str], int] | None = None,
+    embedder_limit: int | None = None,
 ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], structure.SectionStack]:
     """Create chunks from [{page, text}] and validate each against its page.
 
@@ -939,8 +954,30 @@ def chunk_pages(
     optional initial ``section_stack`` may be passed and ``return_stack=True``
     returns ``(chunks, final_stack)``.  The default (flag off) output is
     byte-identical to the pre-C1 chunker.
+
+    With ``plan["chunkerStrategy"]`` set to a structure-v3 value the call is
+    delegated to :func:`app.rag.chunk_units.build_units`, which returns
+    rec/child/table/parent units sized with ``count_tokens`` against
+    ``embedder_limit``.
     """
     plan = plan or {}
+    chunker_strategy = (
+        str(plan.get("chunkerStrategy") or PAGE_BOUNDED_V2_STRATEGY).strip().lower()
+    )
+    if chunker_strategy in STRUCTURE_V3_STRATEGIES:
+        from app.rag import chunk_units
+
+        units = chunk_units.build_units(
+            pages,
+            plan=plan,
+            max_tokens=max_tokens,
+            document=document,
+            count_tokens=count_tokens,
+            embedder_limit=embedder_limit,
+        )
+        if return_stack:
+            return units, chunk_units.final_section_stack(units, section_stack)
+        return units
     structure_enabled = bool(plan.get("structureEnabled", False))
     stack = structure.SectionStack.coerce(section_stack)
     body_size = structure.body_font_size(pages) if structure_enabled else None

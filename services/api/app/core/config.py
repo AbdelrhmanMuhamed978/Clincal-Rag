@@ -132,6 +132,11 @@ class Settings(BaseSettings):
     # Font/numbering-aware heading stack carried across pages (Phase C1).
     # Off by default so the legacy text-heuristic chunker output is unchanged.
     chunk_structure_enabled: bool = False
+    # Structure-first units (Phase C2). "page_bounded_v2" keeps the current
+    # chunker output; "structure_v3" emits rec/child/table/parent units
+    # (chunkerVersion 3) sized with the real embedder tokenizer.
+    chunker_strategy: str = "page_bounded_v2"
+    chunk_target_tokens: int = 220
 
     # Evidence / safety
     verifier_locked: bool = True
