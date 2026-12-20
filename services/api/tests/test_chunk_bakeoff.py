@@ -105,15 +105,18 @@ def _gold_question(
     needs_table: bool = False,
     numeric: bool = False,
     spans_pages: bool = False,
+    split: str = "dev",
+    topic: str = "test",
 ) -> dict[str, Any]:
     return {
         "id": qid,
-        "topic": "test",
+        "topic": topic,
         "question": question,
         "answerable": answerable,
         "needsTable": needs_table,
         "numeric": numeric,
         "spansPages": spans_pages,
+        "split": split,
         "expected": expected or [],
         "reviewer": "",
     }
@@ -1541,3 +1544,354 @@ def test_live_backend_does_not_retry_client_errors(monkeypatch: pytest.MonkeyPat
         )
     assert len(client.calls) == 1
     assert sleeps == []
+
+
+# ---------------------------------------------------------------------------
+# Task 1: dev/test split, confidence intervals, paired comparison
+# ---------------------------------------------------------------------------
+
+
+def test_split_assignment_is_deterministic_and_matches_committed_gold():
+    gold = bo.load_gold(GOLD_FILE)
+    stored = {q["id"]: q["split"] for q in gold["questions"]}
+    assert set(stored.values()) == {"dev", "test"}
+    dev = sum(1 for value in stored.values() if value == "dev")
+    ratio = dev / len(stored)
+    assert 0.65 <= ratio <= 0.75
+    # Recomputing from a shuffled copy gives the same assignment.
+    shuffled = {
+        **gold,
+        "questions": list(reversed([dict(q) for q in gold["questions"]])),
+    }
+    counts = bo.assign_splits(shuffled)
+    assert {q["id"]: q["split"] for q in shuffled["questions"]} == stored
+    assert counts["dev"] == dev
+    assert counts["unassigned"] == 0
+    # Stratification: every topic and every tag group appears in both splits.
+    for topic in {q["topic"] for q in gold["questions"]}:
+        splits = {q["split"] for q in gold["questions"] if q["topic"] == topic}
+        assert splits == {"dev", "test"}, topic
+    for flag in ("needsTable", "numeric", "spansPages"):
+        splits = {
+            q["split"]
+            for q in gold["questions"]
+            if q.get("answerable") and q.get(flag)
+        }
+        assert splits == {"dev", "test"}, flag
+    # A singleton stratum follows the seeded hash threshold deterministically.
+    tiny = _gold([_gold_question("ONLY", "Single?", expected=[_expected("x")], topic="solo")])
+    tiny["questions"][0].pop("split")
+    bo.assign_splits(tiny)
+    expected = "dev" if bo.split_hash("ONLY") < bo.SPLIT_DEV_RATIO else "test"
+    assert tiny["questions"][0]["split"] == expected
+
+
+def test_validate_gold_requires_valid_split():
+    gold = _gold(_valid_gold_questions())
+    gold["questions"][0]["split"] = "prod"
+    report = bo.validate_gold(gold)
+    assert report["ok"] is False
+    assert any("split must be 'dev' or 'test'" in error for error in report["errors"])
+    gold["questions"][0].pop("split")
+    report = bo.validate_gold(gold)
+    assert any("split must be 'dev' or 'test'" in error for error in report["errors"])
+    assert report["counts"]["unassigned"] == 1
+
+
+def test_filter_gold_by_split():
+    gold = _gold(
+        [
+            _gold_question("D1", "Dev one?", expected=[_expected("a")], split="dev"),
+            _gold_question("T1", "Test one?", expected=[_expected("b")], split="test"),
+            _gold_question("D2", "Dev two?", answerable=False, split="dev"),
+        ]
+    )
+    dev = bo.filter_gold_by_split(gold, "dev")
+    test = bo.filter_gold_by_split(gold, "test")
+    all_q = bo.filter_gold_by_split(gold, "all")
+    assert [q["id"] for q in dev["questions"]] == ["D1", "D2"]
+    assert [q["id"] for q in test["questions"]] == ["T1"]
+    assert len(all_q["questions"]) == 3
+    assert len(gold["questions"]) == 3  # original untouched
+    with pytest.raises(ValueError):
+        bo.filter_gold_by_split(gold, "validation")
+
+
+def test_wilson_interval_and_ci_fields():
+    assert bo.wilson_interval(0, 0) == (0.0, 0.0)
+    low, high = bo.wilson_interval(50, 100)
+    assert low == pytest.approx(0.4038, abs=0.001)
+    assert high == pytest.approx(0.5962, abs=0.001)
+    low_small, high_small = bo.wilson_interval(5, 10)
+    assert low_small <= 0.5 <= high_small
+    assert (high_small - low_small) > (high - low)  # smaller n -> wider interval
+    zero_low, zero_high = bo.wilson_interval(0, 10)
+    assert zero_low == 0.0 and 0.0 < zero_high < 0.35
+
+    target_text = "We suggest at least 30 mL/kg crystalloid for septic shock in the first 3 h."
+    chunks = [_chunk(target_text, section="Fluids")]
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter(), max_tokens=500
+    )
+    backend = bo.OfflineBackend(index.units)
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "How much crystalloid for septic shock in the first 3 hours?",
+                expected=[_expected(target_text)],
+                numeric=True,
+            ),
+            _gold_question(
+                "Q2",
+                "What mean arterial pressure threshold is recommended?",
+                expected=[_expected("Not present anywhere.")],
+                numeric=True,
+            ),
+        ]
+    )
+    metrics = bo.evaluate_strategy(index, gold, backend, bo.BakeoffConfig(), FakeCounter())
+    for key in (
+        "recall_at_5_before_rerank_ci95",
+        "recall_at_5_after_rerank_ci95",
+        "recall_at_10_after_rerank_ci95",
+        "answer_in_context_ci95",
+    ):
+        ci = metrics[key]
+        assert ci["n"] == 2
+        assert ci["low"] <= ci["high"]
+        assert 0.0 <= ci["low"] and ci["high"] <= 1.0
+    assert metrics["recall_at_5_after_rerank_ci95"]["hits"] == 1
+    assert metrics["recall_at_5_after_rerank_ci95"]["low"] < 0.5 < metrics["recall_at_5_after_rerank_ci95"]["high"]
+    tag_ci = metrics["by_tag"]["numeric"]["recall_at_5_after_rerank_ci95"]
+    assert tag_ci["hits"] == 1 and tag_ci["n"] == 2
+    rows = {row["id"]: row for row in metrics["questions"]}
+    assert rows["Q1"]["topic"] == "test"
+    assert rows["Q1"]["first_hit_rank_before_rerank"] == 1
+
+
+def test_mcnemar_and_paired_comparison_counts_and_noise():
+    assert bo.mcnemar_exact_p(0, 0) == 1.0
+    assert bo.mcnemar_exact_p(1, 1) == pytest.approx(1.0)
+    assert bo.mcnemar_exact_p(0, 6) == pytest.approx(0.03125)
+    assert bo.mcnemar_exact_p(0, 5) == pytest.approx(0.0625)
+
+    def row(qid: str, *, hit: bool, rank: int | None, aic: bool = True) -> dict[str, Any]:
+        return {
+            "id": qid,
+            "topic": "test",
+            "answerable": True,
+            "tags": [],
+            "recall_at_5_after_rerank": hit,
+            "recall_at_10_after_rerank": hit,
+            "answer_in_context": aic,
+            "first_hit_rank": rank,
+        }
+
+    baseline_rows = [
+        row("Q1", hit=True, rank=1),
+        row("Q2", hit=True, rank=2),
+        row("Q3", hit=True, rank=3),
+    ]
+    current_rows = [
+        row("Q1", hit=False, rank=None, aic=False),
+        row("Q2", hit=True, rank=1),
+        row("Q3", hit=True, rank=2),
+        row("Q4", hit=True, rank=4),
+        row("Q5", hit=True, rank=5),
+    ]
+    strategies = {
+        "S0": {"metrics": {"questions": baseline_rows}},
+        "S2": {"metrics": {"questions": current_rows}},
+    }
+    paired = bo.paired_comparison(strategies, "S0")
+    assert paired["available"] is True
+    item = paired["strategies"]["S2"]["metrics"]["recall_at_5_after_rerank"]
+    assert item["gained_ids"] == ["Q4", "Q5"]
+    assert item["lost_ids"] == ["Q1"]
+    assert item["net"] == 1
+    assert item["mcnemar_p"] == pytest.approx(1.0)
+    assert item["distinguishable"] is False
+    assert "not distinguishable from noise" in item["noise_statement"]
+    changed = paired["strategies"]["S2"]["changed_questions"]
+    assert [(c["id"], c["direction"]) for c in changed] == [
+        ("Q1", "lost"),
+        ("Q4", "gained"),
+        ("Q5", "gained"),
+    ]
+    assert changed[0]["baseline_rank"] == 1 and changed[0]["current_rank"] is None
+
+    # Six gained and zero lost is distinguishable from noise at p < 0.05.
+    strong_rows = [row(f"N{i}", hit=False, rank=None) for i in range(6)]
+    strong_current = [row(f"N{i}", hit=True, rank=1) for i in range(6)]
+    strong = bo.paired_comparison(
+        {
+            "S0": {"metrics": {"questions": strong_rows}},
+            "S2": {"metrics": {"questions": strong_current}},
+        },
+        "S0",
+    )
+    strong_item = strong["strategies"]["S2"]["metrics"]["recall_at_5_after_rerank"]
+    assert strong_item["gained"] == 6 and strong_item["lost"] == 0
+    assert strong_item["distinguishable"] is True
+    assert "distinguishable from noise" in strong_item["noise_statement"]
+    missing = bo.paired_comparison({"S2": {"metrics": {"questions": []}}}, "S0")
+    assert missing["available"] is False
+
+
+def test_run_bakeoff_split_filtering_and_final_flag(monkeypatch: pytest.MonkeyPatch):
+    _fake_run_setup(monkeypatch)
+    dev_text = "We suggest at least 30 mL/kg crystalloid for septic shock within 3 hours."
+    test_text = "Unrelated page text about follow-up clinics."
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "How much crystalloid for septic shock within 3 hours?",
+                expected=[_expected(dev_text, page=2)],
+                split="dev",
+            ),
+            _gold_question(
+                "Q2",
+                "What follow-up clinics are mentioned?",
+                expected=[_expected(test_text, page=3)],
+                split="test",
+                numeric=True,
+            ),
+            _gold_question("OOC1", "hyperbaric oxygen decompression sickness", answerable=False, split="dev"),
+        ]
+    )
+    validation = bo.validate_gold(gold)
+    settings = SimpleNamespace(
+        embedding_model="fake-model",
+        rrf_k=60,
+        vector_candidate_limit=80,
+        min_rerank=0.30,
+        top_k=12,
+        section_cap=3,
+        mmr_enabled=True,
+        mmr_lambda=0.7,
+        rerank_max_chars=4000,
+        parent_expansion_budget_tokens=800,
+        chunk_max_tokens=500,
+    )
+    with pytest.raises(SystemExit, match="--final"):
+        bo.run_bakeoff(
+            [Path("doc-a.pdf")],
+            gold,
+            validation,
+            strategies=["S0"],
+            settings=settings,
+            counter=FakeCounter(),
+            split="test",
+        )
+    dev_result = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0"],
+        settings=settings,
+        counter=FakeCounter(),
+    )
+    assert dev_result["split"]["name"] == "dev"
+    assert dev_result["split"]["final"] is False
+    assert dev_result["strategies"]["S0"]["metrics"]["questions_total"] == 2
+    ids = {row["id"] for row in dev_result["strategies"]["S0"]["metrics"]["questions"]}
+    assert ids == {"Q1", "OOC1"}
+    test_result = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0"],
+        settings=settings,
+        counter=FakeCounter(),
+        split="test",
+        final=True,
+    )
+    assert test_result["split"]["name"] == "test"
+    assert test_result["split"]["final"] is True
+    assert test_result["strategies"]["S0"]["metrics"]["questions_total"] == 1
+    assert test_result["strategies"]["S0"]["metrics"]["questions"][0]["id"] == "Q2"
+    all_result = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0"],
+        settings=settings,
+        counter=FakeCounter(),
+        split="all",
+        final=True,
+    )
+    assert all_result["strategies"]["S0"]["metrics"]["questions_total"] == 3
+    markdown = bo.render_markdown(test_result)
+    assert "Split: test (FINAL" in markdown
+    assert "not final" not in markdown
+
+
+def test_cli_rejects_test_split_without_final(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    gold = _gold(_valid_gold_questions())
+    path = tmp_path / "gold.json"
+    path.write_text(json.dumps(gold), encoding="utf-8")
+    assert bo.main(["--gold", str(path), "--validate-gold", "--split", "test"]) == 2
+    assert "--final" in capsys.readouterr().err
+    assert bo.main(["--gold", str(path), "--validate-gold", "--split", "test", "--final"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["split"]["name"] == "test"
+    assert output["split"]["final"] is True
+
+
+def test_render_markdown_includes_ci_paired_and_loss_gain():
+    base_rows = [
+        {
+            "id": "Q1",
+            "topic": "sepsis",
+            "answerable": True,
+            "tags": ["numeric"],
+            "recall_at_5_after_rerank": True,
+            "recall_at_10_after_rerank": True,
+            "answer_in_context": True,
+            "first_hit_rank": 1,
+        },
+        {
+            "id": "Q2",
+            "topic": "vte",
+            "answerable": True,
+            "tags": ["table"],
+            "recall_at_5_after_rerank": False,
+            "recall_at_10_after_rerank": False,
+            "answer_in_context": False,
+            "first_hit_rank": None,
+        },
+    ]
+    current_rows = [
+        {**base_rows[0], "recall_at_5_after_rerank": False, "first_hit_rank": None, "answer_in_context": False},
+        {**base_rows[1], "recall_at_5_after_rerank": True, "recall_at_10_after_rerank": True, "first_hit_rank": 3, "answer_in_context": True},
+    ]
+    strategies = {
+        "S0": _entry(_metrics(questions=base_rows)),
+        "S2": _entry(
+            _metrics(
+                recall_at_5_after_rerank=0.5,
+                recall_at_5_after_rerank_ci95={"hits": 1, "n": 2, "low": 0.0945, "high": 0.9055},
+                questions=current_rows,
+            )
+        ),
+    }
+    result = {
+        "generated_at": "2026-12-20T00:00:00+00:00",
+        "backend": {"name": "offline-proxy", "description": "test"},
+        "gold": {"counts": {"answerable": 2, "out_of_corpus": 0, "needs_table": 1, "numeric": 1, "spans_pages": 0}},
+        "split": {"name": "dev", "final": False, "baseline": "S0"},
+        "strategies": strategies,
+        "decision": {"winner": "S2", "rule": "test rule", "eligibility": {}},
+        "paired_vs_baseline": bo.paired_comparison(strategies, "S0"),
+    }
+    markdown = bo.render_markdown(result)
+    assert "Split: dev (not final); baseline for paired comparison: S0" in markdown
+    assert "Recall@5 post [95% CI]" in markdown
+    assert "[9.4-90.5]" in markdown
+    assert "## Paired comparison vs baseline S0" in markdown
+    assert "not distinguishable from noise" in markdown
+    assert "## Per-question loss/gain vs baseline S0 (Recall@5 after rerank)" in markdown
+    assert "| S2 | Q1 | sepsis | numeric | lost | 1 | - | yes -> no |" in markdown
+    assert "| S2 | Q2 | vte | table | gained | - | 3 | no -> yes |" in markdown

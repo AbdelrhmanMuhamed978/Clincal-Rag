@@ -1,7 +1,14 @@
 {
   "version": 1,
   "createdAt": "2026-12-20",
-  "description": "Phase C4 chunking bake-off gold set: answerable questions list expected answer-bearing units by (documentId, page, textHash, text); out-of-corpus questions have no expected unit. Reviewer is empty until a clinician signs.",
+  "description": "Phase C4 chunking bake-off gold set: answerable questions list expected answer-bearing units by (documentId, page, textHash, text); out-of-corpus questions have no expected unit; split is dev/test (seeded-hash stratified, about 70/30) and reviewer is empty until a clinician signs.",
+  "splitMethod": {
+    "seed": "chunking-bakeoff-split-v1",
+    "devRatio": 0.7,
+    "strata": "topic x tag signature (needsTable, numeric, spansPages)",
+    "rule": "Within each stratum, sort question ids by sha256(seed + ':' + id) interpreted as a uniform [0,1) value; the first round(0.7*n) (min 1, max n-1) go to dev, the rest to test; a singleton goes to dev when its hash < 0.7. Independent of input order and reproducible.",
+    "assignedAt": "2026-12-20"
+  },
   "matchRule": "documentId equal AND unit page range contains expected page AND (normalized expected text contained in normalized unit text OR unit contentHash starts with textHash)",
   "documents": [
     {
@@ -52,7 +59,8 @@
           "text": "For adults with sepsis-induced hypoperfusion or septic shock, we “suggest” administering at least 30 mL/kg of IV crystalloid in the first 3 h (conditional recommendation, low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SSC-02",
@@ -70,7 +78,8 @@
           "text": "For adults with possible, probable, or definite sepsis or septic shock, we “recommend” collecting blood cultures as soon as possible and ideally before the administration of antimicrobial therapy (strong recommendation, low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-03",
@@ -88,7 +97,8 @@
           "text": "For adults with septic shock, we “recommend” using norepinephrine as the first-line agent over dopamine, epinephrine, or selepressin (strong recommendation)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-04",
@@ -106,7 +116,8 @@
           "text": "For adults with sepsis or septic shock undergoing initial resuscitation, we “suggest” using balanced crystalloids over 0.9% saline"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-05",
@@ -124,7 +135,8 @@
           "text": "For adults with septic shock and inadequate MAP levels despite norepinephrine and vasopressin, we “suggest” adding epinephrine (conditional recommendation, very-low-certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SSC-06",
@@ -142,7 +154,8 @@
           "text": "For adults with sepsis and ARDS, we “recommend” using a low tidal volume ventilation strategy (6 mL/kg) over a high tidal volume strategy (> 10 mL/kg)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-07",
@@ -160,7 +173,8 @@
           "text": "For adults with septic shock, we “suggest” using IV corti‑ costeroids (conditional recommendation, low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SSC-08",
@@ -178,7 +192,8 @@
           "text": "For adults with sepsis or septic shock, we “recommend” using pharmacologic venous thromboembolism (VTE) prophylaxis unless a contraindication exists"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-09",
@@ -196,7 +211,8 @@
           "text": "For adults with septic shock and hypoperfusioninduced lactic acidemia, we “suggest against” using sodium bicarbonate therapy to improve hemodynam‑ ics or to reduce vasopressor requirements"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-10",
@@ -214,7 +230,8 @@
           "text": "Adults with sepsis or septic shock should be rapidly evaluated for specific anatomical diagnoses or sources of infection that require emergent source control (good practice statement)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-11",
@@ -232,7 +249,8 @@
           "text": "For adults with an initial diagnosis of sepsis or septic shock and adequate source control, we “suggest” using shorter over longer duration of antimicrobial therapy (con‑ ditional recommendation, very low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-12",
@@ -250,7 +268,8 @@
           "text": "we “suggest” using clinical evaluation alone over procalcitonin plus clinical evaluation to decide whether to start antimicrobial therapy (conditional recommendation, very low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-13",
@@ -268,7 +287,8 @@
           "text": "For adults with sepsis or septic shock, we “suggest” using capillary refill time to guide resuscitation as an adjunct to other measures of perfusion"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-14",
@@ -286,7 +306,8 @@
           "text": "For adults with sepsis or septic shock who have already received fluid resuscitation with 30 mL/kg and have persis‑ tent hypoperfusion, we “suggest” using either a liberal or a restrictive fluid resuscitation strategy based on individual patient and health system factors"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SSC-15",
@@ -304,7 +325,8 @@
           "text": "For adults with septic shock on escalating doses of norepinephrine, we “suggest” adding vasopressin"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SSC-16",
@@ -322,7 +344,8 @@
           "text": "we “suggest” adding dobutamine to norepinephrine or using epineph‑ rine alone (conditional recommendation, very low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SSC-17",
@@ -340,7 +363,8 @@
           "text": "70 (154) 2.1 2.1 2.1"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "ARDS-01",
@@ -358,7 +382,8 @@
           "text": "We recommend that adult patients with ARDS receive mechanical ventilation with strategies that limit tidal volumes (4–8 ml/kg PBW)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "ARDS-02",
@@ -376,7 +401,8 @@
           "text": "We recommend that adult patients with severe ARDS receive prone positioning for more than 12 hours per day (strong recommendation, moderate-high confidence in effect estimates)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "ARDS-03",
@@ -394,7 +420,8 @@
           "text": "We recommend that HFOV not be used routinely in patients with moderate or severe ARDS (strong recommendation, moderate-high confidence in effect estimates)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "ARDS-04",
@@ -412,7 +439,8 @@
           "text": "We suggest that adult patients with moderate or severe ARDS receive higher rather than lower levels of PEEP (conditional recommendation, moderate confidence in effect estimates)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "ARDS-05",
@@ -430,7 +458,8 @@
           "text": "We suggest that adult patients with ARDS receive RMs (conditional recommendation, low–moderate confidence in the effect estimates)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "ARDS-06",
@@ -448,7 +477,8 @@
           "text": "In the interim, we recommend ongoing research measuring clinical outcomes among patients with severe ARDS who undergo ECMO"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "ARDS-07",
@@ -466,7 +496,8 @@
           "text": "The initial tidal volume should be set at 6 ml/kg PBW and can be increased up to 8 ml/kg PBW if the patient is double triggering or if inspiratory airway pressure decreases below PEEP (25)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "ARDS-08",
@@ -484,7 +515,8 @@
           "text": "In the interim, we recommend evidencebased use of lung-protective ventilation and early medical management for patients with severe ARDS before use of ECMO"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-01",
@@ -502,7 +534,8 @@
           "text": "Streptococcus pneumoniae Penicillin MIC <0.1 mg/mL Penicillin G or ampicillin"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-02",
@@ -520,7 +553,8 @@
           "text": "0.1–1.0 mg/mLb Third-generation cephalosporina Cefepime (B-II), meropenem (B-II)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-03",
@@ -538,7 +572,8 @@
           "text": "2–50 years N . meningitidis, S. pneumoniae Vancomycin plus a third-generation cephalosporina,b"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-04",
@@ -556,7 +591,8 @@
           "text": "Staphylococcus aureus Methicillin susceptible Nafcillin or oxacillin Vancomycin, meropenem (B-III)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "MEN-05",
@@ -574,7 +610,8 @@
           "text": "Methicillin resistant Vancomycinf Trimethoprim-sulfamethoxazole, linezolid (B-III)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-06",
@@ -592,7 +629,8 @@
           "text": "Enterococcus species Ampicillin susceptible Ampicillin plus gentamicin"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-07",
@@ -610,7 +648,8 @@
           "text": "Dexamethasone should be initiated 10–20 min prior to, or at least concomitant with, the first antimicrobial dose, at 0.15 mg/kg every 6 h for 2–4 days"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-08",
@@ -628,7 +667,8 @@
           "text": "a CSF glucose concentration of <34 mg/dL, a ratio of CSF to blood glucose of <0.23, a CSF protein concentration of >220 mg/dL, a CSF leukocyte count of >2000 leukocytes/mm3, or a CSF neutrophil count of >1180 neutrophils/mm3"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "MEN-09",
@@ -646,7 +686,8 @@
           "text": "Table 8. Duration of antimicrobial therapy for bacterial meningitis based on isolated pathogen (A-III). Duration of therapy, days Microorganism Neisseria meningitidis 7 Haemophilus influenzae 7 Streptococcus pneumoniae 10–14"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-10",
@@ -664,7 +705,8 @@
           "text": "Neisseria meningitidis Penicillin MIC <0.1 mg/mL Penicillin G or ampicillin Third-generation cephalosporin,a chloramphenicol"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "MEN-11",
@@ -682,7 +724,8 @@
           "text": "empirical antimicrobial therapy with vancomycin combined with either cefotaxime or ceftriaxone can be provided pending culture results"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "MEN-12",
@@ -700,7 +743,8 @@
           "text": "Adjunctive dexamethasone should not be given to infants and children who have already received antimicrobial therapy, because administration of dexamethasone in this circumstance is unlikely to improve patient outcome (A-I)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "MEN-13",
@@ -718,7 +762,8 @@
           "text": "150 years S. pneumoniae, N. meningitidis, L. monocytogenes, Vancomycin plus ampicillin plus a third-generation aerobic gram-negative bacilli cephalosporina,b"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-01",
@@ -736,7 +781,8 @@
           "text": "NOACs are recommended as the first choice for anticoagulation treatment in a patient eligible for NOACs; VKAs are an alternative to NOACs"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-02",
@@ -754,7 +800,8 @@
           "text": "A reduced dose of apixaban or rivaroxaban should be considered after the first 6 months"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-03",
@@ -772,7 +819,8 @@
           "text": "Edoxaban or rivaroxaban should be considered as an alternative to LMWH, with the exception of patients with gastrointestinal cancer"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-04",
@@ -790,7 +838,8 @@
           "text": "Systemic thrombolytic therapy is recommended for high-risk PE [282]"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "PE-05",
@@ -808,7 +857,8 @@
           "text": "Surgical pulmonary embolectomy is recommended for patients with high-risk PE, in whom thrombolysis is contraindicated or has failed"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-06",
@@ -826,7 +876,8 @@
           "text": "Early mortality risk | | Indicators of risk | | | | | Haemodynamic instabilitya | Clinical parameters of PE severity and/or comorbidity: PESI class III–V or sPESI ≥I | RV dysfunction on TTE or CTPAb | Elevated cardiac troponin levelsc High | | + | (+)d | + | (+) Intermediate | Intermediate-high | – | +e | + | + | Intermediate-low | – | +e | One (or none) positive | Low | | – | – | – | Assessment optional; if assessed, negative"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-07",
@@ -844,7 +895,8 @@
           "text": "Low (<3% per year) | Major transient or reversible factors associated with >10-fold increased risk for the index VTE event (compared to patients without the risk factor) | • Surgery with general anaesthesia for >30 min • Confined to bed in hospital (only “bathroom privileges”) for ≥3 days due to an acute illness, or acute exacerbation of a chronic illness • Trauma with fractures"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-08",
@@ -862,7 +914,8 @@
           "text": "Elevated plasma troponin concentrations on admission may be associated with a worse prognosis in the acute phase of PE"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-09",
@@ -880,7 +933,8 @@
           "text": "Therapeutic anticoagulation for ≥ 3 months is recommended for all patients with PE [347]"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "PE-10",
@@ -898,7 +952,8 @@
           "text": "Extended anticoagulation should be considered for patients with no identifiable risk factor for the index PE event"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-11",
@@ -916,7 +971,8 @@
           "text": "For patients with PE and cancer, extended anticoagulation (beyond the first 6 months)c should be considered for an indefinite period or until the cancer is cured"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "PE-12",
@@ -934,7 +990,8 @@
           "text": "treatment with a VKA is recommended for patients with antiphospholipid antibody syndrome"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-14",
@@ -952,7 +1009,8 @@
           "text": "Clinical parameters of PE severity and/or comorbidity: PESI class III–V or sPESI ≥I"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "PE-15",
@@ -970,7 +1028,8 @@
           "text": "Intermediate (3-8% per year) | Transient or reversible factors associated with ≤10-fold increased risk for first (index) VTE"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "VAP-01",
@@ -988,7 +1047,8 @@
           "text": "In patients with suspected VAP, we recommend including coverage for S. aureus, Pseudomonas aeruginosa, and other gram-negative bacilli in all empiric regimens"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-02",
@@ -1006,7 +1066,8 @@
           "text": "If empiric coverage for MRSA is indicated, we recommend either vancomycin or linezolid (strong recommendation, moderate-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-03",
@@ -1024,7 +1085,8 @@
           "text": "For patients with VAP, we recommend a 7-day course of antimicrobial therapy rather than a longer duration (strong recommendation, moderate-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-04",
@@ -1042,7 +1104,8 @@
           "text": "For patients with HAP/VAP, we suggest that antibiotic ther-apy be de-escalated rather than fixed (weak recommendation, very low-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "VAP-05",
@@ -1060,7 +1123,8 @@
           "text": "Vancomycin 15 mg/kg IV q8–12h with goal to target 15–20 mg/mL trough level"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-06",
@@ -1078,7 +1142,8 @@
           "text": "In patients with suspected VAP, we suggest avoiding amino-glycosides if alternative agents with adequate gram-negative activity are available"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-07",
@@ -1096,7 +1161,8 @@
           "text": "In patients with suspected VAP, we suggest avoiding colistin if alternative agents with adequate gram-negative activity are available"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-08",
@@ -1114,7 +1180,8 @@
           "text": "and we suggest adjunctive inhaled colistin (weak recommendation, low-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-09",
@@ -1132,7 +1199,8 @@
           "text": "For patients with suspected HAP/VAP, we recommend using clinical criteria alone, rather than using serum PCT plus clinical criteria, to decide whether or not to initiate antibiotic therapy (strong recommendation, moderate-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "VAP-10",
@@ -1150,7 +1218,8 @@
           "text": "We suggest noninvasive sampling with semiquantitative cultures to diagnose VAP, rather than invasive sampling with quantitative cultures and rather than noninvasive sampling with quantitative cultures (weak recommendation, low-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "VAP-11",
@@ -1168,7 +1237,8 @@
           "text": "We recommend that MRSA HAP/VAP be treated with either vancomycin or linezolid rather than other antibiotics or antibiotic combinations"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "VAP-12",
@@ -1186,7 +1256,8 @@
           "text": "In patients with VAT, we suggest not providing antibiotic therapy (weak recommendation, low-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-01",
@@ -1204,7 +1275,8 @@
           "text": "Recommendation 1.1.1: We suggest using serum cystatin C to identify AKI in children and adults in clinical situations when serum creatinine (SCr) is less accurate (2B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-02",
@@ -1222,7 +1294,8 @@
           "text": "Recommendation 3.1.1: We recommend using crystalloids rather than colloids (albumin, gelatin, or starches) as initial management for intravascular volume expansion in children and adults at risk of or with AKI or AKD (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-03",
@@ -1240,7 +1313,8 @@
           "text": "Recommendation 3.1.2: We recommend using buffered crystalloids instead of 0.9% saline for volume expansion in the absence of traumatic brain injury in children and adults at risk of or with AKI or AKD (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-04",
@@ -1258,7 +1332,8 @@
           "text": "Recommendation 3.2.1: We suggest a mean arterial pressure (MAP) of >65 mm Hg as a target to guide fluid and vasopressor administration in critically ill adults at high risk of or with AKI (2C)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-05",
@@ -1276,7 +1351,8 @@
           "text": "Recommendation 3.2.2: We recommend against using low-dose dopamine for kidney protection in children or adults at risk of or with AKI or AKD (1A)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-06",
@@ -1294,7 +1370,8 @@
           "text": "Recommendation 3.3.1: We suggest use of diuretics in the management of clinically significant volume overload of children and adults with or at risk of AKI or AKD (2B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-07",
@@ -1312,7 +1389,8 @@
           "text": "Recommendation 3.5.1: In adults without advanced CKD having cardiac surgery, we suggest that prophylactic intravenous amino acid administration can be used to prevent AKI (2A)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-08",
@@ -1330,7 +1408,8 @@
           "text": "Recommendation 3.6.1: We recommend the use of vasoconstrictor therapy for adults with hepatorenal syndrome-associated AKI (1C)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-09",
@@ -1348,7 +1427,8 @@
           "text": "Recommendation 3.7.1: In children and adults with or at high risk of tumor lysis syndrome, we recommend rasburicase over allopurinol or febuxostat, if not contraindicated due to glucose 6-phosphate dehydrogenase (G6PD) deficiency (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-10",
@@ -1366,7 +1446,8 @@
           "text": "Recommendation 4.2.1: For children or adults with or at risk of AKI, we recommend drug and nephrotoxin stewardship using a multimodal approach (1C)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-11",
@@ -1384,7 +1465,8 @@
           "text": "Recommendation 4.9.2.1: For adults at high risk of AKI without fluid overload undergoing intravascular iodinated contrast-based procedures, we recommend prophylactic periprocedural volume expansion with 0.9% saline over hypotonic solutions (e.g., 0.45% saline), sodium bicarbonate, or no intravenous"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-12",
@@ -1402,7 +1484,8 @@
           "text": "Recommendation 5.1.1: For adults with AKI, we recommend a strategy of deferred timing of RRT initiation as preferred over a strategy of early (pre-emptive) RRT initiation (1C)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-13",
@@ -1420,7 +1503,8 @@
           "text": "Recommendation 5.2.1: For critically ill adults with AKI and hemodynamic instability, we suggest using CRRT or acute PD over conventional IRRT (2C)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-14",
@@ -1438,7 +1522,8 @@
           "text": "Recommendation 5.3.1: We recommend delivering an effluent volume of 20-25 ml/kg/h over higher volumes for solute clearance in adults receiving CRRT, or a Kt/V of 3.9 per week over higher urea clearance in adults receiving IRRT or PIRRT for AKI (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-15",
@@ -1456,7 +1541,8 @@
           "text": "(HVHF) compared with standard CRRT dose-intensity for critically ill adults with AKI in the setting of sepsis or septic shock (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-16",
@@ -1474,7 +1560,8 @@
           "text": "Recommendation 5.5.1: Where available, we recommend using regional citrate anticoagulation rather than heparin in children and adults receiving CRRT who do not have contraindications to citrate (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-17",
@@ -1492,7 +1579,8 @@
           "text": "Recommendation 6.1.1: We recommend coordinated follow-up for children and adults after AKI and/or AKD, with personalized care according to individual clinical context and vulnerability risks (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-18",
@@ -1510,7 +1598,8 @@
           "text": "Recommendation 6.2.1: We recommend starting or resuming RASi in adults, unless there is a contraindication, in accordance with evidence-based guideline indications (adults: 1B; children: 1D)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-19",
@@ -1528,7 +1617,8 @@
           "text": "C3 | ≥3.0 times baseline, Or Increase in SCr to ≥4.0 mg/dl (≥353.6 µmol/l) Or Initiation of RRT"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-20",
@@ -1546,7 +1636,8 @@
           "text": "C1 | ≥0.3 mg/dl (≥26.5 µmol/l) increase, Or 1.5-1.9 times baseline"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-21",
@@ -1564,7 +1655,8 @@
           "text": "Persistent AKI | >48 hour and up to 7 days increase in SCr or cystatin C or reduced urine output"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-22",
@@ -1582,7 +1674,8 @@
           "text": "AKI (by functional criteria), Or GFR <60 ml/min per 1.73 m2* Or Decrease in GFR by ≥35 ml/min per 1.73 m2 from baseline Or Increase in SCr by >50%"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-23",
@@ -1600,7 +1693,8 @@
           "text": "U1 | <0.5 ml/kg/h for 6– 12 hours"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "AKI-24",
@@ -1618,7 +1712,8 @@
           "text": "U3 | <0.3 ml/kg/h for >24 hours or anuria for >12 hours"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-25",
@@ -1636,7 +1731,8 @@
           "text": "C2 | 2–2.9 times baseline"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-26",
@@ -1654,7 +1750,8 @@
           "text": "AKI (by structural criteria) Or Marker of kidney damage (albuminuria, hematuria, or leukocyturia are most common)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "AKI-27",
@@ -1672,7 +1769,8 @@
           "text": "R SCr or serum cystatin C <1.2 times higher than baseline, Or eGFR >80% of baseline within 3 months"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-01",
@@ -1696,7 +1794,8 @@
           "text": "For adults with sepsis-induced hypoperfusion or septic shock, we “suggest” administering at least 30 mL/kg of IV crystalloid in the first 3 h (conditional recommendation, low certainty evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-02",
@@ -1720,7 +1819,8 @@
           "text": "For adults with sepsis or septic shock who have already received fluid resuscitation with 30 mL/kg and have persis‑ tent hypoperfusion, we “suggest” using either a liberal or a restrictive fluid resuscitation strategy based on individual patient and health system factors"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-03",
@@ -1744,7 +1844,8 @@
           "text": "We recommend that adult patients with severe ARDS receive prone positioning for more than 12 hours per day (strong recommendation, moderate-high confidence in effect estimates)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-04",
@@ -1768,7 +1869,8 @@
           "text": "We suggest that adult patients with ARDS receive RMs (conditional recommendation, low–moderate confidence in the effect estimates)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-05",
@@ -1792,7 +1894,8 @@
           "text": "Dexamethasone should be initiated 10–20 min prior to, or at least concomitant with, the first antimicrobial dose, at 0.15 mg/kg every 6 h for 2–4 days"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SPAN-06",
@@ -1816,7 +1919,8 @@
           "text": "Streptococcus pneumoniae Penicillin MIC <0.1 mg/mL Penicillin G or ampicillin"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-07",
@@ -1840,7 +1944,8 @@
           "text": "A reduced dose of apixaban or rivaroxaban should be considered after the first 6 months"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-08",
@@ -1864,7 +1969,8 @@
           "text": "For patients with PE and cancer, extended anticoagulation (beyond the first 6 months)c should be considered for an indefinite period or until the cancer is cured"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SPAN-09",
@@ -1888,7 +1994,8 @@
           "text": "In patients with suspected VAP, we recommend including coverage for S. aureus, Pseudomonas aeruginosa, and other gram-negative bacilli in all empiric regimens"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SPAN-10",
@@ -1912,7 +2019,8 @@
           "text": "For patients with VAP, we recommend a 7-day course of antimicrobial therapy rather than a longer duration (strong recommendation, moderate-quality evidence)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-11",
@@ -1936,7 +2044,8 @@
           "text": "Recommendation 3.2.2: We recommend against using low-dose dopamine for kidney protection in children or adults at risk of or with AKI or AKD (1A)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "SPAN-12",
@@ -1960,7 +2069,8 @@
           "text": "Recommendation 5.3.1: We recommend delivering an effluent volume of 20-25 ml/kg/h over higher volumes for solute clearance in adults receiving CRRT, or a Kt/V of 3.9 per week over higher urea clearance in adults receiving IRRT or PIRRT for AKI (1B)"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "SPAN-13",
@@ -1984,7 +2094,8 @@
           "text": "AKI (by functional criteria), Or GFR <60 ml/min per 1.73 m2* Or Decrease in GFR by ≥35 ml/min per 1.73 m2 from baseline Or Increase in SCr by >50%"
         }
       ],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-01",
@@ -1995,7 +2106,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-02",
@@ -2006,7 +2118,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-03",
@@ -2017,7 +2130,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "OOC-04",
@@ -2028,7 +2142,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "OOC-05",
@@ -2039,7 +2154,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-06",
@@ -2050,7 +2166,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-07",
@@ -2061,7 +2178,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "test"
     },
     {
       "id": "OOC-08",
@@ -2072,7 +2190,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-09",
@@ -2083,7 +2202,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     },
     {
       "id": "OOC-10",
@@ -2094,7 +2214,8 @@
       "numeric": false,
       "spansPages": false,
       "expected": [],
-      "reviewer": ""
+      "reviewer": "",
+      "split": "dev"
     }
   ]
 }

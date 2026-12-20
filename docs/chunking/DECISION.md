@@ -382,3 +382,41 @@ tooling, and `scripts/migrate_chunker.py --from 2 --to 3` with dry-run
 default (do not run `--apply`). Keep the S0 truncation issue (45.4% of
 units over 350 tokens) and table-question recall/answer-in-context in the
 risk register for Phase C5 review.
+
+## Dev/test split methodology (2026-12-20, Task 1)
+
+Status: fixed before any further tuning. This section is additive; the rule
+and the outcomes above are not edited.
+
+The 104 answerable questions were used to choose S2 in the live bake-off, so
+all future comparisons use a fixed held-out split to avoid overfitting:
+
+- Every gold question carries `"split": "dev" | "test"`. Assignment is
+  stratified by `(topic, tag signature)` where the tag signature is the
+  subset of `(needsTable, numeric, spansPages)`, and is fixed by a seeded
+  hash of the question id: `h = sha256("chunking-bakeoff-split-v1:" + id)`
+  interpreted as a uniform [0, 1) value. Within each stratum, ids are sorted
+  by `h`; the first `round(0.7 * n)` (minimum 1, maximum n-1) go to `dev`,
+  the rest to `test`; a singleton stratum goes to `dev` when `h < 0.7`.
+  The assignment is reproducible from the id alone and independent of input
+  order (`assign_splits` in `scripts/chunk_bakeoff.py`).
+- Result: **80 dev** (73 answerable, 7 out-of-corpus; 19 table, 16 numeric,
+  9 spans-pages) and **34 test** (31 answerable, 3 out-of-corpus; 7 table,
+  8 numeric, 4 spans-pages). Every topic and every tag group has both dev
+  and test questions. `reviewer` remains empty on all questions.
+- `scripts/chunk_bakeoff.py` accepts `--split dev|test|all` (default `dev`)
+  and `--baseline <strategy>` (default `S0`). Reporting `test` or `all`
+  requires `--final`; without it the script exits with code 2. The test
+  split is reserved for milestone reports only and must not be used for
+  tuning.
+- The markdown report shows a 95% Wilson confidence interval in brackets for
+  every recall metric (overall and per tag) and for answer-in-context, a
+  paired comparison against the baseline with the number of questions
+  gained/lost and their ids, the two-sided exact McNemar p-value, and an
+  explicit verdict when a difference is not distinguishable from noise
+  (p >= 0.05). A per-question loss/gain table lists each changed question
+  with its baseline/current rank and answer-in-context status.
+- The earlier offline and live C4 runs (all 114 questions) predate the split
+  field and remain the evidence for the S2 adoption; from Task 1 onward,
+  tuning and ablation comparisons (Tasks 3-7) run on `dev` unless a
+  milestone report is explicitly requested with `--final`.

@@ -88,6 +88,13 @@ GOLD_MINIMUMS = {
     "spans_pages": 10,
 }
 
+# Dev/test split (Task 1): deterministic, stratified by topic x tag signature,
+# fixed by a seeded hash of the question id.
+SPLIT_SEED = "chunking-bakeoff-split-v1"
+SPLIT_DEV_RATIO = 0.7
+SPLIT_VALUES = ("dev", "test", "all")
+CI_Z_95 = 1.959963984540054
+
 
 @dataclass(frozen=True)
 class Strategy:
@@ -305,6 +312,275 @@ def load_gold(path: Path) -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _split_tags(question: dict[str, Any]) -> tuple[str, ...]:
+    tags: list[str] = []
+    if question.get("needsTable"):
+        tags.append("table")
+    if question.get("numeric"):
+        tags.append("numeric")
+    if question.get("spansPages"):
+        tags.append("spans_pages")
+    return tuple(tags)
+
+
+def split_hash(question_id: str, *, seed: str = SPLIT_SEED) -> float:
+    """Deterministic uniform [0, 1) value from the seeded question id hash."""
+    digest = hashlib.sha256(f"{seed}:{question_id}".encode()).hexdigest()
+    return int(digest[:16], 16) / float(1 << 64)
+
+
+def assign_splits(
+    gold: dict[str, Any],
+    *,
+    seed: str = SPLIT_SEED,
+    dev_ratio: float = SPLIT_DEV_RATIO,
+) -> dict[str, Any]:
+    """Assign every question to ``dev`` or ``test`` in place (deterministic).
+
+    Questions are stratified by ``(topic, tag signature)`` where the tag
+    signature is the subset of (table, numeric, spans_pages). Within each
+    stratum, question ids are ordered by ``split_hash(id)`` and the first
+    ``round(dev_ratio * n)`` (minimum 1, maximum n-1) go to dev; a singleton
+    stratum goes to dev when its hash is below ``dev_ratio``. The result is
+    reproducible from the question id alone and independent of input order.
+    """
+    questions = list(gold.get("questions") or [])
+    strata: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
+    for question in questions:
+        qid = str(question.get("id") or "")
+        if not qid:
+            raise ValueError("question without id cannot be split")
+        key = (str(question.get("topic") or ""), _split_tags(question))
+        strata.setdefault(key, []).append(question)
+    for key in sorted(strata):
+        group = strata[key]
+        ordered = sorted(
+            group,
+            key=lambda q: (split_hash(str(q["id"]), seed=seed), str(q["id"])),
+        )
+        n = len(ordered)
+        if n == 1:
+            dev_count = 1 if split_hash(str(ordered[0]["id"]), seed=seed) < dev_ratio else 0
+        else:
+            dev_count = max(1, min(n - 1, int(math.floor(dev_ratio * n + 0.5))))
+        for position, question in enumerate(ordered):
+            question["split"] = "dev" if position < dev_count else "test"
+    return gold_split_counts(gold)
+
+
+def gold_split_counts(gold: dict[str, Any]) -> dict[str, Any]:
+    """Counts per split, overall and for the gold minimum categories."""
+    questions = list(gold.get("questions") or [])
+    counts: dict[str, Any] = {
+        "total": len(questions),
+        "answerable": sum(1 for q in questions if q.get("answerable")),
+        "out_of_corpus": sum(1 for q in questions if not q.get("answerable")),
+        "needs_table": sum(
+            1 for q in questions if q.get("answerable") and q.get("needsTable")
+        ),
+        "numeric": sum(
+            1 for q in questions if q.get("answerable") and q.get("numeric")
+        ),
+        "spans_pages": sum(
+            1 for q in questions if q.get("answerable") and q.get("spansPages")
+        ),
+    }
+    for split in ("dev", "test"):
+        subset = [q for q in questions if q.get("split") == split]
+        counts[split] = len(subset)
+        counts[f"{split}_answerable"] = sum(
+            1 for q in subset if q.get("answerable")
+        )
+        counts[f"{split}_out_of_corpus"] = sum(
+            1 for q in subset if not q.get("answerable")
+        )
+        counts[f"{split}_needs_table"] = sum(
+            1 for q in subset if q.get("answerable") and q.get("needsTable")
+        )
+        counts[f"{split}_numeric"] = sum(
+            1 for q in subset if q.get("answerable") and q.get("numeric")
+        )
+        counts[f"{split}_spans_pages"] = sum(
+            1 for q in subset if q.get("answerable") and q.get("spansPages")
+        )
+    counts["unassigned"] = sum(
+        1 for q in questions if q.get("split") not in ("dev", "test")
+    )
+    return counts
+
+
+def filter_gold_by_split(gold: dict[str, Any], split: str) -> dict[str, Any]:
+    """Return a copy of the gold set restricted to one split."""
+    if split not in SPLIT_VALUES:
+        raise ValueError(f"Unknown split: {split!r}")
+    if split == "all":
+        return {**gold, "questions": list(gold.get("questions") or [])}
+    return {
+        **gold,
+        "questions": [
+            question
+            for question in (gold.get("questions") or [])
+            if question.get("split") == split
+        ],
+    }
+
+
+def wilson_interval(
+    hits: int, n: int, *, z: float = CI_Z_95
+) -> tuple[float, float]:
+    """Wilson score 95% confidence interval for a binomial proportion."""
+    if n <= 0:
+        return (0.0, 0.0)
+    phat = hits / n
+    denominator = 1.0 + z * z / n
+    center = (phat + z * z / (2.0 * n)) / denominator
+    margin = (
+        z
+        * math.sqrt(
+            (phat * (1.0 - phat) + z * z / (4.0 * n)) / n
+        )
+        / denominator
+    )
+    return (max(0.0, center - margin), min(1.0, center + margin))
+
+
+def mcnemar_exact_p(lost: int, gained: int) -> float:
+    """Two-sided exact McNemar p-value from the discordant pair counts."""
+    discordant = int(lost) + int(gained)
+    if discordant <= 0:
+        return 1.0
+    tail = sum(
+        math.comb(discordant, k)
+        for k in range(min(int(lost), int(gained)) + 1)
+    )
+    p_value = 2.0 * tail * (0.5**discordant)
+    return min(1.0, float(p_value))
+
+
+def paired_comparison(
+    strategies: dict[str, dict[str, Any]], baseline_id: str = "S0"
+) -> dict[str, Any]:
+    """Paired per-question comparison of every strategy against a baseline."""
+    if baseline_id not in strategies:
+        return {
+            "baseline": baseline_id,
+            "available": False,
+            "reason": f"baseline strategy {baseline_id} not in this run",
+            "strategies": {},
+        }
+    base_metrics = _metrics_of(strategies[baseline_id])
+    base_rows = {
+        str(row.get("id")): row for row in (base_metrics.get("questions") or [])
+    }
+    paired_metrics = (
+        "recall_at_5_after_rerank",
+        "recall_at_10_after_rerank",
+        "answer_in_context",
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for sid, entry in strategies.items():
+        if sid == baseline_id:
+            continue
+        metrics = _metrics_of(entry)
+        rows = {
+            str(row.get("id")): row
+            for row in (metrics.get("questions") or [])
+            if row.get("answerable")
+        }
+        comparison: dict[str, Any] = {}
+        all_ids = sorted(set(base_rows) | set(rows))
+        for metric in paired_metrics:
+            gained: list[str] = []
+            lost: list[str] = []
+            baseline_hits = current_hits = both = counted = 0
+            for qid in all_ids:
+                base_row = base_rows.get(qid)
+                current_row = rows.get(qid)
+                answerable_row = current_row or base_row or {}
+                if not answerable_row.get("answerable", True):
+                    continue
+                counted += 1
+                base_hit = bool(base_row.get(metric)) if base_row else False
+                current_hit = bool(current_row.get(metric)) if current_row else False
+                baseline_hits += int(base_hit)
+                current_hits += int(current_hit)
+                if base_hit and current_hit:
+                    both += 1
+                elif current_hit:
+                    gained.append(qid)
+                elif base_hit:
+                    lost.append(qid)
+            p_value = mcnemar_exact_p(len(lost), len(gained))
+            distinguishable = p_value < 0.05
+            comparison[metric] = {
+                "n": counted,
+                "baseline_hits": baseline_hits,
+                "current_hits": current_hits,
+                "both_hits": both,
+                "gained": len(gained),
+                "lost": len(lost),
+                "net": len(gained) - len(lost),
+                "gained_ids": sorted(gained),
+                "lost_ids": sorted(lost),
+                "mcnemar_p": _round(p_value, 4),
+                "distinguishable": distinguishable,
+                "noise_statement": (
+                    f"distinguishable from noise (exact McNemar p={p_value:.4f})"
+                    if distinguishable
+                    else "not distinguishable from noise "
+                    f"(exact McNemar p={p_value:.4f} >= 0.05)"
+                ),
+            }
+        changed: list[dict[str, Any]] = []
+        for qid in all_ids:
+            base_row = base_rows.get(qid) or {}
+            current_row = rows.get(qid) or {}
+            if not (current_row or base_row).get("answerable", True):
+                continue
+            base_hit = bool(base_row.get("recall_at_5_after_rerank"))
+            current_hit = bool(current_row.get("recall_at_5_after_rerank"))
+            if base_hit == current_hit:
+                continue
+            changed.append(
+                {
+                    "id": qid,
+                    "topic": current_row.get("topic", base_row.get("topic", "")),
+                    "tags": current_row.get("tags") or base_row.get("tags") or [],
+                    "direction": "gained" if current_hit else "lost",
+                    "baseline_rank": base_row.get("first_hit_rank"),
+                    "current_rank": current_row.get("first_hit_rank"),
+                    "baseline_answer_in_context": bool(
+                        base_row.get("answer_in_context")
+                    ),
+                    "current_answer_in_context": bool(
+                        current_row.get("answer_in_context")
+                    ),
+                }
+            )
+        out[sid] = {
+            "metrics": comparison,
+            "changed_questions": changed,
+        }
+    return {
+        "baseline": baseline_id,
+        "available": True,
+        "reason": "",
+        "strategies": out,
+    }
+
+
+def _ci_entry(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    hits = sum(1 for row in rows if row.get(key))
+    n = len(rows)
+    low, high = wilson_interval(hits, n)
+    return {
+        "hits": hits,
+        "n": n,
+        "low": _round(low, 4),
+        "high": _round(high, 4),
+    }
+
+
 def validate_gold(gold: dict[str, Any]) -> dict[str, Any]:
     """Schema and minimum-count checks for the gold set."""
     errors: list[str] = []
@@ -325,6 +601,11 @@ def validate_gold(gold: dict[str, Any]) -> dict[str, Any]:
         seen_ids.add(qid)
         if str(question.get("reviewer") or "").strip():
             errors.append(f"{qid}: reviewer must stay empty until a clinician signs")
+        if question.get("split") not in ("dev", "test"):
+            errors.append(
+                f"{qid}: split must be 'dev' or 'test' "
+                f"(got {question.get('split')!r})"
+            )
         expected = list(question.get("expected") or [])
         answerable = bool(question.get("answerable"))
         if answerable:
@@ -368,6 +649,7 @@ def validate_gold(gold: dict[str, Any]) -> dict[str, Any]:
         ),
         "reviewer_signed": sum(1 for q in questions if q.get("reviewer")),
     }
+    counts.update(gold_split_counts(gold))
     for key, minimum in GOLD_MINIMUMS.items():
         if counts[key] < minimum:
             errors.append(
@@ -1322,6 +1604,7 @@ def evaluate_strategy(
         tags = _question_tags(question)
         row: dict[str, Any] = {
             "id": qid,
+            "topic": str(question.get("topic") or ""),
             "answerable": bool(question.get("answerable")),
             "tags": tags,
             "context_tokens": ctx_tokens,
@@ -1347,6 +1630,14 @@ def evaluate_strategy(
                 ),
                 None,
             )
+            first_rank_before = next(
+                (
+                    position
+                    for position, uid in enumerate(before, 1)
+                    if uid in hit_ids
+                ),
+                None,
+            )
             context_norm = chunker.normalize(result["context"])
             snippets = [
                 chunker.normalize(str(expected.get("text") or ""))
@@ -1365,6 +1656,7 @@ def evaluate_strategy(
                     "recall_at_5_after_rerank": _hit_at(after_ids, 5, hit_ids),
                     "recall_at_10_after_rerank": _hit_at(after_ids, 10, hit_ids),
                     "first_hit_rank": first_rank,
+                    "first_hit_rank_before_rerank": first_rank_before,
                     "mrr": _round(1.0 / first_rank, 4) if first_rank else 0.0,
                     "answer_in_context": answer_in_context,
                 }
@@ -1409,8 +1701,15 @@ def evaluate_strategy(
             out[tag] = {
                 "n": len(rows),
                 "recall_at_5_after_rerank": rate(rows, "recall_at_5_after_rerank"),
+                "recall_at_5_after_rerank_ci95": _ci_entry(
+                    rows, "recall_at_5_after_rerank"
+                ),
                 "recall_at_10_after_rerank": rate(rows, "recall_at_10_after_rerank"),
+                "recall_at_10_after_rerank_ci95": _ci_entry(
+                    rows, "recall_at_10_after_rerank"
+                ),
                 "answer_in_context_pct": rate_pct(rows, "answer_in_context"),
+                "answer_in_context_ci95": _ci_entry(rows, "answer_in_context"),
             }
         return out
 
@@ -1450,13 +1749,26 @@ def evaluate_strategy(
         "recall_at_5_after_rerank": rate(
             answerable_rows, "recall_at_5_after_rerank"
         ),
+        "recall_at_5_after_rerank_ci95": _ci_entry(
+            answerable_rows, "recall_at_5_after_rerank"
+        ),
         "recall_at_10_after_rerank": rate(
             answerable_rows, "recall_at_10_after_rerank"
+        ),
+        "recall_at_10_after_rerank_ci95": _ci_entry(
+            answerable_rows, "recall_at_10_after_rerank"
+        ),
+        "recall_at_5_before_rerank_ci95": _ci_entry(
+            answerable_rows, "recall_at_5_before_rerank"
+        ),
+        "recall_at_10_before_rerank_ci95": _ci_entry(
+            answerable_rows, "recall_at_10_before_rerank"
         ),
         "mrr": _round(
             _mean([float(row["mrr"]) for row in answerable_rows]), 4
         ),
         "answer_in_context_pct": rate_pct(answerable_rows, "answer_in_context"),
+        "answer_in_context_ci95": _ci_entry(answerable_rows, "answer_in_context"),
         "avg_context_tokens_answerable": _round(_mean(ctx_answerable), 1),
         "avg_context_tokens_out_of_corpus": _round(_mean(ctx_ooc), 1),
         "avg_context_tokens_all": _round(_mean(ctx_all), 1),
@@ -1750,12 +2062,25 @@ def run_bakeoff(
     rerank_candidate_limit: int = 0,
     chunk_cache_path: Path | None = None,
     live_cache_path: Path | str | None = None,
+    split: str = "dev",
+    final: bool = False,
+    baseline: str = "S0",
 ) -> dict[str, Any]:
     """Build every selected strategy, run the gold set and return the report."""
     import chunk_audit
 
     if backend_kind not in {"offline", "live"}:
         raise SystemExit(f"Unknown backend: {backend_kind}")
+    if split not in SPLIT_VALUES:
+        raise SystemExit(f"Unknown split: {split}")
+    if split in ("test", "all") and not final:
+        raise SystemExit(
+            "The test split is reserved for milestone runs; pass --final "
+            "to report --split test/all."
+        )
+    eval_gold = filter_gold_by_split(gold, split)
+    if not eval_gold.get("questions"):
+        raise SystemExit(f"No gold questions in split {split!r}")
     live_options = dict(live_config or {})
     if backend_kind == "live" and (
         not live_options.get("base_url") or not live_options.get("token")
@@ -1877,7 +2202,7 @@ def run_bakeoff(
         else:
             backend = OfflineBackend(index.units)
         try:
-            metrics = evaluate_strategy(index, gold, backend, config, counter)
+            metrics = evaluate_strategy(index, eval_gold, backend, config, counter)
         finally:
             if backend_kind == "live":
                 backend.close()
@@ -1901,8 +2226,10 @@ def run_bakeoff(
         }
 
     decision = select_winner(results)
+    paired = paired_comparison(results, baseline)
     if disk_cache is not None:
         disk_cache.close()
+    split_counts = gold_split_counts(eval_gold)
     return {
         "generated_at": started.isoformat(),
         "phase": "C4",
@@ -1919,12 +2246,22 @@ def run_bakeoff(
             "total_pages": sum(item.page_count for item in parsed),
         },
         "gold": {
-            "counts": gold_validation.get("counts", {}),
+            "counts": split_counts,
+            "full_counts": gold_validation.get("counts", {}),
+            "split": split,
+            "final": bool(final),
             "validation": gold_validation,
+        },
+        "split": {
+            "name": split,
+            "final": bool(final),
+            "baseline": baseline,
+            "counts": split_counts,
         },
         "config": asdict(config),
         "strategies": results,
         "decision": decision,
+        "paired_vs_baseline": paired,
         "notes": [
             (
                 "Live Colab inference backend (PubMedBERT embeddings + "
@@ -1990,13 +2327,120 @@ def _strategy_order(result: dict[str, Any]) -> list[str]:
     return ordered
 
 
+def _fmt_ci_suffix(ci: dict[str, Any] | None) -> str:
+    if not ci:
+        return ""
+    try:
+        low = 100.0 * float(ci.get("low", 0.0))
+        high = 100.0 * float(ci.get("high", 0.0))
+    except (TypeError, ValueError):
+        return ""
+    return f" [{low:.1f}-{high:.1f}]"
+
+
+def _fmt_fraction_ci(value: float, ci: dict[str, Any] | None = None) -> str:
+    return f"{_fmt_fraction_pct(value)}{_fmt_ci_suffix(ci)}"
+
+
+def _fmt_percent_ci(value: float, ci: dict[str, Any] | None = None) -> str:
+    return f"{_fmt_num(value)}%{_fmt_ci_suffix(ci)}"
+
+
 def _tag_cell(tags: dict[str, dict[str, Any]], name: str) -> str:
     item = tags.get(name) or {}
     return (
         f"{item.get('n', 0)} / "
-        f"{_fmt_fraction_pct(item.get('recall_at_5_after_rerank', 0.0))} / "
-        f"{_fmt_num(item.get('answer_in_context_pct', 0.0))}%"
+        f"{_fmt_fraction_ci(item.get('recall_at_5_after_rerank', 0.0), item.get('recall_at_5_after_rerank_ci95'))} / "
+        f"{_fmt_percent_ci(item.get('answer_in_context_pct', 0.0), item.get('answer_in_context_ci95'))}"
     )
+
+
+def _render_paired_sections(
+    lines: list[str], result: dict[str, Any]
+) -> None:
+    paired = result.get("paired_vs_baseline") or {}
+    baseline = paired.get("baseline", "S0")
+    if not paired.get("available"):
+        if paired:
+            lines.append(
+                f"Paired comparison vs {baseline}: not available "
+                f"({paired.get('reason', 'baseline missing')})."
+            )
+            lines.append("")
+        return
+    strategy_rows = paired.get("strategies") or {}
+    if not strategy_rows:
+        return
+    lines.append(f"## Paired comparison vs baseline {baseline}")
+    lines.append("")
+    lines.append(
+        "Per-question paired comparison (same questions, same gold set). "
+        "`gained` = hit by this strategy but not by the baseline; `lost` = hit "
+        "by the baseline but not by this strategy. The p-value is the two-sided "
+        "exact McNemar test on the discordant pairs; p >= 0.05 means the "
+        "difference is not distinguishable from noise."
+    )
+    lines.append("")
+    lines.append(
+        "| Strategy | Metric | Baseline hits | Current hits | Gained (n) | Lost (n) | Net | Gained ids | Lost ids | Exact McNemar p | Verdict |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
+    for sid in _strategy_order(result):
+        entry = strategy_rows.get(sid)
+        if not entry:
+            continue
+        for metric, label in (
+            ("recall_at_5_after_rerank", "Recall@5 post"),
+            ("recall_at_10_after_rerank", "Recall@10 post"),
+            ("answer_in_context", "Answer in context"),
+        ):
+            item = (entry.get("metrics") or {}).get(metric)
+            if not item:
+                continue
+            gained_ids = ", ".join(item.get("gained_ids") or []) or "-"
+            lost_ids = ", ".join(item.get("lost_ids") or []) or "-"
+            verdict = (
+                "distinguishable from noise"
+                if item.get("distinguishable")
+                else "not distinguishable from noise"
+            )
+            lines.append(
+                f"| {sid} | {label} | {item.get('baseline_hits', 0)} "
+                f"| {item.get('current_hits', 0)} | {item.get('gained', 0)} "
+                f"| {item.get('lost', 0)} | {item.get('net', 0):+d} "
+                f"| {gained_ids} | {lost_ids} "
+                f"| {float(item.get('mcnemar_p', 1.0)):.4f} | {verdict} |"
+            )
+    lines.append("")
+    lines.append(
+        f"## Per-question loss/gain vs baseline {baseline} (Recall@5 after rerank)"
+    )
+    lines.append("")
+    lines.append(
+        "| Strategy | Question | Topic | Tags | Direction | Baseline rank | Current rank | Answer in context baseline -> current |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|")
+    any_changed = False
+    for sid in _strategy_order(result):
+        entry = strategy_rows.get(sid)
+        if not entry:
+            continue
+        for item in entry.get("changed_questions") or []:
+            any_changed = True
+            base_rank = item.get("baseline_rank")
+            cur_rank = item.get("current_rank")
+            tags = ", ".join(item.get("tags") or []) or "-"
+            lines.append(
+                f"| {sid} | {item.get('id', '')} | {item.get('topic', '')} "
+                f"| {tags} | {item.get('direction', '')} "
+                f"| {base_rank if base_rank is not None else '-'} "
+                f"| {cur_rank if cur_rank is not None else '-'} "
+                f"| {'yes' if item.get('baseline_answer_in_context') else 'no'}"
+                f" -> {'yes' if item.get('current_answer_in_context') else 'no'} |"
+            )
+    if not any_changed:
+        lines.append("| - | - | - | - | - | - | - | - |")
+    lines.append("")
 
 
 def render_markdown(result: dict[str, Any]) -> str:
@@ -2028,6 +2472,20 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"(table={counts.get('needs_table', 0)}, numeric={counts.get('numeric', 0)}, "
         f"spans_pages={counts.get('spans_pages', 0)})"
     )
+    split = result.get("split") or {}
+    split_name = split.get("name") or gold.get("split")
+    if split_name:
+        final_flag = bool(split.get("final", gold.get("final", False)))
+        lines.append(
+            f"Split: {split_name}"
+            + (" (FINAL: test split reported at milestone)" if final_flag else " (not final)")
+            + f"; baseline for paired comparison: {split.get('baseline', 'S0')}"
+        )
+    lines.append(
+        "Recall cells show the point estimate and the 95% Wilson confidence "
+        "interval in brackets; intervals overlap when a difference is small "
+        "relative to the dev split size (see the paired comparison section)."
+    )
     lines.append("")
 
     lines.append("## Strategies")
@@ -2048,8 +2506,9 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines.append("## Main metrics")
     lines.append("")
     header = (
-        "| Strategy | Recall@5 pre | Recall@5 post | Recall@10 pre | Recall@10 post "
-        "| MRR | Answer in context | Avg context tokens (ans / ooc / all) "
+        "| Strategy | Recall@5 pre [95% CI] | Recall@5 post [95% CI] "
+        "| Recall@10 pre [95% CI] | Recall@10 post [95% CI] "
+        "| MRR | Answer in context [95% CI] | Avg context tokens (ans / ooc / all) "
         "| Latency mean / p50 / p95 ms | Units (embeddable / total) "
         "| Truncation | Review units | OOC false top-5 | OOC false top-1 |"
     )
@@ -2059,12 +2518,12 @@ def render_markdown(result: dict[str, Any]) -> str:
         m = result["strategies"][sid]["metrics"]
         lines.append(
             f"| {sid} "
-            f"| {_fmt_fraction_pct(m['recall_at_5_before_rerank'])} "
-            f"| {_fmt_fraction_pct(m['recall_at_5_after_rerank'])} "
-            f"| {_fmt_fraction_pct(m['recall_at_10_before_rerank'])} "
-            f"| {_fmt_fraction_pct(m['recall_at_10_after_rerank'])} "
+            f"| {_fmt_fraction_ci(m['recall_at_5_before_rerank'], m.get('recall_at_5_before_rerank_ci95'))} "
+            f"| {_fmt_fraction_ci(m['recall_at_5_after_rerank'], m.get('recall_at_5_after_rerank_ci95'))} "
+            f"| {_fmt_fraction_ci(m['recall_at_10_before_rerank'], m.get('recall_at_10_before_rerank_ci95'))} "
+            f"| {_fmt_fraction_ci(m['recall_at_10_after_rerank'], m.get('recall_at_10_after_rerank_ci95'))} "
             f"| {m['mrr']:.3f} "
-            f"| {_fmt_num(m['answer_in_context_pct'])}% "
+            f"| {_fmt_percent_ci(m['answer_in_context_pct'], m.get('answer_in_context_ci95'))} "
             f"| {_fmt_num(m['avg_context_tokens_answerable'])} / "
             f"{_fmt_num(m['avg_context_tokens_out_of_corpus'])} / "
             f"{_fmt_num(m['avg_context_tokens_all'])} "
@@ -2092,6 +2551,7 @@ def render_markdown(result: dict[str, Any]) -> str:
             f"| {_fmt_num(m.get('gold_match_coverage_pct', 0.0))}% |"
         )
     lines.append("")
+    _render_paired_sections(lines, result)
 
     lines.append("## Units needing review")
     lines.append("")
@@ -2273,6 +2733,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="initial backoff seconds for live retries, doubled each attempt (default: 5)",
     )
     parser.add_argument(
+        "--split",
+        choices=list(SPLIT_VALUES),
+        default="dev",
+        help="gold split to evaluate: dev (default), test or all (test/all require --final)",
+    )
+    parser.add_argument(
+        "--final",
+        action="store_true",
+        help="milestone flag: allow reporting the test split (--split test/all)",
+    )
+    parser.add_argument(
+        "--baseline",
+        default="S0",
+        help="baseline strategy id for paired comparisons (default: S0)",
+    )
+    parser.add_argument(
         "--validate-gold",
         action="store_true",
         help="validate the gold schema (and unit coverage when PDFs are given)",
@@ -2292,8 +2768,22 @@ def main(argv: list[str] | None = None) -> int:
     gold_validation = validate_gold(gold)
     pdf_paths = collect_pdf_paths(args.pdf, args.pdf_dir)
 
+    if args.split in ("test", "all") and not args.final:
+        print(
+            "The test split is reserved for milestone runs; pass --final "
+            "to report --split test/all.",
+            file=sys.stderr,
+        )
+        return 2
+
     if args.validate_gold:
         report: dict[str, Any] = {"gold": gold_validation}
+        eval_gold = filter_gold_by_split(gold, args.split)
+        report["split"] = {
+            "name": args.split,
+            "final": bool(args.final),
+            "counts": gold_split_counts(eval_gold),
+        }
         if pdf_paths:
             from app.core.config import get_settings
 
@@ -2332,7 +2822,7 @@ def main(argv: list[str] | None = None) -> int:
                     counter,
                     max_tokens=config.chunk_max_tokens,
                 )
-            report["coverage"] = gold_coverage_report(indices, gold)
+            report["coverage"] = gold_coverage_report(indices, eval_gold)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         coverage_ok = all(
             item["coverage_pct"] >= 100.0
@@ -2379,6 +2869,9 @@ def main(argv: list[str] | None = None) -> int:
             rerank_candidate_limit=args.rerank_candidate_limit,
             chunk_cache_path=Path(args.chunk_cache) if args.chunk_cache else None,
             live_cache_path=args.live_cache or None,
+            split=args.split,
+            final=args.final,
+            baseline=args.baseline,
         )
         result["gold"]["path"] = str(gold_path)
 
