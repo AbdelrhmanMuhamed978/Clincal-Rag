@@ -1277,3 +1277,126 @@ def test_cli_compare_existing_results(tmp_path: Path, capsys: pytest.CaptureFixt
     assert written["compare"]["strategies"]["S4"]["status"] == "regression"
     assert "## Compare vs previous run" in md_path.read_text(encoding="utf-8")
     assert "## Compare vs previous run" in capsys.readouterr().out
+
+
+def test_live_disk_cache_round_trip_and_persistence(tmp_path: Path):
+    cache_path = tmp_path / "cache.sqlite"
+    cache = bo.LiveDiskCache(cache_path)
+    try:
+        assert cache.get_embedding("missing") is None
+        assert cache.get_rerank(b"\x00" * 16) is None
+        cache.put_embeddings([])
+        cache.put_rerank([])
+        cache.put_embeddings([("k1", [0.5, -1.25, 3.0])])
+        cache.put_rerank([(b"a" * 16, 0.875)])
+        assert cache.get_embedding("k1") == pytest.approx([0.5, -1.25, 3.0])
+        assert cache.get_rerank(b"a" * 16) == pytest.approx(0.875)
+    finally:
+        cache.close()
+    reopened = bo.LiveDiskCache(cache_path)
+    try:
+        assert reopened.get_embedding("k1") == pytest.approx([0.5, -1.25, 3.0])
+        assert reopened.get_rerank(b"a" * 16) == pytest.approx(0.875)
+        reopened.put_embeddings([("k1", [9.0, 0.0, 0.0])])
+        assert reopened.get_embedding("k1") == pytest.approx([9.0, 0.0, 0.0])
+    finally:
+        reopened.close()
+
+
+def test_live_backend_resumes_from_disk_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    calls: list[tuple[str, str]] = []
+    state = {"embedding_model": "embed-a", "reranker_model": "rerank-a"}
+
+    def fake_request(self, method, path, payload=None):
+        calls.append((method, path))
+        if path == "/health":
+            return {
+                "ok": True,
+                "embedding_model": state["embedding_model"],
+                "reranker_model": state["reranker_model"],
+            }
+        if path == "/embed":
+            return {
+                "vectors": [
+                    [1.0, 0.0, float(len(text) % 5), 0.25]
+                    for text in payload["texts"]
+                ]
+            }
+        if path == "/rerank":
+            return {"scores": [0.75 for _ in payload["documents"]]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(bo.LiveBackend, "_request", fake_request)
+    chunks = [_chunk(f"unit text {index}", page=1) for index in range(3)]
+    index = bo.build_strategy_index(
+        [_doc("doc.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter()
+    )
+    cache_path = tmp_path / "live.sqlite"
+
+    first_cache = bo.LiveDiskCache(cache_path)
+    first = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test",
+        token="tok",
+        disk_cache=first_cache,
+    )
+    try:
+        first.rerank("query", ["doc one", "doc two"])
+    finally:
+        first.close()
+        first_cache.close()
+    assert [path for _, path in calls] == ["/health", "/embed", "/rerank"]
+
+    # New process: fresh memory caches, same disk cache, same models.
+    calls.clear()
+    second_cache = bo.LiveDiskCache(cache_path)
+    second = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test",
+        token="tok",
+        disk_cache=second_cache,
+    )
+    try:
+        assert second.rerank("query", ["doc one", "doc two"]) == pytest.approx(
+            [0.75, 0.75]
+        )
+    finally:
+        second.close()
+        second_cache.close()
+    assert [path for _, path in calls] == ["/health"]
+
+    # Different reranker model invalidates cached rerank scores only.
+    calls.clear()
+    state["reranker_model"] = "rerank-b"
+    third_cache = bo.LiveDiskCache(cache_path)
+    third = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test",
+        token="tok",
+        disk_cache=third_cache,
+    )
+    try:
+        assert third.rerank("query", ["doc one"]) == pytest.approx([0.75])
+    finally:
+        third.close()
+        third_cache.close()
+    assert [path for _, path in calls] == ["/health", "/rerank"]
+
+    # Different embedding model invalidates cached unit embeddings only.
+    calls.clear()
+    state["embedding_model"] = "embed-b"
+    fourth_cache = bo.LiveDiskCache(cache_path)
+    fourth = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test",
+        token="tok",
+        disk_cache=fourth_cache,
+    )
+    try:
+        assert len(fourth.embeddings) == len(index.units)
+    finally:
+        fourth.close()
+        fourth_cache.close()
+    assert [path for _, path in calls] == ["/health", "/embed"]

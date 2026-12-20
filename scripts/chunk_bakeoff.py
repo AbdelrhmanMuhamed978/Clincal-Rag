@@ -42,8 +42,10 @@ import hashlib
 import json
 import math
 import re
+import sqlite3
 import sys
 import time
+from array import array
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -745,6 +747,65 @@ class OfflineBackend(_BackendBase):
         return scores
 
 
+class LiveDiskCache:
+    """SQLite-backed cache for live embeddings and rerank scores.
+
+    Lets a long Colab-backed run resume after a tunnel drop or process
+    restart without re-embedding or re-reranking completed items.
+    """
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.path))
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS embeddings ("
+            "key TEXT PRIMARY KEY, vector BLOB NOT NULL)"
+        )
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS rerank ("
+            "key BLOB PRIMARY KEY, score REAL NOT NULL)"
+        )
+        self._conn.commit()
+
+    def get_embedding(self, key: str) -> list[float] | None:
+        row = self._conn.execute(
+            "SELECT vector FROM embeddings WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return None
+        values = array("f")
+        values.frombytes(row[0])
+        return list(values)
+
+    def put_embeddings(self, items: list[tuple[str, list[float]]]) -> None:
+        if not items:
+            return
+        self._conn.executemany(
+            "INSERT OR REPLACE INTO embeddings(key, vector) VALUES (?, ?)",
+            [(key, array("f", vector).tobytes()) for key, vector in items],
+        )
+        self._conn.commit()
+
+    def get_rerank(self, key: bytes) -> float | None:
+        row = self._conn.execute(
+            "SELECT score FROM rerank WHERE key = ?", (key,)
+        ).fetchone()
+        return None if row is None else float(row[0])
+
+    def put_rerank(self, items: list[tuple[bytes, float]]) -> None:
+        if not items:
+            return
+        self._conn.executemany(
+            "INSERT OR REPLACE INTO rerank(key, score) VALUES (?, ?)", items
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
 class LiveBackend(_BackendBase):
     """Real inference backend: embeddings and reranking from the Colab server.
 
@@ -770,6 +831,7 @@ class LiveBackend(_BackendBase):
         rerank_max_chars: int = RERANK_MAX_CHARS_DEFAULT,
         embed_cache: dict[str, list[float]] | None = None,
         rerank_cache: dict[bytes, float] | None = None,
+        disk_cache: LiveDiskCache | None = None,
         progress: Any = None,
     ) -> None:
         if not base_url or not token:
@@ -786,14 +848,16 @@ class LiveBackend(_BackendBase):
         self._rerank_cache: dict[bytes, float] = (
             rerank_cache if rerank_cache is not None else {}
         )
+        self._disk_cache = disk_cache
         self._progress = progress
         self._rerank_calls = 0
         self.health = self._fetch_health()
-        embedding_model = self.health.get("embedding_model") or "unknown"
-        reranker_model = self.health.get("reranker_model") or "unknown"
+        self._embedding_model = str(self.health.get("embedding_model") or "")
+        self._reranker_model = str(self.health.get("reranker_model") or "")
         self.description = (
             "PubMedBERT embeddings + bge-reranker via the Colab inference server "
-            f"(embedding={embedding_model}, reranker={reranker_model})"
+            f"(embedding={self._embedding_model or 'unknown'}, "
+            f"reranker={self._reranker_model or 'unknown'})"
         )
         texts = [unit.embedding_input for unit in units]
         embeddings = self.embed(texts)
@@ -841,16 +905,31 @@ class LiveBackend(_BackendBase):
             raise RuntimeError("Embedding response contains inconsistent dimensions")
         return result
 
+    def _embed_key(self, text: str) -> str:
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return f"{self._embedding_model}:{digest}"
+
     def embed(self, texts: list[str]) -> list[list[float]]:
-        missing = sorted(
-            {text for text in texts if text not in self._embed_cache},
-            key=len,
-        )
+        missing: list[str] = []
+        for text in dict.fromkeys(texts):
+            if text in self._embed_cache:
+                continue
+            if self._disk_cache is not None:
+                cached = self._disk_cache.get_embedding(self._embed_key(text))
+                if cached is not None:
+                    self._embed_cache[text] = cached
+                    continue
+            missing.append(text)
+        missing.sort(key=len)
         for start in range(0, len(missing), self.batch_size):
             batch = missing[start : start + self.batch_size]
             vectors = self._embed_batch(batch)
             for text, vector in zip(batch, vectors, strict=True):
                 self._embed_cache[text] = vector
+            if self._disk_cache is not None:
+                self._disk_cache.put_embeddings(
+                    [(self._embed_key(text), vector) for text, vector in zip(batch, vectors, strict=True)]
+                )
             if self._progress and len(missing) > self.batch_size:
                 done = min(start + len(batch), len(missing))
                 self._progress(f"embed {done}/{len(missing)}")
@@ -860,13 +939,19 @@ class LiveBackend(_BackendBase):
         if not pairs:
             return []
         keys = [
-            _rerank_key(query, str(pair)[: self.rerank_max_chars])
+            _rerank_key(self._reranker_model, query, str(pair)[: self.rerank_max_chars])
             for pair in pairs
         ]
         pending_docs: dict[bytes, str] = {}
         for key, pair in zip(keys, pairs, strict=True):
-            if key not in self._rerank_cache and key not in pending_docs:
-                pending_docs[key] = str(pair)[: self.rerank_max_chars]
+            if key in self._rerank_cache or key in pending_docs:
+                continue
+            if self._disk_cache is not None:
+                cached = self._disk_cache.get_rerank(key)
+                if cached is not None:
+                    self._rerank_cache[key] = cached
+                    continue
+            pending_docs[key] = str(pair)[: self.rerank_max_chars]
         ordered_keys = sorted(pending_docs, key=lambda key: len(pending_docs[key]))
         for start in range(0, len(ordered_keys), self.batch_size):
             batch_keys = ordered_keys[start : start + self.batch_size]
@@ -886,6 +971,10 @@ class LiveBackend(_BackendBase):
                 ]
             for key, score in zip(batch_keys, batch_scores, strict=True):
                 self._rerank_cache[key] = score
+            if self._disk_cache is not None:
+                self._disk_cache.put_rerank(
+                    list(zip(batch_keys, batch_scores, strict=True))
+                )
             self._rerank_calls += 1
             if self._progress and self._rerank_calls % 20 == 0:
                 self._progress(f"rerank requests {self._rerank_calls}")
@@ -1601,8 +1690,10 @@ def collect_pdf_paths(pdf_args: list[str], pdf_dir: str | None) -> list[Path]:
     return deduped
 
 
-def _rerank_key(query: str, document: str) -> bytes:
+def _rerank_key(model: str, query: str, document: str) -> bytes:
     digest = hashlib.blake2b(digest_size=16)
+    digest.update(model.encode("utf-8"))
+    digest.update(b"\x00")
     digest.update(query.encode("utf-8"))
     digest.update(b"\x00")
     digest.update(document.encode("utf-8"))
@@ -1629,6 +1720,7 @@ def run_bakeoff(
     live_config: dict[str, Any] | None = None,
     rerank_candidate_limit: int = 0,
     chunk_cache_path: Path | None = None,
+    live_cache_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Build every selected strategy, run the gold set and return the report."""
     import chunk_audit
@@ -1645,6 +1737,7 @@ def run_bakeoff(
         )
     live_embed_cache: dict[str, list[float]] = {}
     live_rerank_cache: dict[bytes, float] = {}
+    disk_cache = LiveDiskCache(live_cache_path) if live_cache_path else None
 
     if settings is None:
         from app.core.config import get_settings
@@ -1741,6 +1834,7 @@ def run_bakeoff(
                 rerank_max_chars=config.rerank_max_chars,
                 embed_cache=live_embed_cache,
                 rerank_cache=live_rerank_cache,
+                disk_cache=disk_cache,
                 progress=_prefixed_progress(strategy.id, progress),
             )
             backend_info = {
@@ -1776,6 +1870,8 @@ def run_bakeoff(
         }
 
     decision = select_winner(results)
+    if disk_cache is not None:
+        disk_cache.close()
     return {
         "generated_at": started.isoformat(),
         "phase": "C4",
@@ -2129,6 +2225,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="JSON file to reuse/store chunk variants across runs",
     )
     parser.add_argument(
+        "--live-cache",
+        default="",
+        help="SQLite file to cache live embeddings and rerank scores across runs",
+    )
+    parser.add_argument(
         "--validate-gold",
         action="store_true",
         help="validate the gold schema (and unit coverage when PDFs are given)",
@@ -2232,6 +2333,7 @@ def main(argv: list[str] | None = None) -> int:
             live_config=live_config,
             rerank_candidate_limit=args.rerank_candidate_limit,
             chunk_cache_path=Path(args.chunk_cache) if args.chunk_cache else None,
+            live_cache_path=args.live_cache or None,
         )
         result["gold"]["path"] = str(gold_path)
 
