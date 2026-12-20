@@ -261,3 +261,124 @@ variant yet; do not run any migration.** Before changing the chunker:
    risk register regardless of the chunker decision.
 
 No apply-migration was run; no database was modified.
+
+### Live re-confirmation (2026-12-20, real inference server)
+
+Run: 2026-12-20T16:58:42Z, `scripts/chunk_bakeoff.py --backend live` on the
+same 6 PDFs and the same 114-question gold set, with the real inference
+server (`pritamdeka/S-PubMedBert-MS-MARCO` embeddings, dim 768, 350-token
+limit; `BAAI/bge-reranker-large` cross-encoder, CUDA; all 7 strategies
+uncapped: `rerank_candidate_limit=0`, 80 vector + 80 BM25 candidates per
+query, identical settings to the offline run). Every embedding and rerank
+score was computed by the live server; `docs/chunking/bakeoff_results_live.json`
+and `bakeoff_results_live.md` hold the full data and the compare output
+against the offline run. No migration was applied and no database was
+modified.
+
+#### Winner under the same pre-registered rule
+
+**S2 (`structure_v3`, header not in vector, target 220) — adopt.** It is
+the only eligible strategy with the highest recall@5 after rerank, and it
+satisfies all three adoption criteria: recall@5 88.5% ≥ S0's 85.6%,
+truncation 0%, average answerable context tokens 1,760 vs S0's 3,588
+(−51.0%). S3, S4, S5a and S5b also qualify on the three criteria but have
+lower recall@5 (86.5%, 86.5%, 85.6%, 85.6%). S1 fails truncation (47.6%)
+and context tokens (3,593).
+
+| Strategy | Recall@5 pre | Recall@5 post | Recall@10 post | MRR | Answer in context | Avg context tokens (ans) | Units (emb / total) | Truncation | Review units | OOC false top-5 | Qualifies |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| S0 | 71.2% | 85.6% | 88.5% | 0.694 | 92.3% | 3,588 | 1,411 / 1,411 | 45.4% | 436 (30.9%) | 0 | — (baseline) |
+| S1 | 73.1% | 85.6% | 88.5% | 0.694 | 92.3% | 3,593 | 1,411 / 1,411 | 47.6% | 436 (30.9%) | 0 | no (truncation; ctx not lower) |
+| **S2** | **79.8%** | **88.5%** | **90.4%** | **0.755** | 90.4% | **1,760** | 2,973 / 4,203 | **0%** | 648 (21.8%) | 0 | **yes — winner** |
+| S3 | 81.7% | 86.5% | 89.4% | 0.737 | 91.3% | 1,749 | 2,998 / 4,228 | 0% | 655 (21.9%) | 0 | yes (lower recall@5) |
+| S4 | 81.7% | 86.5% | 89.4% | 0.737 | 91.3% | 2,141 | 2,998 / 4,228 | 0% | 655 (21.9%) | 0 | yes (lower recall@5) |
+| S5a | 82.7% | 85.6% | 89.4% | 0.754 | 90.4% | 1,791 | 2,870 / 4,100 | 0% | 651 (22.7%) | 0 | yes (lower recall@5) |
+| S5b | 81.7% | 85.6% | 89.4% | 0.754 | 90.4% | 1,849 | 2,810 / 4,040 | 0% | 651 (23.2%) | 0 | yes (lower recall@5) |
+
+Gold-unit coverage was 100% for every strategy. Compare mode against the
+offline run flags the offline→live shifts as regressions on S0/S1
+(recall@10 post 94.2% → 88.5%) and S5b (recall@10 post 90.4% → 89.4%),
+and reports S2–S5a as `ok`; the winner changes from S0 (offline proxy) to
+S2 (live), confirming that the offline rerank proxy was the reason v3 lost
+recall@5 in the first pass.
+
+#### Evidence behind the live decision
+
+1. **Recall@5 after rerank reverses the offline result.** With the real
+   bge-reranker, S2, S3 and S4 beat S0 (85.6%) on recall@5 post-rerank,
+   while S5a and S5b tie it at 85.6% and S1 also ties at 85.6%. S2 is
+   highest at 88.5% (92/104
+   questions). S2 gains 6 questions over S0 (VAP-01, VAP-03, VAP-06,
+   VAP-07, VAP-08, SPAN-09) and loses 3 (SSC-17, ARDS-05, SPAN-11);
+   S2→S3 loses VAP-02 and VAP-12 (S3 86.5%); S2→S5a/S5b loses VAP-02,
+   VAP-12 and AKI-27 (85.6%).
+2. **Truncation is eliminated.** S0 still truncates 641 / 1,411 units
+   (45.4%; max 802 tokens, mean 322) at the 350-token PubMedBERT limit;
+   S1 truncates 672 (47.6%). All structure_v3 variants truncate 0 units
+   (S2 max 340, mean 167.4; S3/S4 max 342, mean 191.9).
+3. **Context is halved.** Average answerable context tokens drop from
+   3,588 (S0) to 1,760 (S2), with the same `TOP_K=12`, `SECTION_CAP=3`,
+   `MMR_LAMBDA=0.7` and `MIN_RERANK=0.30` settings, because v3 units are
+   smaller (mean 167 embedding tokens vs 322).
+4. **Structured header in the vector hurts with the real reranker.** S3
+   (structured header in vector) is 2 questions behind S2 (86.5% vs 88.5%)
+   on the same chunker and target; the header text adds no post-rerank
+   value and context tokens are effectively identical (S3 1,749 vs S2
+   1,760; MRR 0.737 vs 0.755). S2 (header not in vector) is the adopted
+   variant.
+5. **Parent expansion (S4) still does not pay for itself.** With fresh
+   chunking (parents present) S4 expands 188 parents, skips 817 of 1,005
+   parent candidates for the 800-token budget (81.3%), expands 93/114
+   questions, and adds 552 parent tokens per question on average (677 when
+   expanded). It changes no ranking (recall@5 86.5%, same as S3) and
+   produces **zero** additional answer-in-context questions (91.3% for
+   both S3 and S4), while costing +392 context tokens (1,749 → 2,141).
+   Do not enable parent expansion with whole-parent allocation; the
+   sentence-boundary trim fallback remains the precondition for
+   revisiting it.
+6. **Out-of-corpus gate is validated with the real reranker.** All 10
+   out-of-corpus questions have zero top-5 and zero top-1 false retrieves
+   for every strategy (scores >= `MIN_RERANK=0.30`). Max OOC top-1 score:
+   S2 0.049 (OOC-10), S0 0.038, S3/S4/S5a/S5b 0.253 (OOC-06) — all below
+   0.30, but the S3 family sits much closer to the gate threshold (margin
+   0.047) than S2 (margin 0.251). S2 is the safer choice for the semantic
+   gate.
+7. **Breakdown by tag (after rerank, live).** Table n=26: recall@5 61.5%
+   (S2) vs 65.4% (S0), answer-in-context 69.2% vs 73.1%. Numeric n=24:
+   recall@5 83.3% for both, answer-in-context 87.5% vs 91.7%. Spans-pages
+   n=13: recall@5 84.6% for both, answer-in-context 84.6% vs 92.3%. S2's
+   overall gain comes from VAP/antimicrobial questions; table and
+   spans-pages answer-in-context are slightly lower than S0, so table
+   questions remain the main weakness (see Risk register).
+8. **Review burden.** S2 flags 648 / 2,973 embeddable units (21.8%: 157
+   `table`, 174 `figureAdjacent`, 333 `gradeMissing`, 10 `headingOnly`,
+   0 `overLimit`). S0 flags 436 / 1,411 (30.9%: 132 `table`, 310
+   `overLimit`). Absolute review count rises with the ~2.1× unit count,
+   but the share falls and no unit exceeds the token limit.
+9. **Caveats.** (a) S2's answer-in-context is 90.4% vs S0's 92.3% (−2
+   questions: SSC-17, ARDS-05, SPAN-11; +1: VAP-06); the adoption rule
+   does not include answer-in-context, but these three questions should be
+   reviewed in the C5 review queue. (b) Latency in the live result file
+   is cache-hit local retrieval latency (7–11 ms mean) because embeddings
+   and rerank scores were served from the resume cache on the final pass;
+   the earlier cold pass measured ~4.7–16.3 s per question through the
+   Colab tunnel (dominated by remote reranking of ~60–300 docs per query),
+   so latency is not comparable across strategies here and is not part of
+   the decision rule. (c) The first live pass used a temporary chunk cache
+   that omitted `parentId` (only `parentKey`), which made S4 report 0
+   expanded parents; fresh chunking differed only in `parent_id` and all
+   embeddings/rerank scores were cache hits, so the reported run re-chunked
+   fresh for every strategy. (d) `reviewer` is still empty on all gold
+   questions; the gold set and metric definitions were not changed.
+
+#### Decision and next step
+
+Per the pre-registered rule, with live evidence: **adopt S2
+(`structure_v3`, `EMBEDDING_INCLUDE_HEADER=false`, target 220 tokens,
+parent expansion off)** for new and migrated documents, superseding the
+offline-proxy "keep S0" outcome. No migration was applied in Phase C4.
+Next: Phase C5 — build the risk-ranked review queue, carry-over and diff
+tooling, and `scripts/migrate_chunker.py --from 2 --to 3` with dry-run
+default (do not run `--apply`). Keep the S0 truncation issue (45.4% of
+units over 350 tokens) and table-question recall/answer-in-context in the
+risk register for Phase C5 review.
