@@ -117,8 +117,9 @@ def build_retrieval_filter(
         "guidelineStatus": status,
     }
     if _resolved_non_evidence_policy(non_evidence_policy) != "include":
-        # $ne also matches legacy chunks that predate the evidenceEligible field.
-        query["evidenceEligible"] = {"$ne": False}
+        # Explicit boolean: legacy chunks are backfilled to true before this
+        # filter is enabled, so we never rely on $ne matching missing fields.
+        query["evidenceEligible"] = True
     types = [str(value) for value in (unit_types or []) if str(value)]
     if types:
         query["unitType"] = types[0] if len(types) == 1 else {"$in": types}
@@ -363,6 +364,10 @@ class AtlasRetriever:
             filters.append(
                 {"equals": {"path": "sectionPath", "value": self.section_path}}
             )
+        if self._non_evidence_policy() != "include":
+            filters.append(
+                {"equals": {"path": "evidenceEligible", "value": True}}
+            )
         return filters
 
     async def _active_versions(
@@ -500,10 +505,6 @@ class AtlasRetriever:
             "must": [{"text": {"query": query, "path": paths}}],
             "filter": filters,
         }
-        if self._non_evidence_policy() != "include":
-            compound["mustNot"] = [
-                {"equals": {"path": "evidenceEligible", "value": False}}
-            ]
         stage = {
             "$search": {
                 "index": settings.text_index_name,

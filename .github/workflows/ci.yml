@@ -103,6 +103,8 @@ jobs:
           curl -sf http://127.0.0.1:8000/health
       - name: Live end-to-end test
         run: python scripts/live_test.py --base-url http://127.0.0.1:8000/api/v1
+      - name: Atlas evidence-eligibility integration test
+        run: python scripts/atlas_evidence_integration.py
       - name: Dump service logs on failure
         if: failure()
         run: |

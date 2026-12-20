@@ -30,6 +30,8 @@ VECTOR_FILTER_PATHS: list[str] = [
     "unitType",
     "parentId",
     "sectionPath",
+    # Task 3: non-evidence policy filter (explicit boolean, backfilled on legacy chunks).
+    "evidenceEligible",
 ]
 
 VECTOR_FIELDS: list[dict[str, Any]] = [
@@ -49,11 +51,17 @@ TEXT_FIELDS: list[str] = [
     "unitType",
     "parentId",
     "semantic",
+    # Task 3: boolean filter field; not a text-query path.
+    "evidenceEligible",
 ]
+
+TEXT_FIELD_TYPES: dict[str, str] = {"evidenceEligible": "boolean"}
 
 TEXT_MAPPINGS = {
     "dynamic": False,
-    "fields": {name: {"type": "string"} for name in TEXT_FIELDS},
+    "fields": {
+        name: {"type": TEXT_FIELD_TYPES.get(name, "string")} for name in TEXT_FIELDS
+    },
 }
 
 

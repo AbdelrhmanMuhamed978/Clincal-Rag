@@ -354,7 +354,7 @@ def test_retrievable_and_filter_respect_non_evidence_policy() -> None:
     for policy in ("exclude", "index_but_filter"):
         assert build_retrieval_filter(
             "ws-1", False, non_evidence_policy=policy
-        )["evidenceEligible"] == {"$ne": False}
+        )["evidenceEligible"] is True
 
 
 class _FakeCursor:
@@ -490,7 +490,7 @@ def test_toc_unit_cannot_be_returned_as_evidence(monkeypatch: Any) -> None:
     assert {"id": "toc-1", "reason": "non_evidence"} in dropped
     assert result["trace"]["config"]["non_evidence_policy"] == "exclude"
     stage = db.chunks.aggregate_calls[0][0]["$vectorSearch"]
-    assert stage["filter"]["evidenceEligible"] == {"$ne": False}
+    assert stage["filter"]["evidenceEligible"] is True
     projected = db.chunks.aggregate_calls[0][1]["$project"]
     assert projected["evidenceEligible"] == 1
     assert projected["nonEvidenceType"] == 1
@@ -514,7 +514,7 @@ def test_include_policy_returns_non_evidence_units(monkeypatch: Any) -> None:
     assert "evidenceEligible" not in stage["filter"]
 
 
-def test_text_search_excludes_non_evidence_with_must_not(monkeypatch: Any) -> None:
+def test_text_search_requires_evidence_eligible_filter(monkeypatch: Any) -> None:
     db = _FakeDb(_retrieval_rows())
     monkeypatch.setattr(
         analysis,
@@ -533,9 +533,10 @@ def test_text_search_excludes_non_evidence_with_must_not(monkeypatch: Any) -> No
     )
     asyncio.run(retriever._text_search("anticoagulation"))
     compound = db.chunks.aggregate_calls[-1][0]["$search"]["compound"]
-    assert compound["mustNot"] == [
-        {"equals": {"path": "evidenceEligible", "value": False}}
+    assert {"equals": {"path": "evidenceEligible", "value": True}} in compound[
+        "filter"
     ]
+    assert "mustNot" not in compound
     monkeypatch.setattr(
         analysis,
         "get_settings",
@@ -545,7 +546,10 @@ def test_text_search_excludes_non_evidence_with_must_not(monkeypatch: Any) -> No
     )
     asyncio.run(retriever._text_search("anticoagulation"))
     compound = db.chunks.aggregate_calls[-1][0]["$search"]["compound"]
-    assert "mustNot" not in compound
+    assert not any(
+        clause.get("equals", {}).get("path") == "evidenceEligible"
+        for clause in compound["filter"]
+    )
 
 
 # ---------------------------------------------------------------------------
