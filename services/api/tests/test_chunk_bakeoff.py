@@ -1,0 +1,1007 @@
+"""Synthetic tests for scripts/chunk_bakeoff.py (Phase C4)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.rag import chunker
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "chunk_bakeoff.py"
+AUDIT_SCRIPT = ROOT / "scripts" / "chunk_audit.py"
+GOLD_FILE = ROOT / "docs" / "chunking" / "bakeoff_gold.json"
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+bo = _load_module("chunk_bakeoff", SCRIPT)
+if "chunk_audit" not in sys.modules:
+    _load_module("chunk_audit", AUDIT_SCRIPT)
+
+
+class FakeCounter:
+    """Whitespace token counter with the attributes the bake-off uses."""
+
+    def __init__(self, max_seq_length: int = 350) -> None:
+        self.name = "fake-tokenizer"
+        self.max_seq_length = max_seq_length
+
+    def count(self, text: str) -> int:
+        return len(str(text or "").split())
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "maxSeqLength": self.max_seq_length,
+            "estimated": True,
+        }
+
+
+def _hash12(text: str) -> str:
+    return chunker.content_hash(chunker.normalize(text))[:12]
+
+
+def _chunk(
+    text: str,
+    *,
+    page: int = 1,
+    page_start: int | None = None,
+    page_end: int | None = None,
+    section: str = "Section 1",
+    section_path: list[str] | None = None,
+    unit_type: str = "child",
+    table: bool = False,
+    flags: dict[str, Any] | None = None,
+    context_header: str = "",
+    parent_id: str | None = None,
+    parent_key: str | None = None,
+    recommendation: Any = None,
+    grade: str = "",
+) -> dict[str, Any]:
+    chunk: dict[str, Any] = {
+        "text": text,
+        "page": page,
+        "pageStart": page_start if page_start is not None else page,
+        "pageEnd": page_end if page_end is not None else page,
+        "section": section,
+        "sectionPath": section_path or [section],
+        "unitType": unit_type,
+        "table": table,
+        "flags": flags or {},
+        "contextHeader": context_header,
+        "contentHash": chunker.content_hash(text),
+        "parentId": parent_id,
+        "parentKey": parent_key,
+        "recommendation": recommendation,
+        "grade": grade,
+    }
+    return chunk
+
+
+def _doc(document_id: str, chunks: list[dict[str, Any]], title: str = "Doc") -> dict[str, Any]:
+    return {"documentId": document_id, "title": title, "chunks": chunks}
+
+
+def _gold_question(
+    qid: str,
+    question: str,
+    *,
+    expected: list[dict[str, Any]] | None = None,
+    answerable: bool = True,
+    needs_table: bool = False,
+    numeric: bool = False,
+    spans_pages: bool = False,
+) -> dict[str, Any]:
+    return {
+        "id": qid,
+        "topic": "test",
+        "question": question,
+        "answerable": answerable,
+        "needsTable": needs_table,
+        "numeric": numeric,
+        "spansPages": spans_pages,
+        "expected": expected or [],
+        "reviewer": "",
+    }
+
+
+def _gold(questions: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "documents": [{"documentId": "doc-a.pdf", "topic": "test", "pages": 5}],
+        "questions": questions,
+    }
+
+
+def _expected(text: str, *, document_id: str = "doc-a.pdf", page: int = 1) -> dict[str, Any]:
+    return {
+        "documentId": document_id,
+        "page": page,
+        "textHash": _hash12(text),
+        "text": chunker.normalize(text),
+    }
+
+
+def _metrics(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "recall_at_5_before_rerank": 0.5,
+        "recall_at_10_before_rerank": 0.6,
+        "recall_at_5_after_rerank": 0.6,
+        "recall_at_10_after_rerank": 0.7,
+        "mrr": 0.5,
+        "answer_in_context_pct": 60.0,
+        "avg_context_tokens_answerable": 480.0,
+        "avg_context_tokens_out_of_corpus": 540.0,
+        "avg_context_tokens_all": 500.0,
+        "latency_ms_mean": 2.5,
+        "latency_ms_p50": 2.0,
+        "latency_ms_p95": 5.0,
+        "truncation_rate_pct": 0.0,
+        "out_of_corpus_false_retrieve_top5": 1,
+        "out_of_corpus_false_retrieve_top1": 0,
+        "units_embeddable": 100,
+        "units_total": 120,
+        "units_needing_review": 10,
+        "units_needing_review_pct": 10.0,
+        "merged_units": 0,
+        "review_by_reason": {"table": 4, "gradeMissing": 6},
+        "by_tag": {
+            "table": {"n": 2, "recall_at_5_after_rerank": 0.5, "answer_in_context_pct": 50.0},
+            "numeric": {"n": 2, "recall_at_5_after_rerank": 0.5, "answer_in_context_pct": 50.0},
+            "spans_pages": {"n": 2, "recall_at_5_after_rerank": 0.5, "answer_in_context_pct": 50.0},
+        },
+        "gold_match_coverage_pct": 100.0,
+        "parent_expansion": {
+            "enabled": False,
+            "budget_tokens": 800,
+            "expanded": 0,
+            "skipped_missing": 0,
+            "skipped_budget": 0,
+            "skipped_same_text": 0,
+            "avg_parent_tokens_per_question": 0.0,
+            "avg_parent_tokens_when_expanded": 0.0,
+            "skipped_budget_pct_of_parent_candidates": 0.0,
+        },
+    }
+    base.update(overrides)
+    return base
+
+
+def _entry(metrics: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": "S0",
+        "label": "synthetic",
+        "chunker": "page_bounded_v2",
+        "target_tokens": 220,
+        "header_content": "basic",
+        "include_header": False,
+        "parent_expansion": False,
+        "metrics": metrics,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Strategy table and gold validation
+# ---------------------------------------------------------------------------
+
+
+def test_strategy_definitions_match_decision_table():
+    ids = [strategy.id for strategy in bo.STRATEGIES]
+    assert ids == ["S0", "S1", "S2", "S3", "S4", "S5a", "S5b"]
+    by_id = bo.STRATEGY_BY_ID
+    assert by_id["S0"].chunker == "page_bounded_v2"
+    assert by_id["S0"].include_header is False
+    assert by_id["S1"].chunker == "page_bounded_v2"
+    assert by_id["S1"].include_header is True
+    assert by_id["S2"].chunker == "structure_v3"
+    assert by_id["S2"].include_header is False
+    assert by_id["S2"].header_content == "basic"
+    assert by_id["S3"].header_content == "structured"
+    assert by_id["S3"].include_header is True
+    assert by_id["S3"].parent_expansion is False
+    assert by_id["S4"].parent_expansion is True
+    assert by_id["S5a"].target_tokens == 150
+    assert by_id["S5b"].target_tokens == 300
+    # S3/S4/S5 share the structured header; only target tokens/parent differ.
+    for sid in ("S3", "S4", "S5a", "S5b"):
+        assert by_id[sid].header_content == "structured"
+        assert by_id[sid].include_header is True
+
+
+def _valid_gold_questions() -> list[dict[str, Any]]:
+    questions: list[dict[str, Any]] = []
+    for index in range(60):
+        text = f"Recommendation {index} alpha beta gamma threshold {index} mg."
+        expected = [_expected(text, page=1)]
+        if index < 10:
+            continued = f"Recommendation {index} continued on page two delta epsilon."
+            expected.append(_expected(continued, page=2))
+        questions.append(
+            _gold_question(
+                f"Q{index:02d}",
+                f"What is recommendation {index}?",
+                expected=expected,
+                needs_table=index < 15,
+                numeric=index < 10,
+                spans_pages=index < 10,
+            )
+        )
+    for index in range(10):
+        questions.append(
+            _gold_question(f"OOC{index:02d}", f"Out of corpus {index}?", answerable=False)
+        )
+    return questions
+
+
+def test_validate_gold_accepts_minimum_counts():
+    gold = _gold(_valid_gold_questions())
+    report = bo.validate_gold(gold)
+    assert report["ok"] is True
+    assert report["errors"] == []
+    assert report["counts"]["answerable"] == 60
+    assert report["counts"]["out_of_corpus"] == 10
+    assert report["counts"]["needs_table"] == 15
+    assert report["counts"]["numeric"] == 10
+    assert report["counts"]["spans_pages"] == 10
+    assert report["counts"]["reviewer_signed"] == 0
+
+
+def test_validate_gold_flags_bad_hash_reviewer_and_counts():
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "Question?",
+                expected=[
+                    {
+                        "documentId": "doc-a.pdf",
+                        "page": 1,
+                        "textHash": "deadbeef0000",
+                        "text": "Some verbatim text.",
+                    }
+                ],
+            )
+        ]
+    )
+    gold["questions"][0]["reviewer"] = "Dr Signed"
+    report = bo.validate_gold(gold)
+    assert report["ok"] is False
+    joined = "\n".join(report["errors"])
+    assert "textHash" in joined
+    assert "reviewer must stay empty" in joined
+    assert "at least 60 answerable" in joined
+    assert "at least 10 out_of_corpus" in joined
+
+
+def test_validate_gold_requires_spanning_questions_on_two_pages():
+    text_a = "Alpha recommendation on page one."
+    text_b = "Beta recommendation on page two."
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "Spans?",
+                expected=[_expected(text_a, page=1), _expected(text_b, page=2)],
+                spans_pages=True,
+            )
+        ]
+    )
+    report = bo.validate_gold(gold)
+    assert not any("spansPages" in error for error in report["errors"])
+    gold["questions"][0]["expected"] = [_expected(text_a, page=1)]
+    report = bo.validate_gold(gold)
+    assert any("spansPages" in error for error in report["errors"])
+
+
+def test_repository_gold_set_meets_requirements():
+    gold = bo.load_gold(GOLD_FILE)
+    report = bo.validate_gold(gold)
+    assert report["ok"] is True, report["errors"]
+    counts = report["counts"]
+    assert counts["answerable"] >= 60
+    assert counts["out_of_corpus"] >= 10
+    assert counts["needs_table"] >= 15
+    assert counts["numeric"] >= 10
+    assert counts["spans_pages"] >= 10
+    assert counts["reviewer_signed"] == 0
+    topics = {str(question.get("topic")) for question in gold["questions"]}
+    # Sepsis, AKI, VTE/PE, ARDS and antimicrobials must all be represented.
+    for topic in ("sepsis", "aki", "vte", "ards", "antimicrobials"):
+        assert topic in topics
+    for question in gold["questions"]:
+        assert str(question.get("question") or "").strip()
+        assert question.get("reviewer") == ""
+        for expected in question.get("expected") or []:
+            assert len(str(expected["textHash"])) == 12
+            int(expected["textHash"], 16)
+            assert expected["page"] >= 1
+            assert expected["text"] == chunker.normalize(expected["text"])
+
+
+# ---------------------------------------------------------------------------
+# Matching rule and offline backend
+# ---------------------------------------------------------------------------
+
+
+def test_expected_matches_unit_document_page_snippet_and_hash():
+    text = "We recommend crystalloids rather than colloids (1B)."
+    unit = bo._unit_from_chunk(
+        "doc-a.pdf",
+        "Doc",
+        _chunk(text, page=4, page_start=4, page_end=5, section="3.1"),
+        index=0,
+        strategy=bo.STRATEGY_BY_ID["S2"],
+        counter=FakeCounter(),
+        max_tokens=500,
+    )
+    expected = _expected(text, page=5)
+    assert bo.expected_matches_unit(expected, unit) is True
+    # Wrong document.
+    assert bo.expected_matches_unit(_expected(text, document_id="other.pdf", page=4), unit) is False
+    # Page outside the unit's range.
+    assert bo.expected_matches_unit(_expected(text, page=3), unit) is False
+    # Same page but unrelated snippet and wrong hash.
+    wrong = {"documentId": "doc-a.pdf", "page": 4, "textHash": "000000000000", "text": "absent text"}
+    assert bo.expected_matches_unit(wrong, unit) is False
+    # Exact normalized unit equality via hash prefix only.
+    hash_only = {"documentId": "doc-a.pdf", "page": 4, "textHash": _hash12(text), "text": ""}
+    assert bo.expected_matches_unit(hash_only, unit) is True
+
+
+def test_offline_backend_is_deterministic_and_bounded():
+    units_docs = [
+        _doc(
+            "doc-a.pdf",
+            [
+                _chunk("vancomycin dosing for MRSA pneumonia 15 mg/kg", section="Dosing"),
+                _chunk("unrelated text about weather and traffic", section="Other"),
+            ],
+        )
+    ]
+    index = bo.build_strategy_index(
+        units_docs, bo.STRATEGY_BY_ID["S0"], FakeCounter(), max_tokens=500
+    )
+    backend = bo.OfflineBackend(index.units)
+    vector = backend.embed(["vancomycin dosing"])[0]
+    assert len(vector) == bo.EMBED_DIM
+    assert bo.cosine(vector, vector) == pytest.approx(1.0)
+    assert backend.embed(["vancomycin dosing"])[0] == vector
+    ranking = backend.text_search("vancomycin MRSA pneumonia", 10)
+    assert ranking[0] == 0
+    scores = backend.rerank(
+        "vancomycin dosing",
+        [unit.rerank_input for unit in index.units],
+    )
+    assert all(0.0 <= score <= 1.0 for score in scores)
+    assert scores[0] > scores[1]
+
+
+# ---------------------------------------------------------------------------
+# Retrieval mirror and metrics
+# ---------------------------------------------------------------------------
+
+
+def test_retrieve_query_context_layout_threshold_and_caps():
+    chunks = [
+        _chunk(
+            "We recommend norepinephrine as the first-line vasopressor in septic shock.",
+            section="Vasopressors",
+            context_header="Guideline · Vasopressors · p.1",
+        ),
+        _chunk(
+            "We recommend norepinephrine first-line vasopressor and add vasopressin when needed.",
+            section="Vasopressors",
+        ),
+        _chunk(
+            "Norepinephrine vasopressor dosing should be titrated to mean arterial pressure.",
+            section="Vasopressors",
+        ),
+        _chunk(
+            "Unrelated recommendation about antibiotic duration in cellulitis.",
+            section="Other",
+        ),
+    ]
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)],
+        bo.STRATEGY_BY_ID["S3"],
+        FakeCounter(),
+        max_tokens=500,
+    )
+    backend = bo.OfflineBackend(index.units)
+    config = bo.BakeoffConfig(
+        min_rerank=0.30,
+        top_k=3,
+        section_cap=1,
+        mmr_enabled=False,
+        candidate_limit=10,
+    )
+    result = bo.retrieve_query(
+        index,
+        backend,
+        "norepinephrine first-line vasopressor septic shock",
+        config,
+        FakeCounter(),
+    )
+    assert result["before_rerank"]
+    assert result["after_rerank"]
+    scores = [item["score"] for item in result["after_rerank"]]
+    assert scores == sorted(scores, reverse=True)
+    # section_cap=1 keeps at most one unit from the Vasopressors section.
+    sections = [
+        index.by_id[uid].section for uid in result["final_ids"]
+    ]
+    assert sections.count("Vasopressors") <= 1
+    assert result["final_ids"][0] == "doc-a.pdf#0"
+    assert result["context"].startswith(
+        "[S1] Guideline (FINAL) | Vasopressors | p.1\n"
+        "We recommend norepinephrine as the first-line vasopressor in septic shock.\n"
+    )
+    assert "CONTEXT ONLY" not in result["context"]
+    assert result["context_tokens"] > 0
+    assert result["latency_ms"] >= 0
+    assert result["parent_stats"]["enabled"] is False
+
+
+def test_retrieve_query_drops_units_below_min_rerank():
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", [_chunk("alpha beta gamma delta epsilon")])],
+        bo.STRATEGY_BY_ID["S0"],
+        FakeCounter(),
+        max_tokens=500,
+    )
+    backend = bo.OfflineBackend(index.units)
+    config = bo.BakeoffConfig(min_rerank=0.99, top_k=5, mmr_enabled=False)
+    result = bo.retrieve_query(index, backend, "zeta eta", config, FakeCounter())
+    assert result["final_ids"] == []
+    assert result["context"] == ""
+    assert result["after_rerank"]
+
+
+def test_evaluate_strategy_metrics_and_answer_in_context():
+    target_text = "For adults with septic shock we suggest at least 30 mL/kg crystalloid in the first 3 h."
+    missed_text = "We recommend a threshold of 65 mm Hg mean arterial pressure."
+    chunks = [
+        _chunk(target_text, section="Fluids"),
+        _chunk("Unrelated text about discharge planning and follow-up clinics.", section="Other"),
+    ]
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)],
+        bo.STRATEGY_BY_ID["S0"],
+        FakeCounter(),
+        max_tokens=500,
+    )
+    backend = bo.OfflineBackend(index.units)
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "How much crystalloid for septic shock in the first 3 hours?",
+                expected=[_expected(target_text)],
+                numeric=True,
+            ),
+            _gold_question(
+                "Q2",
+                "What mean arterial pressure threshold is recommended?",
+                expected=[_expected(missed_text)],
+                numeric=True,
+            ),
+            _gold_question("OOC1", "What is the target HbA1c for type 2 diabetes?", answerable=False),
+        ]
+    )
+    metrics = bo.evaluate_strategy(
+        index, gold, backend, bo.BakeoffConfig(), FakeCounter()
+    )
+    assert metrics["questions_total"] == 3
+    assert metrics["questions_answerable"] == 2
+    assert metrics["questions_out_of_corpus"] == 1
+    assert metrics["recall_at_5_after_rerank"] == pytest.approx(0.5)
+    assert metrics["mrr"] == pytest.approx(0.5)
+    assert metrics["answer_in_context_pct"] == pytest.approx(50.0)
+    assert metrics["gold_match_coverage_pct"] == pytest.approx(50.0)
+    rows = {row["id"]: row for row in metrics["questions"]}
+    assert rows["Q1"]["recall_at_5_after_rerank"] is True
+    assert rows["Q1"]["first_hit_rank"] == 1
+    assert rows["Q1"]["answer_in_context"] is True
+    assert rows["Q2"]["recall_at_5_after_rerank"] is False
+    assert rows["Q2"]["mrr"] == 0.0
+    assert rows["Q2"]["gold_in_index"] is False
+    assert rows["OOC1"]["answerable"] is False
+    assert metrics["by_tag"]["numeric"]["n"] == 2
+    assert metrics["units_embeddable"] == 2
+    assert metrics["units_total"] == 2
+    assert metrics["avg_context_tokens_all"] > 0
+
+
+def test_evaluate_strategy_counts_out_of_corpus_false_retrieves():
+    chunks = [
+        _chunk("Insulin infusion protocol for diabetic ketoacidosis with potassium replacement."),
+        _chunk("Crystalloid fluid resuscitation for septic shock."),
+    ]
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)],
+        bo.STRATEGY_BY_ID["S0"],
+        FakeCounter(),
+        max_tokens=500,
+    )
+    backend = bo.OfflineBackend(index.units)
+    gold = _gold(
+        [
+            _gold_question(
+                "OOC-match",
+                "insulin infusion diabetic ketoacidosis potassium",
+                answerable=False,
+            ),
+            _gold_question(
+                "OOC-miss",
+                "hyperbaric oxygen for decompression sickness",
+                answerable=False,
+            ),
+        ]
+    )
+    metrics = bo.evaluate_strategy(
+        index, gold, backend, bo.BakeoffConfig(), FakeCounter()
+    )
+    assert metrics["out_of_corpus_false_retrieve_top5"] == 1
+    assert metrics["out_of_corpus_false_retrieve_top1"] == 1
+    assert metrics["out_of_corpus_false_retrieve_top5_pct"] == pytest.approx(50.0)
+    rows = {row["id"]: row for row in metrics["questions"]}
+    assert rows["OOC-match"]["false_retrieve_top5"] is True
+    assert rows["OOC-miss"]["false_retrieve_top5"] is False
+
+
+def test_truncation_and_review_flags_from_units():
+    long_text = "word " * 30
+    chunks = [
+        _chunk(
+            "Table (page 1)\nDrug | Dose\nVancomycin | 15 mg/kg",
+            table=True,
+            unit_type="table",
+            flags={"figureAdjacent": True},
+        ),
+        _chunk("3.1 Fluid Management", flags={"headingUncertain": True, "gradeMissing": True}),
+        _chunk(long_text),
+        _chunk("normal short passage"),
+    ]
+    counter = FakeCounter(max_seq_length=20)
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)],
+        bo.STRATEGY_BY_ID["S3"],
+        counter,
+        max_tokens=10,
+    )
+    metrics = bo.index_metrics(index, counter, max_tokens=10)
+    assert metrics["units_embeddable"] == 4
+    assert metrics["embedding_truncated_units"] == 1
+    assert metrics["truncation_rate_pct"] == pytest.approx(25.0)
+    assert metrics["units_needing_review"] == 3
+    assert metrics["review_by_reason"]["table"] == 1
+    assert metrics["review_by_reason"]["figureAdjacent"] == 1
+    assert metrics["review_by_reason"]["headingUncertain"] == 1
+    assert metrics["review_by_reason"]["gradeMissing"] == 1
+    assert metrics["review_by_reason"]["overLimit"] >= 1
+    assert metrics["review_by_reason"]["headingOnly"] == 1
+    assert metrics["merged_units"] == 0
+
+
+def test_parent_expansion_budget_and_context_only_block():
+    parent_text = " ".join(f"parentword{index}" for index in range(60))
+    child_text = "We recommend a short child recommendation about fluids."
+    chunks = [
+        _chunk(parent_text, unit_type="parent", parent_key="p0", parent_id=None, section="Big section"),
+        _chunk(child_text, parent_id="p0", parent_key="p0", section="Big section"),
+    ]
+    s3 = bo.STRATEGY_BY_ID["S3"]
+    s4 = bo.STRATEGY_BY_ID["S4"]
+    counter = FakeCounter()
+
+    index_off = bo.build_strategy_index([_doc("doc-a.pdf", chunks)], s3, counter)
+    backend_off = bo.OfflineBackend(index_off.units)
+    result_off = bo.retrieve_query(
+        index_off, backend_off, "child recommendation fluids", bo.BakeoffConfig(), counter
+    )
+    assert "CONTEXT ONLY" not in result_off["context"]
+    assert result_off["parent_stats"]["enabled"] is False
+
+    index_on = bo.build_strategy_index([_doc("doc-a.pdf", chunks)], s4, counter)
+    backend_on = bo.OfflineBackend(index_on.units)
+    # Enough budget: parent is included as non-citable context.
+    big_budget = bo.BakeoffConfig(parent_budget_tokens=800)
+    result_on = bo.retrieve_query(
+        index_on, backend_on, "child recommendation fluids", big_budget, counter
+    )
+    assert result_on["parent_stats"]["enabled"] is True
+    assert result_on["parent_stats"]["expanded"] == 1
+    assert result_on["parent_stats"]["skipped_budget"] == 0
+    assert "[CONTEXT ONLY — S1 surrounding section, not citable evidence]" in result_on["context"]
+    assert parent_text in result_on["context"]
+    assert result_on["context_tokens"] > result_off["context_tokens"]
+    # Tiny budget: parent does not fit, counted as a budget skip.
+    small_budget = bo.BakeoffConfig(parent_budget_tokens=5)
+    result_small = bo.retrieve_query(
+        index_on, backend_on, "child recommendation fluids", small_budget, counter
+    )
+    assert result_small["parent_stats"]["expanded"] == 0
+    assert result_small["parent_stats"]["skipped_budget"] == 1
+    assert "CONTEXT ONLY" not in result_small["context"]
+
+
+def test_parent_expansion_counts_missing_parent():
+    chunks = [
+        _chunk(
+            "We recommend a child recommendation whose parent is absent.",
+            parent_id="p9",
+            parent_key="p9",
+        )
+    ]
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)], bo.STRATEGY_BY_ID["S4"], FakeCounter()
+    )
+    backend = bo.OfflineBackend(index.units)
+    result = bo.retrieve_query(
+        index, backend, "child recommendation parent absent", bo.BakeoffConfig(), FakeCounter()
+    )
+    assert result["parent_stats"]["skipped_missing"] == 1
+    assert result["parent_stats"]["expanded"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Decision rule and compare mode
+# ---------------------------------------------------------------------------
+
+
+def test_select_winner_requires_all_three_criteria():
+    strategies = {
+        "S0": _entry(_metrics(recall_at_5_after_rerank=0.60, avg_context_tokens_all=600.0)),
+        "S1": _entry(_metrics(recall_at_5_after_rerank=0.60, avg_context_tokens_all=550.0)),
+        "S2": _entry(_metrics(recall_at_5_after_rerank=0.65, avg_context_tokens_all=600.0)),
+        "S3": _entry(
+            _metrics(
+                recall_at_5_after_rerank=0.70,
+                avg_context_tokens_all=500.0,
+                truncation_rate_pct=1.5,
+            )
+        ),
+        "S4": _entry(_metrics(recall_at_5_after_rerank=0.72, avg_context_tokens_all=520.0)),
+    }
+    decision = bo.select_winner(strategies)
+    assert decision["winner"] == "S4"
+    assert decision["eligible"] == ["S4", "S1"]
+    assert decision["eligibility"]["S2"]["qualifies"] is False
+    assert any("context tokens" in reason for reason in decision["eligibility"]["S2"]["reasons"])
+    assert any("truncation" in reason for reason in decision["eligibility"]["S3"]["reasons"])
+    assert decision["eligibility"]["S0"]["qualifies"] is False
+
+
+def test_select_winner_keeps_s0_when_none_qualify():
+    strategies = {
+        "S0": _entry(_metrics(recall_at_5_after_rerank=0.60, avg_context_tokens_all=600.0)),
+        "S3": _entry(_metrics(recall_at_5_after_rerank=0.55, avg_context_tokens_all=500.0)),
+        "S4": _entry(_metrics(recall_at_5_after_rerank=0.65, avg_context_tokens_all=700.0)),
+    }
+    decision = bo.select_winner(strategies)
+    assert decision["winner"] == "S0"
+    assert decision["eligible"] == []
+    assert "keep S0" in decision["rule"]
+
+
+def test_select_winner_tie_breaks_on_lower_context_tokens():
+    strategies = {
+        "S0": _entry(_metrics(recall_at_5_after_rerank=0.60, avg_context_tokens_all=600.0)),
+        "S3": _entry(_metrics(recall_at_5_after_rerank=0.70, avg_context_tokens_all=500.0)),
+        "S5a": _entry(_metrics(recall_at_5_after_rerank=0.70, avg_context_tokens_all=400.0)),
+    }
+    decision = bo.select_winner(strategies)
+    assert decision["eligible"] == ["S5a", "S3"]
+    assert decision["winner"] == "S5a"
+
+
+def test_baseline_and_previous_regression_flags():
+    baseline = _metrics(
+        recall_at_5_after_rerank=0.60,
+        avg_context_tokens_all=600.0,
+        truncation_rate_pct=0.0,
+        out_of_corpus_false_retrieve_top5=1,
+    )
+    worse = _metrics(
+        recall_at_5_after_rerank=0.55,
+        avg_context_tokens_all=650.0,
+        truncation_rate_pct=2.0,
+        out_of_corpus_false_retrieve_top5=3,
+    )
+    flags = bo.baseline_regressions(worse, baseline)
+    assert set(flags) == {
+        "recall_at_5_after_rerank_lower_than_S0",
+        "embedding_truncation_above_0",
+        "avg_context_tokens_higher_than_S0",
+        "out_of_corpus_false_retrieves_higher_than_S0",
+    }
+    better = _metrics(
+        recall_at_5_after_rerank=0.70,
+        avg_context_tokens_all=500.0,
+        truncation_rate_pct=0.0,
+        out_of_corpus_false_retrieve_top5=0,
+    )
+    assert bo.baseline_regressions(better, baseline) == []
+
+    prev_flags = bo.previous_regressions(
+        _metrics(
+            recall_at_5_after_rerank=0.5,
+            recall_at_10_after_rerank=0.6,
+            mrr=0.4,
+            answer_in_context_pct=50.0,
+            truncation_rate_pct=1.0,
+            avg_context_tokens_all=700.0,
+            out_of_corpus_false_retrieve_top5=4,
+            units_needing_review=20,
+        ),
+        _metrics(
+            recall_at_5_after_rerank=0.6,
+            recall_at_10_after_rerank=0.7,
+            mrr=0.5,
+            answer_in_context_pct=60.0,
+            truncation_rate_pct=0.0,
+            avg_context_tokens_all=600.0,
+            out_of_corpus_false_retrieve_top5=1,
+            units_needing_review=10,
+        ),
+    )
+    assert "recall_at_5_after_rerank_lower" in prev_flags
+    assert "avg_context_tokens_higher" in prev_flags
+    assert "units_needing_review_higher" in prev_flags
+
+
+def test_compare_runs_flags_regressions_and_winner_change():
+    previous = {
+        "generated_at": "2026-12-19T00:00:00+00:00",
+        "decision": {"winner": "S4"},
+        "strategies": {
+            "S0": _entry(_metrics(recall_at_5_after_rerank=0.60, avg_context_tokens_all=600.0)),
+            "S4": _entry(_metrics(recall_at_5_after_rerank=0.75, avg_context_tokens_all=500.0)),
+        },
+    }
+    current = {
+        "generated_at": "2026-12-20T00:00:00+00:00",
+        "decision": {"winner": "S3"},
+        "strategies": {
+            "S0": _entry(_metrics(recall_at_5_after_rerank=0.60, avg_context_tokens_all=600.0)),
+            "S3": _entry(_metrics(recall_at_5_after_rerank=0.62, avg_context_tokens_all=580.0)),
+            "S4": _entry(
+                _metrics(
+                    recall_at_5_after_rerank=0.70,
+                    avg_context_tokens_all=650.0,
+                    truncation_rate_pct=1.0,
+                )
+            ),
+        },
+    }
+    comparison = bo.compare_runs(previous, current)
+    assert comparison["winner_changed"] is True
+    assert comparison["previous_winner"] == "S4"
+    assert comparison["current_winner"] == "S3"
+    assert comparison["strategies"]["S4"]["status"] == "regression"
+    assert "avg_context_tokens_higher_than_S0" in comparison["strategies"]["S4"]["regressions_vs_s0"]
+    assert "recall_at_5_after_rerank_lower" in comparison["strategies"]["S4"]["regressions_vs_previous"]
+    assert comparison["strategies"]["S3"]["status"] == "ok"
+    assert comparison["regression_count"] == 1
+
+
+# ---------------------------------------------------------------------------
+# End-to-end run with synthetic parsed documents, CLI and markdown
+# ---------------------------------------------------------------------------
+
+
+def _fake_run_setup(monkeypatch: pytest.MonkeyPatch):
+    """Monkeypatch chunk_audit parsing/chunking with synthetic documents."""
+    import chunk_audit
+
+    v2_chunks = [
+        _chunk(
+            "We suggest at least 30 mL/kg crystalloid for septic shock within 3 hours.",
+            page=2,
+            section="Fluids",
+            context_header="Doc · Fluids · p.2",
+        ),
+        _chunk("Unrelated page text about follow-up clinics.", page=3, section="Follow-up"),
+    ]
+    v3_chunks = [
+        _chunk(
+            "We suggest at least 30 mL/kg crystalloid for septic shock within 3 hours.",
+            page=2,
+            section="Fluids",
+            section_path=["Sepsis", "Fluids"],
+            unit_type="rec",
+            context_header="Doc · Sepsis > Fluids · Rec 1 · p.2",
+            parent_id="p0",
+            parent_key="p0",
+            recommendation="1",
+            grade="conditional",
+        ),
+        _chunk(
+            "Surrounding parent section about fluid resuscitation in septic shock.",
+            page=2,
+            section="Fluids",
+            unit_type="parent",
+            parent_key="p0",
+            parent_id=None,
+        ),
+        _chunk("Unrelated page text about follow-up clinics.", page=3, section="Follow-up", unit_type="child"),
+    ]
+
+    def fake_parse(path: Path):
+        return SimpleNamespace(name="doc-a.pdf", title="Doc", pages=[], page_count=3)
+
+    def fake_build(parsed, settings, *, plan=None, token_counter=None):
+        strategy = str((plan or {}).get("chunkerStrategy") or "page_bounded_v2")
+        chunks = v3_chunks if strategy == "structure_v3" else v2_chunks
+        return SimpleNamespace(
+            document_id="doc-a.pdf", name="doc-a.pdf", chunks=chunks, page_count=3
+        )
+
+    monkeypatch.setattr(chunk_audit, "parse_pdf_pages", fake_parse)
+    monkeypatch.setattr(chunk_audit, "build_document_from_pages", fake_build)
+
+
+def test_run_bakeoff_end_to_end_synthetic(monkeypatch: pytest.MonkeyPatch):
+    _fake_run_setup(monkeypatch)
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "How much crystalloid for septic shock within 3 hours?",
+                expected=[
+                    _expected(
+                        "We suggest at least 30 mL/kg crystalloid for septic shock within 3 hours.",
+                        page=2,
+                    )
+                ],
+                numeric=True,
+            ),
+            _gold_question("OOC1", "hyperbaric oxygen decompression sickness", answerable=False),
+        ]
+    )
+    validation = bo.validate_gold(gold)
+    settings = SimpleNamespace(
+        embedding_model="fake-model",
+        rrf_k=60,
+        vector_candidate_limit=80,
+        min_rerank=0.30,
+        top_k=12,
+        section_cap=3,
+        mmr_enabled=True,
+        mmr_lambda=0.7,
+        rerank_max_chars=4000,
+        parent_expansion_budget_tokens=800,
+        chunk_max_tokens=500,
+    )
+    result = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0", "S3", "S4"],
+        settings=settings,
+        counter=FakeCounter(),
+    )
+    assert set(result["strategies"]) == {"S0", "S3", "S4"}
+    assert result["decision"]["winner"] in {"S0", "S3", "S4"}
+    assert result["corpus"]["total_pages"] == 3
+    s0 = result["strategies"]["S0"]["metrics"]
+    s3 = result["strategies"]["S3"]["metrics"]
+    s4 = result["strategies"]["S4"]["metrics"]
+    assert s0["recall_at_5_after_rerank"] == pytest.approx(1.0)
+    assert s3["units_embeddable"] == 2
+    assert s3["units_parents"] == 1
+    assert s4["parent_expansion"]["enabled"] is True
+    assert s4["parent_expansion"]["expanded"] >= 1
+    assert s4["avg_context_tokens_all"] > s3["avg_context_tokens_all"]
+    assert result["notes"]
+    markdown = bo.render_markdown(result)
+    assert "# Chunking bake-off results" in markdown
+    assert "## Main metrics" in markdown
+    assert "| S0 |" in markdown
+    assert "## Parent expansion (S4)" in markdown
+    assert "Winner:" in markdown
+    assert "## Compare vs previous run" not in markdown
+
+    # Compare the run against itself: no changes vs the previous run, while
+    # rule flags vs S0 (S4 parent context raises tokens) remain visible.
+    comparison = bo.compare_runs(result, result)
+    assert comparison["winner_changed"] is False
+    for row in comparison["strategies"].values():
+        assert row["regressions_vs_previous"] == []
+    assert "avg_context_tokens_higher_than_S0" in comparison["strategies"]["S4"]["regressions_vs_s0"]
+    result["compare"] = comparison
+    markdown_with_compare = bo.render_markdown(result)
+    assert "## Compare vs previous run" in markdown_with_compare
+    assert "| S4 |" in markdown_with_compare
+
+
+def test_gold_coverage_report_lists_unmatched_questions():
+    chunks = [_chunk("Only this text exists on page one.", page=1)]
+    index = bo.build_strategy_index(
+        [_doc("doc-a.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter()
+    )
+    gold = _gold(
+        [
+            _gold_question("Q1", "Present?", expected=[_expected("Only this text exists on page one.")]),
+            _gold_question("Q2", "Missing?", expected=[_expected("This text is not in any unit.")]),
+        ]
+    )
+    report = bo.gold_coverage_report({"S0": index}, gold)
+    assert report["S0"]["covered"] == 1
+    assert report["S0"]["unmatched_questions"] == ["Q2"]
+    assert report["S0"]["coverage_pct"] == pytest.approx(50.0)
+
+
+def test_cli_validate_gold_schema_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    gold = _gold(_valid_gold_questions())
+    good = tmp_path / "gold.json"
+    good.write_text(json.dumps(gold), encoding="utf-8")
+    assert bo.main(["--gold", str(good), "--validate-gold"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["gold"]["ok"] is True
+
+    gold["questions"][0]["reviewer"] = "Signed"
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(gold), encoding="utf-8")
+    assert bo.main(["--gold", str(bad), "--validate-gold"]) == 1
+
+
+def test_cli_compare_existing_results(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    gold = _gold(_valid_gold_questions())
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    previous = {
+        "generated_at": "2026-12-19T00:00:00+00:00",
+        "decision": {"winner": "S4"},
+        "strategies": {
+            "S0": _entry(_metrics()),
+            "S4": _entry(_metrics(recall_at_5_after_rerank=0.8, avg_context_tokens_all=400.0)),
+        },
+    }
+    current = {
+        "generated_at": "2026-12-20T00:00:00+00:00",
+        "decision": {"winner": "S4"},
+        "strategies": {
+            "S0": _entry(_metrics()),
+            "S4": _entry(_metrics(recall_at_5_after_rerank=0.7, avg_context_tokens_all=450.0)),
+        },
+    }
+    prev_path = tmp_path / "prev.json"
+    cur_path = tmp_path / "cur.json"
+    prev_path.write_text(json.dumps(previous), encoding="utf-8")
+    cur_path.write_text(json.dumps(current), encoding="utf-8")
+    out_path = tmp_path / "out.json"
+    md_path = tmp_path / "out.md"
+    code = bo.main(
+        [
+            "--gold",
+            str(gold_path),
+            "--current",
+            str(cur_path),
+            "--compare",
+            str(prev_path),
+            "--out",
+            str(out_path),
+            "--md",
+            str(md_path),
+        ]
+    )
+    assert code == 0
+    written = json.loads(out_path.read_text(encoding="utf-8"))
+    assert written["compare"]["regression_count"] == 1
+    assert written["compare"]["strategies"]["S4"]["status"] == "regression"
+    assert "## Compare vs previous run" in md_path.read_text(encoding="utf-8")
+    assert "## Compare vs previous run" in capsys.readouterr().out
