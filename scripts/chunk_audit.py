@@ -158,6 +158,17 @@ class DocumentAuditInput:
     page_count: int | None = None
 
 
+@dataclass
+class ParsedPdf:
+    """Parsed pages of one PDF, reusable across chunker strategies."""
+
+    name: str
+    title: str
+    pages: list[dict[str, Any]]
+    font_heading_lines: int
+    page_count: int
+
+
 def estimate_token_count(text: str) -> int:
     """Rough fallback when the real tokenizer cannot be downloaded."""
     if not text:
@@ -398,14 +409,8 @@ def _count_heading_like_lines(pages: list[dict[str, Any]]) -> int:
     )
 
 
-def build_document_from_pdf(
-    path: Path,
-    settings: Any,
-    *,
-    plan: dict[str, Any] | None = None,
-    token_counter: Any | None = None,
-) -> DocumentAuditInput:
-    """Parse + chunk one PDF in memory exactly like the production parse job."""
+def parse_pdf_pages(path: Path) -> ParsedPdf:
+    """Parse one PDF into pages with blocks, tables and figures (read-only)."""
     import pymupdf
 
     pdf = pymupdf.open(stream=Path(path).read_bytes(), filetype="pdf")
@@ -450,11 +455,28 @@ def build_document_from_pdf(
             )
     finally:
         pdf.close()
-
     title = str(metadata.get("title") or "").strip() or Path(path).stem
+    return ParsedPdf(
+        name=Path(path).name,
+        title=title,
+        pages=pages,
+        font_heading_lines=font_heading_lines,
+        page_count=page_total,
+    )
+
+
+def build_document_from_pages(
+    parsed: ParsedPdf,
+    settings: Any,
+    *,
+    plan: dict[str, Any] | None = None,
+    token_counter: Any | None = None,
+) -> DocumentAuditInput:
+    """Chunk already-parsed pages exactly like the production parse job."""
+    pages = parsed.pages
     document = {
-        "title": title,
-        "fileName": Path(path).name,
+        "title": parsed.title,
+        "fileName": parsed.name,
         "society": "",
         "year": None,
         "version": "",
@@ -502,12 +524,28 @@ def build_document_from_pdf(
                 document, chunk, content=header_content
             )
     return DocumentAuditInput(
-        document_id=Path(path).name,
-        name=Path(path).name,
+        document_id=parsed.name,
+        name=parsed.name,
         chunks=candidates,
         pages=pages,
-        font_heading_lines=font_heading_lines,
-        page_count=page_total,
+        font_heading_lines=parsed.font_heading_lines,
+        page_count=parsed.page_count,
+    )
+
+
+def build_document_from_pdf(
+    path: Path,
+    settings: Any,
+    *,
+    plan: dict[str, Any] | None = None,
+    token_counter: Any | None = None,
+) -> DocumentAuditInput:
+    """Parse + chunk one PDF in memory exactly like the production parse job."""
+    return build_document_from_pages(
+        parse_pdf_pages(path),
+        settings,
+        plan=plan,
+        token_counter=token_counter,
     )
 
 
