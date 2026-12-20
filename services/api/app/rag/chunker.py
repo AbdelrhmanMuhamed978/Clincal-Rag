@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from typing import Any
+from typing import Any, Literal, overload
+
+from app.rag import structure
 
 MAX_TOKENS_DEFAULT = 400
 WORDS_PER_TOKEN = 0.75
@@ -392,6 +394,8 @@ def _merge_small_chunks(
                 previous["boilerplateKeys"] = sorted(keys)
             if not previous.get("section") and chunk.get("section"):
                 previous["section"] = chunk["section"]
+            if not previous.get("sectionPath") and chunk.get("sectionPath"):
+                previous["sectionPath"] = list(chunk["sectionPath"])
             if not previous.get("recommendation") and chunk.get("recommendation"):
                 for key in ("recommendation", "grade", "recommendationPart"):
                     if chunk.get(key) is not None:
@@ -603,6 +607,171 @@ def _table_chunks(
     return out
 
 
+def _merge_boilerplate_blocks_with_stacks(
+    blocks: list[tuple[str, structure.SectionStack]],
+    keys: set[str],
+) -> list[tuple[str, structure.SectionStack]]:
+    """Join boilerplate-only blocks to adjacent content, keeping its stack."""
+    if not keys:
+        return blocks
+    merged: list[tuple[str, structure.SectionStack]] = []
+    pending: list[str] = []
+    for block, stack in blocks:
+        if _only_boilerplate(block.splitlines(), keys):
+            pending.append(block)
+            continue
+        if pending:
+            block = "\n".join([*pending, block])
+            pending = []
+        merged.append((block, stack))
+    if pending:
+        if merged:
+            last_block, last_stack = merged[-1]
+            merged[-1] = ("\n".join([last_block, *pending]), last_stack)
+        else:
+            merged = [(block, structure.SectionStack()) for block in pending]
+    return merged
+
+
+def _split_page_structured(
+    page_text: str,
+    max_tokens: int,
+    *,
+    min_tokens: int,
+    detect_headings: bool,
+    overlap_tokens: int,
+    boilerplate_keys: set[str],
+    line_styles: list[dict[str, Any] | None] | None,
+    has_font_data: bool | None,
+    body_size: float | None,
+    initial_stack: structure.SectionStack,
+) -> tuple[list[dict[str, Any]], structure.SectionStack]:
+    """Structure-enabled split path (Phase C1).
+
+    Font-size/numbering headings update a persistent section stack.  Pages
+    without font metadata use the old text heading heuristic but still emit
+    ``sectionPath`` and carry the stack across pages.
+    """
+    keys = boilerplate_keys
+    if has_font_data is None:
+        has_font_data = bool(line_styles) and any(
+            style is not None for style in (line_styles or [])
+        )
+    use_font = bool(has_font_data and line_styles is not None)
+    body = (
+        float(body_size) if body_size is not None else structure.DEFAULT_BODY_SIZE
+    )
+    lines = page_text.splitlines()
+
+    heading_by_line: dict[int, tuple[int, str]] = {}
+    if detect_headings:
+        for index, line in enumerate(lines):
+            if not line.strip() or _is_boilerplate(line, keys):
+                continue
+            if use_font:
+                styles = line_styles or []
+                style = styles[index] if index < len(styles) else None
+                if style is None:
+                    continue
+                level = structure.heading_level(style, body)
+            else:
+                if not is_heading(line):
+                    continue
+                level = structure.heading_level(line, 0.0) or 1
+            if level is None:
+                continue
+            heading_by_line[index] = (level, line)
+
+    current_stack = initial_stack.copy()
+    blocks: list[tuple[str, structure.SectionStack]] = []
+    current_lines: list[str] = []
+    for index, line in enumerate(lines):
+        heading = heading_by_line.get(index)
+        if heading is not None:
+            if current_lines:
+                text = "\n".join(current_lines).strip()
+                if text:
+                    blocks.append((text, current_stack.copy()))
+                current_lines = []
+            level, heading_line = heading
+            current_stack = current_stack.copy()
+            current_stack.push(
+                level, _section_from_line(heading_line) or heading_line.strip()
+            )
+            current_lines = [line]
+        else:
+            current_lines.append(line)
+    if current_lines:
+        text = "\n".join(current_lines).strip()
+        if text:
+            blocks.append((text, current_stack.copy()))
+    blocks = _merge_boilerplate_blocks_with_stacks(blocks, keys)
+
+    out: list[dict[str, Any]] = []
+    for block, block_stack in blocks:
+        path = block_stack.path
+        leaf = block_stack.leaf
+        for segment, rec in _recommendation_segments(block):
+            pieces: list[dict[str, Any]] = []
+            if _tok(segment) <= max_tokens:
+                pieces.append({"text": segment})
+            else:
+                buffer: list[str] = []
+                for sentence in _sentences(segment):
+                    if buffer and _tok(" ".join(buffer + [sentence])) > max_tokens:
+                        pieces.append({"text": " ".join(buffer)})
+                        buffer = [sentence]
+                    else:
+                        buffer.append(sentence)
+                if buffer:
+                    joined = " ".join(buffer)
+                    if _tok(joined) > max_tokens:
+                        for window in _word_windows(
+                            joined, max_tokens, overlap_tokens
+                        ):
+                            pieces.append({"text": window})
+                    else:
+                        pieces.append({"text": joined})
+            for position, piece in enumerate(pieces):
+                piece["section"] = leaf
+                piece["sectionPath"] = list(path)
+                if rec:
+                    piece["recommendation"] = rec["recommendation"]
+                    piece["grade"] = rec["grade"]
+                    if len(pieces) > 1:
+                        piece["recommendationPart"] = position + 1
+                out.append(piece)
+    return _merge_small_chunks(out, min_tokens, max_tokens), current_stack
+
+
+def _table_section_path(
+    blocks: list[dict[str, Any]],
+    table_bbox: list[float],
+    boilerplate_keys: set[str],
+    body_size: float,
+    page_start_stack: structure.SectionStack,
+) -> tuple[str, list[str]] | None:
+    """Section leaf/path for a table from headings above it on the page."""
+    stack = page_start_stack.copy()
+    for block in blocks:
+        block_bbox = block.get("bbox") or []
+        if len(block_bbox) < 4:
+            continue
+        if float(block_bbox[3]) > float(table_bbox[1]) + 5:
+            continue
+        for record in structure.line_records_from_blocks([block]):
+            text = str(record.get("text") or "")
+            if not text.strip() or _is_boilerplate(text, boilerplate_keys):
+                continue
+            level = structure.heading_level(record, body_size)
+            if level is not None:
+                stack.push(level, _section_from_line(text) or text.strip())
+    if stack.leaf:
+        return stack.leaf, stack.path
+    return None
+
+
+@overload
 def split_page(
     page_text: str,
     max_tokens: int = MAX_TOKENS_DEFAULT,
@@ -611,9 +780,73 @@ def split_page(
     detect_headings: bool = True,
     overlap_tokens: int = 0,
     boilerplate_keys: set[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Split one page into deterministic chunks with a section label."""
+    structure_enabled: bool = False,
+    line_styles: list[dict[str, Any] | None] | None = None,
+    has_font_data: bool | None = None,
+    body_size: float | None = None,
+    section_stack: Any = None,
+    return_stack: Literal[False] = False,
+) -> list[dict[str, Any]]: ...
+
+
+@overload
+def split_page(
+    page_text: str,
+    max_tokens: int = MAX_TOKENS_DEFAULT,
+    *,
+    min_tokens: int = 80,
+    detect_headings: bool = True,
+    overlap_tokens: int = 0,
+    boilerplate_keys: set[str] | None = None,
+    structure_enabled: bool = False,
+    line_styles: list[dict[str, Any] | None] | None = None,
+    has_font_data: bool | None = None,
+    body_size: float | None = None,
+    section_stack: Any = None,
+    return_stack: Literal[True],
+) -> tuple[list[dict[str, Any]], structure.SectionStack]: ...
+
+
+def split_page(
+    page_text: str,
+    max_tokens: int = MAX_TOKENS_DEFAULT,
+    *,
+    min_tokens: int = 80,
+    detect_headings: bool = True,
+    overlap_tokens: int = 0,
+    boilerplate_keys: set[str] | None = None,
+    structure_enabled: bool = False,
+    line_styles: list[dict[str, Any] | None] | None = None,
+    has_font_data: bool | None = None,
+    body_size: float | None = None,
+    section_stack: Any = None,
+    return_stack: bool = False,
+) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], structure.SectionStack]:
+    """Split one page into deterministic chunks with a section label.
+
+    With ``structure_enabled`` font/numbering headings update a section stack
+    and chunks also carry ``sectionPath``.  An optional initial
+    ``section_stack`` carries across pages and ``return_stack=True`` returns
+    ``(chunks, final_stack)``.  With the flag off the legacy path is unchanged.
+    """
     keys = boilerplate_keys or set()
+    initial_stack = structure.SectionStack.coerce(section_stack)
+    if structure_enabled:
+        chunks, final_stack = _split_page_structured(
+            page_text,
+            max_tokens,
+            min_tokens=min_tokens,
+            detect_headings=detect_headings,
+            overlap_tokens=overlap_tokens,
+            boilerplate_keys=keys,
+            line_styles=line_styles,
+            has_font_data=has_font_data,
+            body_size=body_size,
+            initial_stack=initial_stack,
+        )
+        if return_stack:
+            return chunks, final_stack
+        return chunks
     lines = page_text.splitlines()
     if detect_headings:
         blocks: list[str] = []
@@ -663,16 +896,54 @@ def split_page(
                     if len(pieces) > 1:
                         piece["recommendationPart"] = position + 1
                 out.append(piece)
-    return _merge_small_chunks(out, min_tokens, max_tokens)
+    legacy_chunks = _merge_small_chunks(out, min_tokens, max_tokens)
+    if return_stack:
+        return legacy_chunks, initial_stack
+    return legacy_chunks
+
+
+@overload
+def chunk_pages(
+    pages: list[dict[str, Any]],
+    max_tokens: int = MAX_TOKENS_DEFAULT,
+    plan: dict[str, Any] | None = None,
+    *,
+    section_stack: Any = None,
+    return_stack: Literal[False] = False,
+) -> list[dict[str, Any]]: ...
+
+
+@overload
+def chunk_pages(
+    pages: list[dict[str, Any]],
+    max_tokens: int = MAX_TOKENS_DEFAULT,
+    plan: dict[str, Any] | None = None,
+    *,
+    section_stack: Any = None,
+    return_stack: Literal[True],
+) -> tuple[list[dict[str, Any]], structure.SectionStack]: ...
 
 
 def chunk_pages(
     pages: list[dict[str, Any]],
     max_tokens: int = MAX_TOKENS_DEFAULT,
     plan: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    """Create chunks from [{page, text}] and validate each against its page."""
+    *,
+    section_stack: Any = None,
+    return_stack: bool = False,
+) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], structure.SectionStack]:
+    """Create chunks from [{page, text}] and validate each against its page.
+
+    With ``plan["structureEnabled"]`` font/numbering headings update a
+    persistent section stack and every chunk carries ``sectionPath``; an
+    optional initial ``section_stack`` may be passed and ``return_stack=True``
+    returns ``(chunks, final_stack)``.  The default (flag off) output is
+    byte-identical to the pre-C1 chunker.
+    """
     plan = plan or {}
+    structure_enabled = bool(plan.get("structureEnabled", False))
+    stack = structure.SectionStack.coerce(section_stack)
+    body_size = structure.body_font_size(pages) if structure_enabled else None
     max_tokens = max(100, min(int(plan.get("maxTokens") or max_tokens), 500))
     excluded = {
         int(value)
@@ -719,33 +990,64 @@ def chunk_pages(
             if len(table.get("bbox") or []) >= 4
         ]
         normal_text = page_text
+        style_blocks = blocks
         use_tables = bool(table_bboxes and blocks)
         if use_tables:
-            block_text = "\n".join(
-                str(block.get("text") or "")
+            non_table_blocks = [
+                block
                 for block in blocks
                 if not _inside_table(block.get("bbox") or [], table_bboxes)
+            ]
+            block_text = "\n".join(
+                str(block.get("text") or "") for block in non_table_blocks
             ).strip()
             if block_text:
                 normal_text = block_text
+                style_blocks = non_table_blocks
             elif page_text.strip():
                 normal_text = page_text
+                style_blocks = blocks
                 use_tables = bool(table_bboxes)
             else:
                 normal_text = ""
+                style_blocks = blocks
                 use_tables = bool(table_bboxes)
         elif not normal_text.strip() and page_text.strip():
             normal_text = page_text
 
+        page_start_stack = stack.copy()
         page_normals: list[dict[str, Any]] = []
-        for part in split_page(
-            normal_text,
-            max_tokens=max_tokens,
-            min_tokens=min_tokens,
-            detect_headings=detect_headings,
-            overlap_tokens=overlap_tokens,
-            boilerplate_keys=boilerplate_keys,
-        ):
+        if structure_enabled:
+            if normal_text.strip():
+                line_styles, has_font_data = structure.align_page_styles(
+                    style_blocks, normal_text
+                )
+            else:
+                line_styles, has_font_data = [], False
+            page_parts, stack = split_page(
+                normal_text,
+                max_tokens=max_tokens,
+                min_tokens=min_tokens,
+                detect_headings=detect_headings,
+                overlap_tokens=overlap_tokens,
+                boilerplate_keys=boilerplate_keys,
+                structure_enabled=True,
+                line_styles=line_styles,
+                has_font_data=has_font_data,
+                body_size=body_size,
+                section_stack=page_start_stack,
+                return_stack=True,
+            )
+        else:
+            page_parts = split_page(
+                normal_text,
+                max_tokens=max_tokens,
+                min_tokens=min_tokens,
+                detect_headings=detect_headings,
+                overlap_tokens=overlap_tokens,
+                boilerplate_keys=boilerplate_keys,
+            )
+        for part in page_parts:
             text = part["text"].strip()
             if not text or _only_boilerplate(text.splitlines(), boilerplate_keys):
                 # A chunk made only of running headers/footers carries no
@@ -764,6 +1066,8 @@ def chunk_pages(
                 "chunkerVersion": CHUNKER_VERSION,
                 "planStrategy": strategy,
             }
+            if "sectionPath" in part:
+                chunk["sectionPath"] = list(part["sectionPath"] or [])
             boilerplate_lines = sorted(
                 {
                     _boilerplate_key(line)
@@ -785,6 +1089,21 @@ def chunk_pages(
                 if len(bbox) < 4:
                     continue
                 section = _table_section(blocks, bbox, boilerplate_keys)
+                table_path: list[str] | None = None
+                if structure_enabled:
+                    resolved = _table_section_path(
+                        blocks,
+                        bbox,
+                        boilerplate_keys,
+                        body_size
+                        if body_size is not None
+                        else structure.DEFAULT_BODY_SIZE,
+                        page_start_stack,
+                    )
+                    if resolved is not None:
+                        section, table_path = resolved
+                    else:
+                        table_path = [section] if section else []
                 for table_chunk in _table_chunks(
                     page_number=page_number,
                     table=table,
@@ -809,6 +1128,9 @@ def chunk_pages(
                     seen_text.add(dedupe_key)
                     if fingerprint:
                         seen_tables.add(fingerprint)
+                    if structure_enabled:
+                        table_chunk["section"] = section
+                        table_chunk["sectionPath"] = list(table_path or [])
                     chunks.append(table_chunk)
 
     for position, chunk in enumerate(chunks):
@@ -818,6 +1140,8 @@ def chunk_pages(
     for position, chunk in enumerate(chunks):
         chunk["chunkIndex"] = position
         chunk["chunkerVersion"] = CHUNKER_VERSION
+    if return_stack:
+        return chunks, stack
     return chunks
 
 
@@ -846,7 +1170,10 @@ def _merge_cross_page_continuation(
         next_text = next_chunk["text"]
         ends_mid_sentence = not text.rstrip().endswith((".", "!", "?", ":", ";"))
         starts_lowercase = next_text and next_text[0].islower()
-        same_section = chunk.get("section") == next_chunk.get("section")
+        same_section = (
+            chunk.get("section") == next_chunk.get("section")
+            and chunk.get("sectionPath") == next_chunk.get("sectionPath")
+        )
         different_page = chunk.get("page") != next_chunk.get("page")
         combined_tokens = _tok(text + " " + next_text)
         if (

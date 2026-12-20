@@ -168,6 +168,7 @@ async def chunk_document(
     plan.setdefault(
         "boilerplatePageRatio", settings.chunk_boilerplate_page_ratio
     )
+    plan.setdefault("structureEnabled", settings.chunk_structure_enabled)
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     # PubMedBERT and the BGE reranker are both capped at 512 tokens.
     max_tokens = max(100, min(max_tokens, 500))
@@ -286,6 +287,8 @@ async def chunk_document(
             "reviewedAt": None,
             "createdAt": now(),
         }
+        if chunk.get("sectionPath"):
+            doc["sectionPath"] = list(chunk["sectionPath"])
         previous = previous_states.get(text_hash)
         if previous:
             doc.update(

@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     chunk_boilerplate_band_ratio: float = 0.12
     chunk_boilerplate_min_pages: int = 3
     chunk_boilerplate_page_ratio: float = 0.30
+    # Font/numbering-aware heading stack carried across pages (Phase C1).
+    # Off by default so the legacy text-heuristic chunker output is unchanged.
+    chunk_structure_enabled: bool = False
 
     # Evidence / safety
     verifier_locked: bool = True

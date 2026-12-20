@@ -197,18 +197,48 @@ def page_content(
         if block.get("type", 0) != 0:
             continue
         block_lines: list[str] = []
+        block_line_meta: list[dict[str, Any]] = []
         for line in block.get("lines", []):
-            parts = [
-                fix_span(str(span.get("font") or ""), str(span.get("text") or ""))
-                for span in line.get("spans", [])
-            ]
-            block_lines.append("".join(parts))
+            parts: list[str] = []
+            max_size = 0.0
+            line_bold = False
+            line_font = ""
+            for span in line.get("spans", []):
+                font = str(span.get("font") or "")
+                raw = str(span.get("text") or "")
+                parts.append(fix_span(font, raw))
+                try:
+                    span_size = float(span.get("size") or 0.0)
+                except (TypeError, ValueError):
+                    span_size = 0.0
+                if span_size > max_size:
+                    max_size = span_size
+                if not line_font and raw.strip():
+                    line_font = font
+                try:
+                    flags = int(span.get("flags") or 0)
+                except (TypeError, ValueError):
+                    flags = 0
+                if (flags & 16) or "bold" in font.lower():
+                    line_bold = True
+            fixed_line = "".join(parts)
+            block_lines.append(fixed_line)
+            block_line_meta.append(
+                {
+                    "text": repair_text(fixed_line, vocab),
+                    "bbox": [float(value) for value in line.get("bbox") or []],
+                    "size": max_size,
+                    "bold": line_bold,
+                    "font": line_font,
+                }
+            )
         block_text = repair_text("\n".join(block_lines), vocab)
         if block_text.strip():
             blocks.append(
                 {
                     "bbox": [float(value) for value in block.get("bbox") or []],
                     "text": block_text,
+                    "lines": block_line_meta,
                 }
             )
         lines.extend(block_lines)

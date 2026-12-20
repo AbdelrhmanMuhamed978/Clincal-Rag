@@ -458,6 +458,10 @@ def build_document_from_pdf(
     plan.setdefault("boilerplateBandRatio", settings.chunk_boilerplate_band_ratio)
     plan.setdefault("boilerplateMinPages", settings.chunk_boilerplate_min_pages)
     plan.setdefault("boilerplatePageRatio", settings.chunk_boilerplate_page_ratio)
+    plan.setdefault(
+        "structureEnabled",
+        bool(getattr(settings, "chunk_structure_enabled", False)),
+    )
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     max_tokens = max(100, min(max_tokens, 500))
     candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)
@@ -884,6 +888,9 @@ def audit_documents(
         "reranker_max_length": rerank_max,
         "reranker_char_limit": rerank_chars_limit,
         "chunk_max_tokens": int(config.get("chunk_max_tokens", 500)),
+        "chunk_structure_enabled": bool(
+            config.get("chunk_structure_enabled", False)
+        ),
         "chunker_version": chunker.CHUNKER_VERSION,
         "semantic_summaries_included": False,
     }
@@ -1164,6 +1171,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="include status=deleted chunks in workspace mode",
     )
+    parser.add_argument(
+        "--chunk-structure",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="override CHUNK_STRUCTURE_ENABLED for PDF mode",
+    )
     return parser.parse_args(argv)
 
 
@@ -1196,6 +1209,11 @@ def main(argv: list[str] | None = None) -> int:
     from app.core.config import get_settings
 
     settings = get_settings()
+    structure_enabled = bool(
+        getattr(settings, "chunk_structure_enabled", False)
+    )
+    if args.chunk_structure is not None:
+        structure_enabled = bool(args.chunk_structure)
     rerank_char_limit = min(
         int(getattr(settings, "rerank_max_chars", RERANK_CHAR_LIMIT)),
         RERANK_CHAR_LIMIT,
@@ -1203,6 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
     config = {
         "embedding_include_header": bool(settings.embedding_include_header),
         "chunk_max_tokens": int(settings.chunk_max_tokens),
+        "chunk_structure_enabled": structure_enabled,
         "rerank_char_limit": rerank_char_limit,
         "boilerplate_band_ratio": float(settings.chunk_boilerplate_band_ratio),
         "boilerplate_min_pages": int(settings.chunk_boilerplate_min_pages),
@@ -1232,7 +1251,13 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
                 flush=True,
             )
-            inputs.append(build_document_from_pdf(pdf_path, settings))
+            inputs.append(
+                build_document_from_pdf(
+                    pdf_path,
+                    settings,
+                    plan={"structureEnabled": structure_enabled},
+                )
+            )
         mode = "pdf"
         source = {"pdf_count": len(pdf_paths)}
     result = audit_documents(
