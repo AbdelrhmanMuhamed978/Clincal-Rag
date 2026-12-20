@@ -32,7 +32,7 @@ API_DIR = Path(__file__).resolve().parents[1] / "services" / "api"
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from app.rag import chunker, pdf_repair  # noqa: E402
+from app.rag import chunker, evidence_eligibility, pdf_repair  # noqa: E402
 
 EMBED_MAX_SEQ_FALLBACK = 350
 RERANK_MAX_TOKENS = 512
@@ -111,6 +111,26 @@ DEFINITIONS: dict[str, str] = {
     "semantic_summaries": (
         "not included in PDF audit mode (LLM summaries are optional/best-effort "
         "and non-deterministic)"
+    ),
+    "section_path_missing": (
+        "chunk['sectionPath'] is absent, empty, or has only blank entries"
+    ),
+    "rec_units_by_grade_system": (
+        "recommendation units grouped by chunk['gradeSystem'] "
+        "(idsa/kdigo/ssc/esc/generic); 'unset' means no gradeSystem field"
+    ),
+    "embedding_over_limit": "embedding input tokens > embedding max_seq_length",
+    "rerank_over_limit": (
+        "rerank input > reranker max tokens (512) or > server char slice (2000)"
+    ),
+    "grade_missing": (
+        "chunk flags.gradeMissing (recommendation unit matched by adapter "
+        "without a grade); split into recommendation vs non-recommendation units"
+    ),
+    "non_evidence": (
+        "deterministic evidence_eligibility.classify_unit label per embeddable "
+        "unit (Task 2 audit only; no indexing policy applied by this script); "
+        "types: cover/toc/references/acknowledgements/abbreviations/index"
     ),
 }
 
@@ -580,6 +600,37 @@ def _summarize_records(
     huge = sum(1 for r in embeddable if r["huge"])
     heading_only = sum(1 for r in embeddable if r["heading_only"])
     unit_type_counts = Counter(str(r.get("unit_type") or "legacy") for r in records)
+    section_path_missing = sum(
+        1 for r in embeddable if r.get("section_path_missing")
+    )
+    rec_embeddable = [r for r in embeddable if r.get("recommendation_tagged")]
+    adapter_counts: Counter[str] = Counter(
+        str(r.get("grade_system") or "unset") for r in rec_embeddable
+    )
+    rec_units_by_grade_system = {
+        name: adapter_counts.get(name, 0)
+        for name in ("idsa", "kdigo", "ssc", "esc", "generic")
+    }
+    for name, count in adapter_counts.items():
+        if name not in rec_units_by_grade_system:
+            rec_units_by_grade_system[name] = count
+    grade_missing_rec = sum(
+        1 for r in embeddable if r.get("grade_missing") and r.get("recommendation_tagged")
+    )
+    grade_missing_non_rec = sum(
+        1
+        for r in embeddable
+        if r.get("grade_missing") and not r.get("recommendation_tagged")
+    )
+    non_evidence_counts = Counter(
+        str(r.get("non_evidence_type") or "eligible") for r in embeddable
+    )
+    non_evidence_chunks = {
+        name: non_evidence_counts.get(name, 0)
+        for name in evidence_eligibility.NON_EVIDENCE_TYPES
+    }
+    non_evidence_total = sum(non_evidence_chunks.values())
+    eligible_chunks = total - non_evidence_total
 
     def flag_count(name: str) -> int:
         return sum(
@@ -633,6 +684,19 @@ def _summarize_records(
         "section_running_header_pct": _pct(section_running, total),
         "section_sentence_like_chunks": section_sentence,
         "section_sentence_like_pct": _pct(section_sentence, total),
+        "section_path_missing_chunks": section_path_missing,
+        "section_path_missing_pct": _pct(section_path_missing, total),
+        "rec_units_by_grade_system": rec_units_by_grade_system,
+        "rec_units_without_grade": grade_missing_rec,
+        "grade_missing_non_rec_units": grade_missing_non_rec,
+        "embedding_over_limit_chunks": len(truncated),
+        "embedding_over_limit_pct": _pct(len(truncated), total),
+        "rerank_over_limit_chunks": over_either,
+        "rerank_over_limit_pct": _pct(over_either, total),
+        "non_evidence_chunks": non_evidence_chunks,
+        "non_evidence_total": non_evidence_total,
+        "non_evidence_pct": _pct(non_evidence_total, total),
+        "evidence_eligible_chunks": eligible_chunks,
         "tiny_chunks": tiny,
         "tiny_pct": _pct(tiny, total),
         "huge_chunks": huge,
@@ -704,6 +768,13 @@ def _analyze_document(
     phrase_total = 0
     phrase_undetected = 0
     use_pages_for_phrases = bool(pages)
+    page_count = int(doc.page_count or len(pages) or 0)
+    page_signals = {
+        int(page_rec.get("page") or 0): evidence_eligibility.analyze_page(
+            str(page_rec.get("text") or "")
+        )
+        for page_rec in pages
+    }
 
     for position, chunk in enumerate(doc.chunks):
         text = str(chunk.get("text") or "").strip()
@@ -715,6 +786,31 @@ def _analyze_document(
         section_raw = chunk.get("section")
         section = " ".join(str(section_raw).split()) if section_raw is not None else ""
         section_missing = not section
+        section_path_raw = chunk.get("sectionPath")
+        if isinstance(section_path_raw, (list, tuple)):
+            section_path = [str(part) for part in section_path_raw]
+            section_path_missing = not any(part.strip() for part in section_path)
+        else:
+            section_path = []
+            section_path_missing = section_missing
+        grade_system = str(chunk.get("gradeSystem") or "").strip().lower()
+        grade_missing = bool((chunk.get("flags") or {}).get("gradeMissing"))
+        if is_parent:
+            non_evidence_type: str | None = None
+            non_evidence_rule: str | None = None
+        else:
+            non_evidence_type, non_evidence_rule = (
+                evidence_eligibility.classify_unit(
+                    text,
+                    section=section_raw,
+                    section_path=section_path or None,
+                    page_signals=page_signals.get(page),
+                    page_number=page or None,
+                    page_count=page_count or None,
+                    is_table=is_table,
+                    return_reason=True,
+                )
+            )
         section_running = bool(section) and is_running_header_section(
             section, boilerplate_keys
         )
@@ -821,6 +917,11 @@ def _analyze_document(
                 "section_missing": section_missing,
                 "section_running_header": section_running,
                 "section_sentence_like": section_sentence,
+                "section_path_missing": section_path_missing,
+                "grade_system": grade_system,
+                "grade_missing": grade_missing,
+                "non_evidence_type": non_evidence_type,
+                "non_evidence_rule": non_evidence_rule,
                 "tiny": tiny,
                 "huge": huge,
                 "heading_only": heading_only,
@@ -1313,6 +1414,54 @@ def format_report(result: dict[str, Any]) -> str:
             f"{item['rerank_chars']:>5} "
             f"{_doc_label(item['section'] or '-', 22):<22} "
             f"{_doc_label(flags, 34):<34} {item['excerpt']}"
+        )
+    lines.append("")
+    lines.append(
+        "Task 2 audit rows: sectionPath, adapter coverage, limits and grade flags"
+    )
+    header4 = (
+        f"{'document':<{width}} {'secPathNone%':>12} {'idsa':>5} {'kdigo':>5} "
+        f"{'ssc':>5} {'esc':>5} {'gen':>5} {'unset':>5} "
+        f"{'embOver':>7} {'rrOver%':>8} {'recNoGrade':>10} {'nonRecNoGrade':>13}"
+    )
+    lines.append(header4)
+    lines.append("-" * len(header4))
+    for row in rows:
+        adapters = row.get("rec_units_by_grade_system", {})
+        lines.append(
+            f"{_doc_label(row['name'], width):<{width}} "
+            f"{_fmt_pct(row.get('section_path_missing_pct')):>12} "
+            f"{adapters.get('idsa', 0):>5} {adapters.get('kdigo', 0):>5} "
+            f"{adapters.get('ssc', 0):>5} {adapters.get('esc', 0):>5} "
+            f"{adapters.get('generic', 0):>5} "
+            f"{adapters.get('unset', 0):>5} "
+            f"{row.get('embedding_over_limit_chunks', 0):>7} "
+            f"{_fmt_pct(row.get('rerank_over_limit_pct')):>8} "
+            f"{row.get('rec_units_without_grade', 0):>10} "
+            f"{row.get('grade_missing_non_rec_units', 0):>13}"
+        )
+    lines.append("")
+    lines.append(
+        "Non-evidence classifier counts (Task 2 audit only; no policy applied)"
+    )
+    header5 = (
+        f"{'document':<{width}} {'eligible':>8} {'nonEv':>6} {'nonEv%':>7} "
+        f"{'cover':>5} {'toc':>5} {'refs':>5} {'acks':>5} {'abbr':>5} {'index':>5}"
+    )
+    lines.append(header5)
+    lines.append("-" * len(header5))
+    for row in rows:
+        counts = row.get("non_evidence_chunks", {})
+        lines.append(
+            f"{_doc_label(row['name'], width):<{width}} "
+            f"{row.get('evidence_eligible_chunks', 0):>8} "
+            f"{row.get('non_evidence_total', 0):>6} "
+            f"{_fmt_pct(row.get('non_evidence_pct')):>7} "
+            f"{counts.get('cover', 0):>5} {counts.get('toc', 0):>5} "
+            f"{counts.get('references', 0):>5} "
+            f"{counts.get('acknowledgements', 0):>5} "
+            f"{counts.get('abbreviations', 0):>5} "
+            f"{counts.get('index', 0):>5}"
         )
     return "\n".join(lines)
 

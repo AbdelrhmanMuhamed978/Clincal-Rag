@@ -471,3 +471,110 @@ def test_audit_reports_v3_unit_types_flags_and_skips_parents_in_embed_metrics() 
     assert len(result["worst_examples"]) == 2
     report = ca.format_report(result)
     assert "Structure-first units and QA flags" in report
+
+
+def test_audit_reports_task2_rows_section_path_adapters_limits_and_non_evidence() -> None:
+    chunks = [
+        {
+            "unitType": "parent",
+            "page": 1,
+            "section": "Contents",
+            "sectionPath": ["Contents"],
+            "text": "Parent text " * 20,
+            "chunkIndex": 0,
+            "flags": {},
+        },
+        {
+            "unitType": "rec",
+            "page": 1,
+            "section": "AKI",
+            "sectionPath": ["AKI"],
+            "text": "1. We recommend assessing all patients for AKI (ungraded).",
+            "chunkIndex": 1,
+            "recommendation": 1,
+            "gradeSystem": "kdigo",
+            "grade": "",
+            "flags": {"gradeMissing": True, "overLimit": False},
+        },
+        {
+            "unitType": "child",
+            "page": 2,
+            "section": "Contents",
+            "sectionPath": ["Contents"],
+            "text": (
+                "7.2.6 Anticoagulation in patients undergoing catheter "
+                "ablation .... 46\n"
+                "7.2.7 Stroke prevention ........ 47\n"
+                "7.2.8 Bleeding risk ........ 48"
+            ),
+            "chunkIndex": 2,
+            "flags": {},
+        },
+        {
+            "unitType": "table",
+            "page": 3,
+            "section": "Recommendations",
+            "sectionPath": ["Recommendations"],
+            "text": "Table 2. We recommend anticoagulation (Class I, Level A). 46",
+            "chunkIndex": 3,
+            "flags": {},
+        },
+        {
+            "unitType": "child",
+            "page": 3,
+            "section": "",
+            "sectionPath": [],
+            "text": "Simple clinical text without a section.",
+            "chunkIndex": 4,
+            "flags": {},
+        },
+    ]
+    pages = [
+        {
+            "page": 1,
+            "text": (
+                "1. We recommend assessing all patients for AKI (ungraded).\n"
+                "AKI is a common syndrome."
+            ),
+        },
+        {
+            "page": 2,
+            "text": (
+                "Contents\n"
+                "7.2.6 Anticoagulation in patients undergoing catheter "
+                "ablation .... 46\n"
+                "7.2.7 Stroke prevention ........ 47\n"
+                "7.2.8 Bleeding risk ........ 48"
+            ),
+        },
+        {"page": 3, "text": "Simple clinical text without a section."},
+    ]
+    doc = ca.DocumentAuditInput(
+        document_id="doc-task2",
+        name="task2.pdf",
+        chunks=chunks,
+        pages=pages,
+        page_count=3,
+    )
+    result = ca.audit_documents(
+        [doc],
+        embed_tokenizer=FakeTokenizer(max_seq_length=50),
+        rerank_tokenizer=FakeTokenizer(max_seq_length=50),
+        config=_config() | {"chunker_strategy": "structure_v3"},
+    )
+    overall = result["overall"]
+    assert overall["chunk_count"] == 4  # parent excluded
+    assert overall["section_path_missing_chunks"] == 1
+    assert overall["rec_units_by_grade_system"]["kdigo"] == 1
+    assert overall["rec_units_by_grade_system"]["idsa"] == 0
+    assert overall["rec_units_without_grade"] == 1
+    assert overall["grade_missing_non_rec_units"] == 0
+    assert overall["non_evidence_chunks"]["toc"] == 1
+    assert overall["non_evidence_total"] == 1
+    assert overall["non_evidence_pct"] == 25.0
+    assert overall["evidence_eligible_chunks"] == 3
+    assert overall["embedding_over_limit_chunks"] == overall["embedding_truncated_chunks"]
+    assert overall["rerank_over_limit_chunks"] == overall["rerank_exceeds_either_chunks"]
+    report = ca.format_report(result)
+    assert "Task 2 audit rows" in report
+    assert "Non-evidence classifier counts" in report
