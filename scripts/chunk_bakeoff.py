@@ -833,6 +833,8 @@ class LiveBackend(_BackendBase):
         rerank_cache: dict[bytes, float] | None = None,
         disk_cache: LiveDiskCache | None = None,
         progress: Any = None,
+        max_retries: int = 3,
+        retry_delay: float = 5.0,
     ) -> None:
         if not base_url or not token:
             raise ValueError("Live backend requires a Colab base URL and token")
@@ -841,6 +843,8 @@ class LiveBackend(_BackendBase):
         self.timeout = float(timeout)
         self.batch_size = max(1, int(batch_size))
         self.rerank_max_chars = int(rerank_max_chars)
+        self.max_retries = max(0, int(max_retries))
+        self.retry_delay = max(0.0, float(retry_delay))
         self._client = httpx.Client(timeout=self.timeout, verify=False)
         self._embed_cache: dict[str, list[float]] = (
             embed_cache if embed_cache is not None else {}
@@ -870,21 +874,46 @@ class LiveBackend(_BackendBase):
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        response = self._client.request(
-            method,
-            f"{self.base_url}{path}",
-            headers={
-                "X-Inference-Token": self.token,
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
-        if response.status_code >= 400:
-            raise RuntimeError(
-                f"inference {path} returned HTTP {response.status_code}: "
-                f"{response.text[:300]}"
-            )
-        return response.json()
+        attempts = self.max_retries + 1
+        last_error: RuntimeError | None = None
+        for attempt in range(attempts):
+            try:
+                response = self._client.request(
+                    method,
+                    f"{self.base_url}{path}",
+                    headers={
+                        "X-Inference-Token": self.token,
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+            except httpx.TransportError as exc:
+                last_error = RuntimeError(
+                    f"inference {path} request failed: {type(exc).__name__}: {exc}"
+                )
+            else:
+                if response.status_code >= 500:
+                    last_error = RuntimeError(
+                        f"inference {path} returned HTTP {response.status_code}: "
+                        f"{response.text[:300]}"
+                    )
+                elif response.status_code >= 400:
+                    raise RuntimeError(
+                        f"inference {path} returned HTTP {response.status_code}: "
+                        f"{response.text[:300]}"
+                    )
+                else:
+                    return response.json()
+            if attempt < attempts - 1:
+                delay = self.retry_delay * (2**attempt)
+                if self._progress:
+                    self._progress(
+                        f"retry {path} in {delay:.0f}s (attempt {attempt + 1}/{attempts})"
+                    )
+                time.sleep(delay)
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError(f"inference {path} failed without a response")
 
     def _fetch_health(self) -> dict[str, Any]:
         return self._request("GET", "/health")
@@ -1836,6 +1865,8 @@ def run_bakeoff(
                 rerank_cache=live_rerank_cache,
                 disk_cache=disk_cache,
                 progress=_prefixed_progress(strategy.id, progress),
+                max_retries=int(live_options.get("max_retries", 3)),
+                retry_delay=float(live_options.get("retry_delay", 5.0)),
             )
             backend_info = {
                 "kind": "live",
@@ -2230,6 +2261,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="SQLite file to cache live embeddings and rerank scores across runs",
     )
     parser.add_argument(
+        "--live-retries",
+        type=int,
+        default=3,
+        help="retries per live request on HTTP 5xx or transport errors (default: 3)",
+    )
+    parser.add_argument(
+        "--live-retry-delay",
+        type=float,
+        default=5.0,
+        help="initial backoff seconds for live retries, doubled each attempt (default: 5)",
+    )
+    parser.add_argument(
         "--validate-gold",
         action="store_true",
         help="validate the gold schema (and unit coverage when PDFs are given)",
@@ -2322,6 +2365,8 @@ def main(argv: list[str] | None = None) -> int:
                 "base_url": args.colab_url or settings.colab_base_url,
                 "token": args.colab_token or settings.colab_token,
                 "timeout": settings.colab_timeout_seconds,
+                "max_retries": args.live_retries,
+                "retry_delay": args.live_retry_delay,
             }
         result = run_bakeoff(
             pdf_paths,

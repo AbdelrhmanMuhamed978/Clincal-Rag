@@ -1400,3 +1400,144 @@ def test_live_backend_resumes_from_disk_cache(
         fourth.close()
         fourth_cache.close()
     assert [path for _, path in calls] == ["/health", "/embed"]
+
+
+class _FakeHTTPResponse:
+    def __init__(
+        self,
+        status_code: int,
+        payload: dict[str, Any] | None = None,
+        text: str = "",
+    ) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text
+
+    def json(self) -> dict[str, Any]:
+        if self._payload is None:
+            raise ValueError("response has no JSON body")
+        return self._payload
+
+
+class _FakeHTTPClient:
+    def __init__(self, outcomes: list[Any]) -> None:
+        self.outcomes = list(outcomes)
+        self.calls: list[tuple[str, str, dict[str, str] | None, Any]] = []
+
+    def request(self, method, url, headers=None, json=None):
+        self.calls.append((method, url, headers, json))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    def close(self) -> None:
+        pass
+
+
+def _retry_test_index():
+    chunks = [_chunk("unit text one", page=1)]
+    return bo.build_strategy_index(
+        [_doc("doc.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter()
+    )
+
+
+def test_live_backend_retries_5xx_and_transport_errors(monkeypatch: pytest.MonkeyPatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(bo.time, "sleep", sleeps.append)
+    health = {
+        "ok": True,
+        "embedding_model": "embed-x",
+        "reranker_model": "rerank-x",
+    }
+    embed = {"vectors": [[1.0, 0.0, 0.0, 0.0]]}
+    index = _retry_test_index()
+
+    # HTTP 530 (Cloudflare tunnel error) then recovery.
+    client = _FakeHTTPClient(
+        [
+            _FakeHTTPResponse(530, text="Cloudflare Tunnel error"),
+            _FakeHTTPResponse(200, health),
+            _FakeHTTPResponse(200, embed),
+        ]
+    )
+    monkeypatch.setattr(bo.httpx, "Client", lambda **kwargs: client)
+    backend = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test",
+        token="tok",
+        max_retries=2,
+        retry_delay=3.0,
+    )
+    try:
+        assert len(backend.embeddings) == 1
+    finally:
+        backend.close()
+    assert sleeps == [3.0]
+    assert [call[1].split("/")[-1] for call in client.calls] == [
+        "health",
+        "health",
+        "embed",
+    ]
+    assert client.calls[0][2] == {
+        "X-Inference-Token": "tok",
+        "Content-Type": "application/json",
+    }
+
+    # Transport error, then recovery.
+    sleeps.clear()
+    client = _FakeHTTPClient(
+        [
+            bo.httpx.ConnectError("tunnel down"),
+            _FakeHTTPResponse(200, health),
+            _FakeHTTPResponse(200, embed),
+        ]
+    )
+    monkeypatch.setattr(bo.httpx, "Client", lambda **kwargs: client)
+    backend = bo.LiveBackend(
+        index.units,
+        base_url="https://inference.test",
+        token="tok",
+        max_retries=2,
+        retry_delay=2.0,
+    )
+    backend.close()
+    assert sleeps == [2.0]
+
+    # Exhausted retries raise the last error with exponential backoff.
+    sleeps.clear()
+    client = _FakeHTTPClient(
+        [
+            bo.httpx.ConnectError("down-1"),
+            bo.httpx.ConnectError("down-2"),
+            bo.httpx.ConnectError("down-3"),
+        ]
+    )
+    monkeypatch.setattr(bo.httpx, "Client", lambda **kwargs: client)
+    with pytest.raises(RuntimeError, match="request failed: ConnectError: down-3"):
+        bo.LiveBackend(
+            index.units,
+            base_url="https://inference.test",
+            token="tok",
+            max_retries=2,
+            retry_delay=1.0,
+        )
+    assert sleeps == [1.0, 2.0]
+    assert len(client.calls) == 3
+
+
+def test_live_backend_does_not_retry_client_errors(monkeypatch: pytest.MonkeyPatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(bo.time, "sleep", sleeps.append)
+    client = _FakeHTTPClient([_FakeHTTPResponse(401, text="Invalid inference token")])
+    monkeypatch.setattr(bo.httpx, "Client", lambda **kwargs: client)
+    with pytest.raises(RuntimeError, match="HTTP 401: Invalid inference token"):
+        bo.LiveBackend(
+            _retry_test_index().units,
+            base_url="https://inference.test",
+            token="bad",
+            max_retries=3,
+            retry_delay=1.0,
+        )
+    assert len(client.calls) == 1
+    assert sleeps == []
