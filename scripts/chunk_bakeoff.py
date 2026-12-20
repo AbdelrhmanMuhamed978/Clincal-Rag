@@ -185,6 +185,7 @@ class BakeoffConfig:
     parent_budget_tokens: int = PARENT_BUDGET_DEFAULT
     embedder_limit: int = EMBEDDER_LIMIT_DEFAULT
     chunk_max_tokens: int = CHUNK_MAX_TOKENS_DEFAULT
+    rerank_candidate_limit: int = 0
 
     @classmethod
     def from_settings(cls, settings: Any) -> BakeoffConfig:
@@ -750,7 +751,9 @@ class LiveBackend(_BackendBase):
     Uses the same HTTP protocol as ``ColabProvider`` (``POST /embed`` and
     ``POST /rerank`` with the ``X-Inference-Token`` header and at most 64
     items per request).  Rerank scores are sigmoid-normalised to 0..1 exactly
-    like the production client.
+    like the production client.  Batches are length-sorted (scores are per
+    document, so order is restored afterwards) and both embedding vectors and
+    rerank scores can be shared across strategies through caches.
     """
 
     name = "colab-live"
@@ -766,6 +769,7 @@ class LiveBackend(_BackendBase):
         batch_size: int = 64,
         rerank_max_chars: int = RERANK_MAX_CHARS_DEFAULT,
         embed_cache: dict[str, list[float]] | None = None,
+        rerank_cache: dict[bytes, float] | None = None,
         progress: Any = None,
     ) -> None:
         if not base_url or not token:
@@ -779,6 +783,11 @@ class LiveBackend(_BackendBase):
         self._embed_cache: dict[str, list[float]] = (
             embed_cache if embed_cache is not None else {}
         )
+        self._rerank_cache: dict[bytes, float] = (
+            rerank_cache if rerank_cache is not None else {}
+        )
+        self._progress = progress
+        self._rerank_calls = 0
         self.health = self._fetch_health()
         embedding_model = self.health.get("embedding_model") or "unknown"
         reranker_model = self.health.get("reranker_model") or "unknown"
@@ -787,15 +796,7 @@ class LiveBackend(_BackendBase):
             f"(embedding={embedding_model}, reranker={reranker_model})"
         )
         texts = [unit.embedding_input for unit in units]
-        embeddings: list[list[float]] = []
-        for start in range(0, len(texts), self.batch_size):
-            batch = texts[start : start + self.batch_size]
-            vectors = self._embed_batch(batch)
-            embeddings.extend(vectors)
-            if progress:
-                progress(
-                    f"embed units {min(start + len(batch), len(texts))}/{len(texts)}"
-                )
+        embeddings = self.embed(texts)
         dim = len(embeddings[0]) if embeddings else EMBED_DIM
         super().__init__(units, embeddings, dim=dim)
 
@@ -841,23 +842,35 @@ class LiveBackend(_BackendBase):
         return result
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        missing = [
-            text for text in dict.fromkeys(texts) if text not in self._embed_cache
-        ]
+        missing = sorted(
+            {text for text in texts if text not in self._embed_cache},
+            key=len,
+        )
         for start in range(0, len(missing), self.batch_size):
             batch = missing[start : start + self.batch_size]
             vectors = self._embed_batch(batch)
             for text, vector in zip(batch, vectors, strict=True):
                 self._embed_cache[text] = vector
+            if self._progress and len(missing) > self.batch_size:
+                done = min(start + len(batch), len(missing))
+                self._progress(f"embed {done}/{len(missing)}")
         return [self._embed_cache[text] for text in texts]
 
     def rerank(self, query: str, pairs: list[str]) -> list[float]:
-        scores: list[float] = []
-        for start in range(0, len(pairs), self.batch_size):
-            batch = [
-                str(pair)[: self.rerank_max_chars]
-                for pair in pairs[start : start + self.batch_size]
-            ]
+        if not pairs:
+            return []
+        keys = [
+            _rerank_key(query, str(pair)[: self.rerank_max_chars])
+            for pair in pairs
+        ]
+        pending_docs: dict[bytes, str] = {}
+        for key, pair in zip(keys, pairs, strict=True):
+            if key not in self._rerank_cache and key not in pending_docs:
+                pending_docs[key] = str(pair)[: self.rerank_max_chars]
+        ordered_keys = sorted(pending_docs, key=lambda key: len(pending_docs[key]))
+        for start in range(0, len(ordered_keys), self.batch_size):
+            batch_keys = ordered_keys[start : start + self.batch_size]
+            batch = [pending_docs[key] for key in batch_keys]
             data = self._request(
                 "POST", "/rerank", {"query": query, "documents": batch}
             )
@@ -867,10 +880,16 @@ class LiveBackend(_BackendBase):
                     "Rerank response count does not match document count "
                     f"({len(batch_scores)} != {len(batch)})"
                 )
-            scores.extend(batch_scores)
-        if scores and (min(scores) < 0 or max(scores) > 1):
-            scores = [1.0 / (1.0 + math.exp(-score)) for score in scores]
-        return scores
+            if batch_scores and (min(batch_scores) < 0 or max(batch_scores) > 1):
+                batch_scores = [
+                    1.0 / (1.0 + math.exp(-score)) for score in batch_scores
+                ]
+            for key, score in zip(batch_keys, batch_scores, strict=True):
+                self._rerank_cache[key] = score
+            self._rerank_calls += 1
+            if self._progress and self._rerank_calls % 20 == 0:
+                self._progress(f"rerank requests {self._rerank_calls}")
+        return [float(self._rerank_cache[key]) for key in keys]
 
     def close(self) -> None:
         self._client.close()
@@ -971,6 +990,8 @@ def retrieve_query(
 
     ordered_ids = sorted(order, key=lambda uid: rrf_scores[uid], reverse=True)
     before_rerank = list(ordered_ids)
+    if config.rerank_candidate_limit > 0:
+        ordered_ids = ordered_ids[: config.rerank_candidate_limit]
 
     pairs = [
         by_id[uid].rerank_input[: config.rerank_max_chars] for uid in ordered_ids
@@ -1580,6 +1601,14 @@ def collect_pdf_paths(pdf_args: list[str], pdf_dir: str | None) -> list[Path]:
     return deduped
 
 
+def _rerank_key(query: str, document: str) -> bytes:
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(query.encode("utf-8"))
+    digest.update(b"\x00")
+    digest.update(document.encode("utf-8"))
+    return digest.digest()
+
+
 def _prefixed_progress(strategy_id: str, reporter: Any | None) -> Any | None:
     if reporter is None:
         return None
@@ -1598,6 +1627,8 @@ def run_bakeoff(
     progress: Any | None = None,
     backend_kind: str = "offline",
     live_config: dict[str, Any] | None = None,
+    rerank_candidate_limit: int = 0,
+    chunk_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build every selected strategy, run the gold set and return the report."""
     import chunk_audit
@@ -1613,6 +1644,7 @@ def run_bakeoff(
             "(--colab-url/--colab-token or COLAB_BASE_URL/COLAB_TOKEN)."
         )
     live_embed_cache: dict[str, list[float]] = {}
+    live_rerank_cache: dict[bytes, float] = {}
 
     if settings is None:
         from app.core.config import get_settings
@@ -1622,6 +1654,13 @@ def run_bakeoff(
         counter = embed_tokens.get_token_counter(settings.embedding_model)
     if config is None:
         config = BakeoffConfig.from_settings(settings)
+    if rerank_candidate_limit:
+        config.rerank_candidate_limit = int(rerank_candidate_limit)
+    chunk_cache: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    if chunk_cache_path is not None:
+        chunk_cache_path = Path(chunk_cache_path)
+        if chunk_cache_path.exists():
+            chunk_cache = json.loads(chunk_cache_path.read_text(encoding="utf-8"))
     selected_ids = list(strategies) if strategies else [s.id for s in STRATEGIES]
     unknown = [sid for sid in selected_ids if sid not in STRATEGY_BY_ID]
     if unknown:
@@ -1644,21 +1683,33 @@ def run_bakeoff(
             cache_key = (item.name, key)
             cached = variant_cache.get(cache_key)
             if cached is None:
-                if progress:
-                    progress(f"chunk {item.name} [{key}]")
-                built = chunk_audit.build_document_from_pages(
-                    item,
-                    settings,
-                    plan=plan_for_strategy(
-                        strategy, max_tokens=config.chunk_max_tokens
-                    ),
-                    token_counter=counter,
-                )
+                chunks = chunk_cache.get(item.name, {}).get(key)
+                if chunks is None:
+                    if progress:
+                        progress(f"chunk {item.name} [{key}]")
+                    built = chunk_audit.build_document_from_pages(
+                        item,
+                        settings,
+                        plan=plan_for_strategy(
+                            strategy, max_tokens=config.chunk_max_tokens
+                        ),
+                        token_counter=counter,
+                    )
+                    chunks = built.chunks
+                    if chunk_cache_path is not None:
+                        chunk_cache.setdefault(item.name, {})[key] = chunks
+                        chunk_cache_path.parent.mkdir(parents=True, exist_ok=True)
+                        chunk_cache_path.write_text(
+                            json.dumps(chunk_cache, ensure_ascii=False),
+                            encoding="utf-8",
+                        )
+                elif progress:
+                    progress(f"chunk cache hit {item.name} [{key}]")
                 cached = {
-                    "documentId": built.document_id,
+                    "documentId": item.name,
                     "title": item.title,
-                    "chunks": built.chunks,
-                    "pageCount": built.page_count,
+                    "chunks": chunks,
+                    "pageCount": item.page_count,
                 }
                 variant_cache[cache_key] = cached
             documents.append(cached)
@@ -1689,6 +1740,7 @@ def run_bakeoff(
                 batch_size=int(live_options.get("batch_size", 64)),
                 rerank_max_chars=config.rerank_max_chars,
                 embed_cache=live_embed_cache,
+                rerank_cache=live_rerank_cache,
                 progress=_prefixed_progress(strategy.id, progress),
             )
             backend_info = {
@@ -1704,6 +1756,14 @@ def run_bakeoff(
         finally:
             if backend_kind == "live":
                 backend.close()
+        if progress:
+            progress(
+                f"{strategy.id} done: recall@5 pre="
+                f"{metrics['recall_at_5_before_rerank']:.3f} post="
+                f"{metrics['recall_at_5_after_rerank']:.3f} "
+                f"ctx={metrics['avg_context_tokens_answerable']:.0f} "
+                f"trunc={metrics['truncation_rate_pct']:.1f}%"
+            )
         results[strategy.id] = {
             "id": strategy.id,
             "label": strategy.label,
@@ -2058,6 +2118,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Colab inference token for --backend live (default: COLAB_TOKEN)",
     )
     parser.add_argument(
+        "--rerank-candidate-limit",
+        type=int,
+        default=0,
+        help="cap rerank candidates to the top N RRF hits (0 = all; for slow live runs)",
+    )
+    parser.add_argument(
+        "--chunk-cache",
+        default="",
+        help="JSON file to reuse/store chunk variants across runs",
+    )
+    parser.add_argument(
         "--validate-gold",
         action="store_true",
         help="validate the gold schema (and unit coverage when PDFs are given)",
@@ -2159,6 +2230,8 @@ def main(argv: list[str] | None = None) -> int:
             progress=lambda message: print(f"[bakeoff] {message}", file=sys.stderr, flush=True),
             backend_kind=args.backend,
             live_config=live_config,
+            rerank_candidate_limit=args.rerank_candidate_limit,
+            chunk_cache_path=Path(args.chunk_cache) if args.chunk_cache else None,
         )
         result["gold"]["path"] = str(gold_path)
 

@@ -997,6 +997,9 @@ def test_live_backend_batches_embeddings_and_reranks(monkeypatch: pytest.MonkeyP
                 1.0 / (1.0 + math.exp(-3.0)),
             ]
         )
+        calls.clear()
+        assert backend.rerank("query", ["a", "bb", "ccc"]) == pytest.approx(scores)
+        assert calls == []
     finally:
         backend.close()
 
@@ -1102,6 +1105,99 @@ def test_run_bakeoff_live_backend_records_backend(monkeypatch: pytest.MonkeyPatc
             backend_kind="live",
             live_config={"base_url": "", "token": ""},
         )
+
+
+def test_rerank_candidate_limit_caps_only_rerank_input():
+    chunks = [
+        _chunk(f"septic shock fluid resuscitation {index}", page=1)
+        for index in range(4)
+    ]
+    index = bo.build_strategy_index(
+        [_doc("doc.pdf", chunks)], bo.STRATEGY_BY_ID["S0"], FakeCounter()
+    )
+    backend = bo.OfflineBackend(index.units)
+    config = bo.BakeoffConfig(rerank_candidate_limit=2)
+    result = bo.retrieve_query(
+        index, backend, "septic shock fluid resuscitation", config, FakeCounter()
+    )
+    assert len(result["before_rerank"]) > 2
+    assert len(result["after_rerank"]) == 2
+    assert result["final_ids"] == [
+        item["id"] for item in result["after_rerank"]
+    ][: len(result["final_ids"])]
+
+
+def test_run_bakeoff_chunk_cache_skips_rebuild(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _fake_run_setup(monkeypatch)
+    import chunk_audit
+
+    calls: list[str] = []
+    original = chunk_audit.build_document_from_pages
+
+    def counting_build(parsed, settings, *, plan=None, token_counter=None):
+        calls.append(str((plan or {}).get("chunkerStrategy")))
+        return original(
+            parsed, settings, plan=plan, token_counter=token_counter
+        )
+
+    monkeypatch.setattr(chunk_audit, "build_document_from_pages", counting_build)
+    gold = _gold(
+        [
+            _gold_question(
+                "Q1",
+                "How much crystalloid for septic shock within 3 hours?",
+                expected=[
+                    _expected(
+                        "We suggest at least 30 mL/kg crystalloid for septic shock within 3 hours.",
+                        page=2,
+                    )
+                ],
+            )
+        ]
+    )
+    validation = bo.validate_gold(gold)
+    settings = SimpleNamespace(
+        embedding_model="fake-model",
+        rrf_k=60,
+        vector_candidate_limit=80,
+        min_rerank=0.30,
+        top_k=12,
+        section_cap=3,
+        mmr_enabled=True,
+        mmr_lambda=0.7,
+        rerank_max_chars=4000,
+        parent_expansion_budget_tokens=800,
+        chunk_max_tokens=500,
+    )
+    cache_path = tmp_path / "chunks.json"
+    first = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0", "S3"],
+        settings=settings,
+        counter=FakeCounter(),
+        chunk_cache_path=cache_path,
+    )
+    assert calls == ["page_bounded_v2", "structure_v3"]
+    assert cache_path.exists()
+    calls.clear()
+    second = bo.run_bakeoff(
+        [Path("doc-a.pdf")],
+        gold,
+        validation,
+        strategies=["S0", "S3"],
+        settings=settings,
+        counter=FakeCounter(),
+        chunk_cache_path=cache_path,
+    )
+    assert calls == []
+    assert (
+        second["strategies"]["S3"]["metrics"]["recall_at_5_after_rerank"]
+        == first["strategies"]["S3"]["metrics"]["recall_at_5_after_rerank"]
+    )
 
 
 def test_gold_coverage_report_lists_unmatched_questions():
