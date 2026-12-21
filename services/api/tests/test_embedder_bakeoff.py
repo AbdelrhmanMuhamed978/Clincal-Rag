@@ -1002,3 +1002,134 @@ def test_post_unload_and_warmup_use_http_json(monkeypatch: pytest.MonkeyPatch):
     assert recorded[1][0] == "POST"
     assert recorded[1][2] == "/embed"
     assert recorded[1][3] == {"texts": ["warmup"], "mode": "document", "embedder_id": "medcpt"}
+
+
+def test_merge_result_files_recomputes_paired_stats(tmp_path: Path):
+    base_metrics = _metrics_rows(
+        [
+            {
+                "id": "Q1",
+                "answerable": True,
+                "recall_at_10_before_rerank": True,
+                "recall_at_10_after_rerank": True,
+                "answer_in_context": True,
+            },
+            {
+                "id": "Q2",
+                "answerable": True,
+                "recall_at_10_before_rerank": False,
+                "recall_at_10_after_rerank": False,
+                "answer_in_context": False,
+            },
+        ]
+    )
+    cur_metrics = _metrics_rows(
+        [
+            {
+                "id": "Q1",
+                "answerable": True,
+                "recall_at_10_before_rerank": True,
+                "recall_at_10_after_rerank": True,
+                "answer_in_context": True,
+            },
+            {
+                "id": "Q2",
+                "answerable": True,
+                "recall_at_10_before_rerank": True,
+                "recall_at_10_after_rerank": True,
+                "answer_in_context": True,
+            },
+        ]
+    )
+    for metrics, r10 in ((base_metrics, 0.5), (cur_metrics, 1.0)):
+        metrics.update(
+            {
+                "reranked": True,
+                "recall_at_10_before_rerank": r10,
+                "recall_at_10_after_rerank": r10,
+                "latency_ms_p95": 1000.0,
+                "out_of_corpus_false_retrieve_top5": 0,
+                "by_tag": {
+                    "table": {
+                        "n": 1,
+                        "recall_at_10_before_rerank": r10,
+                        "recall_at_10_after_rerank": r10,
+                    }
+                },
+            }
+        )
+
+    def entry(embedder_id: str, key: str, metrics: dict[str, Any], baseline: bool):
+        return {
+            "id": key,
+            "embedder_id": embedder_id,
+            "header_mode": "none",
+            "reranker_id": "bge_reranker_large",
+            "is_baseline": baseline,
+            "metrics": metrics,
+            "embedding": {"peak_vram_mb": 1000.0},
+            "paired_vs_baseline": {"stale": True},
+            "decision": {"stale": True},
+        }
+
+    base_key = "pubmedbert_msmarco|header=none|rerank=bge_reranker_large"
+    cand_key = "bge_large_en_v1_5|header=none|rerank=bge_reranker_large"
+    common = {
+        "phase": "E2",
+        "split": {
+            "name": "dev",
+            "final": False,
+            "baseline_embedder": "pubmedbert_msmarco",
+        },
+        "notes": [],
+    }
+    first = tmp_path / "baseline.json"
+    second = tmp_path / "candidate.json"
+    first.write_text(
+        json.dumps(
+            {
+                **common,
+                "generated_at": "2026-12-21T00:00:00+00:00",
+                "results": {
+                    base_key: entry(
+                        "pubmedbert_msmarco", base_key, base_metrics, True
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    second.write_text(
+        json.dumps(
+            {
+                **common,
+                "generated_at": "2026-12-21T01:00:00+00:00",
+                "results": {
+                    cand_key: entry(
+                        "bge_large_en_v1_5", cand_key, cur_metrics, False
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged = eb.merge_result_files([first, second], resamples=100, seed=7)
+    assert set(merged["results"]) == {base_key, cand_key}
+    assert all(
+        "_generated_at" not in item for item in merged["results"].values()
+    )
+    candidate = merged["results"][cand_key]
+    paired = candidate["paired_vs_baseline"]["metrics"]["recall_at_10_before_rerank"]
+    assert paired["gained_ids"] == ["Q2"]
+    assert paired["lost_ids"] == []
+    # One gained question out of two leaves the paired CI lower bound at 0,
+    # so the pre-registered "CI positive" check fails on this tiny sample.
+    assert candidate["decision"]["checks"]["paired_ci_positive"] is False
+    assert candidate["decision"]["eligible"] is False
+    assert merged["ranking"][0] == cand_key
+    assert merged["shortlist"][0]["embedder_id"] == "pubmedbert_msmarco"
+    assert any("Combined from separate" in note for note in merged["notes"])
+    assert "E2 Embedder bake-off" in eb.render_markdown(merged)
+
+    with pytest.raises(SystemExit):
+        eb.merge_result_files([])

@@ -751,6 +751,64 @@ def evaluate_config(
     return metrics
 
 
+def rank_and_shortlist(
+    results: dict[str, dict[str, Any]],
+    baseline_embedder: str = DEFAULT_BASELINE_EMBEDDER,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Rank configs and shortlist baseline + two best candidate embedders."""
+    ranking = sorted(
+        results.values(),
+        key=lambda item: (
+            -float(item["metrics"].get("recall_at_10_before_rerank", 0.0)),
+            -float(item["metrics"].get("recall_at_10_after_rerank", 0.0)),
+            -float(item["metrics"].get("mrr", 0.0)),
+            float(item["metrics"].get("latency_ms_p95", 0.0)),
+        ),
+    )
+    shortlist: list[dict[str, Any]] = []
+    best_by_embedder: dict[str, dict[str, Any]] = {}
+    for entry in ranking:
+        best_by_embedder.setdefault(entry["embedder_id"], entry)
+    baseline_best = best_by_embedder.get(baseline_embedder)
+    if baseline_best is not None:
+        shortlist.append(
+            {
+                "embedder_id": baseline_embedder,
+                "config_id": baseline_best["id"],
+                "is_baseline": True,
+                "recall_at_10_before_rerank": baseline_best["metrics"].get(
+                    "recall_at_10_before_rerank"
+                ),
+                "recall_at_10_after_rerank": baseline_best["metrics"].get(
+                    "recall_at_10_after_rerank"
+                ),
+                "mrr": baseline_best["metrics"].get("mrr"),
+            }
+        )
+    others = [
+        entry
+        for entry in ranking
+        if entry["embedder_id"] != baseline_embedder
+        and best_by_embedder.get(entry["embedder_id"]) is entry
+    ]
+    for entry in others[:2]:
+        shortlist.append(
+            {
+                "embedder_id": entry["embedder_id"],
+                "config_id": entry["id"],
+                "is_baseline": False,
+                "recall_at_10_before_rerank": entry["metrics"].get(
+                    "recall_at_10_before_rerank"
+                ),
+                "recall_at_10_after_rerank": entry["metrics"].get(
+                    "recall_at_10_after_rerank"
+                ),
+                "mrr": entry["metrics"].get("mrr"),
+            }
+        )
+    return [entry["id"] for entry in ranking], shortlist
+
+
 def evaluate_decision(
     entry: dict[str, Any],
     baseline_entry: dict[str, Any],
@@ -1221,56 +1279,7 @@ def run_embedder_bakeoff(
         )
         entry["decision"] = evaluate_decision(entry, baseline_entry)
 
-    ranking = sorted(
-        results.values(),
-        key=lambda item: (
-            -float(item["metrics"].get("recall_at_10_before_rerank", 0.0)),
-            -float(item["metrics"].get("recall_at_10_after_rerank", 0.0)),
-            -float(item["metrics"].get("mrr", 0.0)),
-            float(item["metrics"].get("latency_ms_p95", 0.0)),
-        ),
-    )
-    shortlist: list[dict[str, Any]] = []
-    best_by_embedder: dict[str, dict[str, Any]] = {}
-    for entry in ranking:
-        best_by_embedder.setdefault(entry["embedder_id"], entry)
-    baseline_best = best_by_embedder.get(baseline_embedder)
-    if baseline_best is not None:
-        shortlist.append(
-            {
-                "embedder_id": baseline_embedder,
-                "config_id": baseline_best["id"],
-                "is_baseline": True,
-                "recall_at_10_before_rerank": baseline_best["metrics"].get(
-                    "recall_at_10_before_rerank"
-                ),
-                "recall_at_10_after_rerank": baseline_best["metrics"].get(
-                    "recall_at_10_after_rerank"
-                ),
-                "mrr": baseline_best["metrics"].get("mrr"),
-            }
-        )
-    others = [
-        entry
-        for entry in ranking
-        if entry["embedder_id"] != baseline_embedder
-        and best_by_embedder.get(entry["embedder_id"]) is entry
-    ]
-    for entry in others[:2]:
-        shortlist.append(
-            {
-                "embedder_id": entry["embedder_id"],
-                "config_id": entry["id"],
-                "is_baseline": False,
-                "recall_at_10_before_rerank": entry["metrics"].get(
-                    "recall_at_10_before_rerank"
-                ),
-                "recall_at_10_after_rerank": entry["metrics"].get(
-                    "recall_at_10_after_rerank"
-                ),
-                "mrr": entry["metrics"].get("mrr"),
-            }
-        )
+    ranking, shortlist = rank_and_shortlist(results, baseline_embedder)
 
     split_counts = bo.gold_split_counts(eval_gold)
     return {
@@ -1315,7 +1324,7 @@ def run_embedder_bakeoff(
             "min_rerank": rerank_min_score,
         },
         "results": results,
-        "ranking": [entry["id"] for entry in ranking],
+        "ranking": ranking,
         "shortlist": shortlist,
         "notes": [
             "Dev split only; no test-split questions were scored.",
@@ -1328,6 +1337,90 @@ def run_embedder_bakeoff(
             "by construction and reported as a diagnostic only.",
         ],
     }
+
+
+# ---------------------------------------------------------------------------
+# Merge separate per-embedder runs (used when a tunnel drops mid-E2)
+# ---------------------------------------------------------------------------
+
+
+def merge_result_files(
+    paths: list[Path | str],
+    *,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+) -> dict[str, Any]:
+    """Combine per-embedder E2 result JSONs and recompute all paired stats."""
+    if not paths:
+        raise SystemExit("merge needs at least one result JSON")
+    runs: list[dict[str, Any]] = []
+    for path in paths:
+        runs.append(json.loads(Path(path).read_text(encoding="utf-8")))
+    first = runs[0]
+    if first.get("phase") != "E2":
+        raise SystemExit("merge inputs must be E2 result JSON files")
+    if any(run.get("split", {}).get("final") for run in runs):
+        raise SystemExit("refusing to merge a --final test-split run")
+    baseline_embedder = str(
+        first.get("split", {}).get("baseline_embedder")
+        or DEFAULT_BASELINE_EMBEDDER
+    )
+    results: dict[str, dict[str, Any]] = {}
+    source_runs: list[dict[str, Any]] = []
+    for run in runs:
+        source_runs.append(
+            {
+                "generated_at": run.get("generated_at"),
+                "colab_url": (run.get("backend") or {}).get("base_url"),
+                "split": (run.get("split") or {}).get("name"),
+                "final": bool((run.get("split") or {}).get("final")),
+            }
+        )
+        generated = str(run.get("generated_at") or "")
+        for key, entry in (run.get("results") or {}).items():
+            previous = results.get(key)
+            if previous is None or generated >= str(
+                previous.get("_generated_at") or ""
+            ):
+                results[key] = {**entry, "_generated_at": generated}
+    for entry in results.values():
+        entry.pop("_generated_at", None)
+        entry["paired_vs_baseline"] = None
+        entry["decision"] = None
+    for entry in results.values():
+        if entry.get("is_baseline"):
+            continue
+        baseline_key = _config_key(
+            baseline_embedder,
+            entry["header_mode"],
+            entry.get("reranker_id"),
+        )
+        baseline_entry = results.get(baseline_key)
+        if baseline_entry is None:
+            continue
+        entry["paired_vs_baseline"] = paired_vs_baseline(
+            entry["metrics"],
+            baseline_entry["metrics"],
+            resamples=resamples,
+            seed=seed,
+        )
+        entry["decision"] = evaluate_decision(entry, baseline_entry)
+    ranking, shortlist = rank_and_shortlist(results, baseline_embedder)
+    merged: dict[str, Any] = {
+        **first,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "results": results,
+        "ranking": ranking,
+        "shortlist": shortlist,
+        "source_runs": source_runs,
+        "bootstrap": {"resamples": int(resamples), "seed": int(seed), "level": 0.95},
+        "notes": [
+            *(first.get("notes") or []),
+            "Combined from separate per-embedder live runs; paired comparisons "
+            "and decisions were recomputed on the merged config set.",
+        ],
+    }
+    return merged
 
 
 # ---------------------------------------------------------------------------
@@ -1734,6 +1827,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="JSON page text dump (documentId -> pages with text)",
     )
     parser.add_argument(
+        "--merge",
+        action="append",
+        default=[],
+        help=(
+            "merge existing per-embedder E2 result JSONs (repeatable or "
+            "comma-separated) instead of calling the live server"
+        ),
+    )
+    parser.add_argument(
         "--variant-key",
         default=DEFAULT_VARIANT_KEY,
         help=f"chunk cache variant key (default: {DEFAULT_VARIANT_KEY})",
@@ -1853,6 +1955,27 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    if args.merge:
+        paths: list[str] = []
+        for value in args.merge:
+            paths.extend(part.strip() for part in value.split(",") if part.strip())
+        result = merge_result_files(
+            paths, resamples=args.resamples, seed=args.seed
+        )
+        markdown = render_markdown(result)
+        if args.out:
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        if args.md:
+            md_path = Path(args.md)
+            md_path.parent.mkdir(parents=True, exist_ok=True)
+            md_path.write_text(markdown, encoding="utf-8")
+        sys.stdout.write(markdown)
+        return 0
     if args.split in ("test", "all") and not args.final:
         print(
             "The test split is reserved for milestone runs; pass --final "
