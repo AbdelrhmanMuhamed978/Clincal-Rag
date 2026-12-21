@@ -132,10 +132,13 @@ Implementation notes for E2a (`scripts/embedder_bakeoff.py`):
   re-parsing; page signals are computed from the same page text).
 - Both header modes use the SAME S2 unit set; only `embedding_input` changes
   (structured header recomputed from the S2 chunk, rerank input unchanged).
-- Each config gets its own SQLite live cache
-  (`<embedder>__<header>__<rerank|none>.sqlite`) so cold embedding and rerank
-  timings are not distorted by cache hits from another config; a resumed run
-  reuses cached items and records how many units were actually embedded.
+- Each (embedder, header) gets its own SQLite live cache
+  (`<embedder>__<header>.sqlite`) so cold embedding and rerank timings are not
+  distorted by cache hits from another config. Settings (a) and (b) share the
+  file: setting (b) reuses the unit embeddings cached by setting (a) (timing
+  carried over in the report), while rerank scores stay cold because setting
+  (a) never reranks. A resumed run reuses cached items and records how many
+  units were actually embedded.
 - A warmup `/embed` call loads the profile weights before timing unit
   embeddings; peak VRAM still includes the loaded weights.
 - Setting (a) reports RRF top-12 context for answer-in-context; setting (b)

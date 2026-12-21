@@ -865,9 +865,13 @@ def test_run_embedder_bakeoff_matrix_and_artifacts(
     assert len(unloads) == 2
     assert all(p["kind"] == "embedder" for p in unloads)
     assert {p["id"] for p in unloads} == {"pubmedbert_msmarco", "bge_large_en_v1_5"}
-    # Per-config disk cache files were created and used.
+    # Per-(embedder, header) disk cache files were created and used; setting
+    # (b) reuses the unit embeddings cached by setting (a).
     files = sorted(path.name for path in cache_dir.glob("*.sqlite"))
-    assert len(files) == len(expected_keys)
+    assert len(files) == 4
+    assert candidate["embedding"]["embed_timing_carried_from"] == no_rerank_key
+    assert no_rerank["embedding"]["embed_texts"] == 3
+    assert "embed_timing_carried_from" not in no_rerank["embedding"]
     # Ranking and shortlist are populated.
     assert result["ranking"]
     assert result["shortlist"]

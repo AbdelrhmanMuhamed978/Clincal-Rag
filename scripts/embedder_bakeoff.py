@@ -1030,6 +1030,7 @@ def run_embedder_bakeoff(
         cache_root.mkdir(parents=True, exist_ok=True)
     results: dict[str, dict[str, Any]] = {}
     ordered_keys: list[str] = []
+    embed_timing: dict[tuple[str, str], dict[str, Any]] = {}
 
     for embedder_id in selected_embedders:
         if progress:
@@ -1053,10 +1054,12 @@ def run_embedder_bakeoff(
                 )
                 disk_cache = None
                 if cache_root is not None:
-                    suffix = "rerank" if use_reranker else "none"
-                    cache_path = (
-                        cache_root / f"{embedder_id}__{header_mode}__{suffix}.sqlite"
-                    )
+                    # Settings (a) and (b) share one file per (embedder,
+                    # header): unit embeddings are identical, so setting (b)
+                    # reuses them, while setting (a) never writes rerank scores
+                    # so rerank stays cold for setting (b). Header modes use
+                    # separate files because their embedding inputs differ.
+                    cache_path = cache_root / f"{embedder_id}__{header_mode}.sqlite"
                     disk_cache = bo.LiveDiskCache(cache_path)
                 backend = bo.LiveBackend(
                     index.units,
@@ -1113,6 +1116,35 @@ def run_embedder_bakeoff(
                         disk_cache.close()
                 embed_texts = int(unit_embed_stats.get("texts", 0))
                 embed_wall = float(unit_embed_stats.get("wall_ms", 0.0))
+                scope = (embedder_id, header_mode)
+                embed_timing_fields: dict[str, Any] = {
+                    "embed_requests": int(unit_embed_stats.get("requests", 0)),
+                    "embed_texts": embed_texts,
+                    "embed_wall_ms": bo._round(embed_wall, 2),
+                    "embed_ms_per_1000_units": bo._round(
+                        embed_wall / embed_texts * 1000.0, 2
+                    )
+                    if embed_texts
+                    else None,
+                    "embed_peak_vram_mb": bo._round(embed_peak, 2),
+                }
+                if embed_texts > 0:
+                    embed_timing[scope] = {
+                        **embed_timing_fields,
+                        "source_config": key,
+                    }
+                elif scope in embed_timing:
+                    carried = embed_timing[scope]
+                    embed_timing_fields = {
+                        "embed_requests": carried["embed_requests"],
+                        "embed_texts": carried["embed_texts"],
+                        "embed_wall_ms": carried["embed_wall_ms"],
+                        "embed_ms_per_1000_units": carried[
+                            "embed_ms_per_1000_units"
+                        ],
+                        "embed_peak_vram_mb": carried["embed_peak_vram_mb"],
+                        "embed_timing_carried_from": carried["source_config"],
+                    }
                 rerank_pairs = int(rerank_stats.get("pairs", 0))
                 rerank_wall = float(rerank_stats.get("wall_ms", 0.0))
                 entry: dict[str, Any] = {
@@ -1134,15 +1166,7 @@ def run_embedder_bakeoff(
                         "dim": int(backend.dim),
                         "vector_bytes_f32": int(backend.dim) * 4,
                         "units": len(index.units),
-                        "embed_requests": int(unit_embed_stats.get("requests", 0)),
-                        "embed_texts": embed_texts,
-                        "embed_wall_ms": bo._round(embed_wall, 2),
-                        "embed_ms_per_1000_units": bo._round(
-                            embed_wall / embed_texts * 1000.0, 2
-                        )
-                        if embed_texts
-                        else None,
-                        "embed_peak_vram_mb": bo._round(embed_peak, 2),
+                        **embed_timing_fields,
                         "peak_vram_mb": bo._round(peak_vram_mb, 2),
                         "health_peak_vram_mb": bo._round(
                             health_peak_after, 2
