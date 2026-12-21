@@ -1202,6 +1202,17 @@ class LiveBackend(_BackendBase):
         self._disk_cache = disk_cache
         self._progress = progress
         self._rerank_calls = 0
+        self.embed_stats: dict[str, float] = {
+            "requests": 0,
+            "texts": 0,
+            "wall_ms": 0.0,
+        }
+        self.rerank_stats: dict[str, float] = {
+            "requests": 0,
+            "pairs": 0,
+            "wall_ms": 0.0,
+        }
+        self.peak_vram_mb = 0.0
         self.health = self._fetch_health()
         self.embedder_profile = self._effective_embedder_profile(
             get_embedder_profile(embedder_id)
@@ -1331,9 +1342,21 @@ class LiveBackend(_BackendBase):
             return replace(profile, model=str(legacy))
         return profile
 
+    def _record_peak(self, data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        value = data.get("peak_vram_mb")
+        if value is None:
+            return
+        try:
+            self.peak_vram_mb = max(self.peak_vram_mb, float(value))
+        except (TypeError, ValueError):
+            return
+
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        started = time.perf_counter()
         data = self._request(
             "POST",
             "/embed",
@@ -1343,6 +1366,11 @@ class LiveBackend(_BackendBase):
                 "embedder_id": self.embedder_profile.id,
             },
         )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self.embed_stats["requests"] += 1
+        self.embed_stats["texts"] += len(texts)
+        self.embed_stats["wall_ms"] += elapsed_ms
+        self._record_peak(data)
         vectors = data.get("vectors") or []
         if len(vectors) != len(texts):
             raise RuntimeError(
@@ -1407,6 +1435,7 @@ class LiveBackend(_BackendBase):
         for start in range(0, len(ordered_keys), self.batch_size):
             batch_keys = ordered_keys[start : start + self.batch_size]
             batch = [pending_docs[key] for key in batch_keys]
+            started = time.perf_counter()
             data = self._request(
                 "POST",
                 "/rerank",
@@ -1416,6 +1445,11 @@ class LiveBackend(_BackendBase):
                     "reranker_id": self.reranker_profile.id,
                 },
             )
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            self.rerank_stats["requests"] += 1
+            self.rerank_stats["pairs"] += len(batch)
+            self.rerank_stats["wall_ms"] += elapsed_ms
+            self._record_peak(data)
             batch_scores = [float(score) for score in data.get("scores", [])]
             if len(batch_scores) != len(batch):
                 raise RuntimeError(

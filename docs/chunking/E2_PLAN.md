@@ -103,14 +103,44 @@ gold matching, RRF/retrieval mirror, and `LiveBackend`):
 Embedder wins if, on the dev split, recall@10 before rerank improves by at
 least +3 percentage points vs the baseline, the paired bootstrap 95% CI is
 positive, there is no loss on the table tag, OOC false top-5 is 0 with the
-calibrated reranker threshold, and it fits the VRAM/latency budget (T4
-16 GB, query p95 within the current live budget). Reranker wins if recall@10
-after rerank does not drop, MRR improves or latency falls by at least 30% at
-equal recall, and calibration gives OOC false top-5 = 0 with the least loss
-of answerable recall. If the 95% CI half-width for the decision metric
-exceeds 6 percentage points, run E5 synthetic-question screening before
+calibrated reranker threshold, and it fits the VRAM/latency budget. Reranker
+wins if recall@10 after rerank does not drop, MRR improves or latency falls by
+at least 30% at equal recall, and calibration gives OOC false top-5 = 0 with
+the least loss of answerable recall. If the 95% CI half-width for the decision
+metric exceeds 6 percentage points, run E5 synthetic-question screening before
 deciding. Never reuse 0.30 for a new reranker; each reranker is calibrated in
 E3.
+
+Concrete budget constants (fixed before the E2 run, implemented in
+`scripts/embedder_bakeoff.py`):
+
+- peak VRAM `<= 15,360 MB` (15 GiB usable on a 16 GB T4), measured as the max
+  of per-call response `peak_vram_mb` during the config and a `/health` peak
+  that increased during the config;
+- query latency p95 `<= 12,000 ms` end-to-end through the tunnel (reference
+  live dev baseline p95 was 5,642 ms);
+- recall@10 before rerank gain `>= +3.0 pp`;
+- paired bootstrap 95% CI lower bound `> 0`;
+- table-tag recall@10 (before rerank, and after rerank in setting (b)) `>=`
+  baseline;
+- OOC false top-5 `== 0` in setting (b) with the calibrated threshold;
+- E5 trigger: paired CI half-width `> 6.0 pp` on recall@10 before rerank.
+
+Implementation notes for E2a (`scripts/embedder_bakeoff.py`):
+
+- Corpus comes from the cached S2 chunks plus the page-text dump (no PDF
+  re-parsing; page signals are computed from the same page text).
+- Both header modes use the SAME S2 unit set; only `embedding_input` changes
+  (structured header recomputed from the S2 chunk, rerank input unchanged).
+- Each config gets its own SQLite live cache
+  (`<embedder>__<header>__<rerank|none>.sqlite`) so cold embedding and rerank
+  timings are not distorted by cache hits from another config; a resumed run
+  reuses cached items and records how many units were actually embedded.
+- A warmup `/embed` call loads the profile weights before timing unit
+  embeddings; peak VRAM still includes the loaded weights.
+- Setting (a) reports RRF top-12 context for answer-in-context; setting (b)
+  reuses `chunk_bakeoff.retrieve_query` (threshold, dedupe, section cap, MMR,
+  top_k=12) so the baseline numbers stay comparable with Task 3.
 
 ## Risks / open questions
 
