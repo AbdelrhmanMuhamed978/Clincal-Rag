@@ -36,11 +36,15 @@ class _RecordingProvider:
         self.rerank_calls: list[tuple[str, list[str]]] = []
         self.prompts: list[str] = []
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], **kwargs: object
+    ) -> list[list[float]]:
         self.embed_batches.append(list(texts))
         return [[0.0] * 4 for _ in texts]
 
-    async def rerank(self, query: str, documents: list[str]) -> list[float]:
+    async def rerank(
+        self, query: str, documents: list[str], **kwargs: object
+    ) -> list[float]:
         self.rerank_calls.append((query, list(documents)))
         return [0.5] * len(documents)
 

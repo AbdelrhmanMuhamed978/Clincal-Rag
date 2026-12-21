@@ -18,6 +18,7 @@ import httpx
 from app.core.config import get_settings
 from app.core.errors import AppError, ServiceUnavailable
 from app.core.logging import get_logger
+from app.rag.embedder_profiles import get_embedder_profile, get_reranker_profile
 from app.repositories import workspaces as workspaces_repo
 from app.services import egress
 
@@ -51,7 +52,12 @@ class ColabProvider:
         self.base_url = settings.colab_base_url.rstrip("/")
         self.token = settings.colab_token
         self.timeout = settings.colab_timeout_seconds
-        self.embedding_model = settings.embedding_model
+        self.embedding_model = get_embedder_profile(
+            getattr(settings, "embedding_profile", None)
+        ).query_model
+        self.reranker_model = get_reranker_profile(
+            getattr(settings, "reranker_profile", None)
+        ).model
         self.default_model = settings.colab_llm_model
         self.default_context_window = settings.colab_context_window
         self.default_max_output = settings.colab_max_output
@@ -117,6 +123,11 @@ class ColabProvider:
                 ),
                 "embeddingModel": data.get("embedding_model"),
                 "rerankerModel": data.get("reranker_model"),
+                "embedders": data.get("embedders") or {},
+                "rerankers": data.get("rerankers") or {},
+                "activeProfiles": data.get("active") or {},
+                "peakVramMb": data.get("peak_vram_mb"),
+                "maxLoadedModels": data.get("max_loaded_models"),
                 "loaded": data.get("loaded") or {},
             }
         except Exception as exc:
@@ -136,12 +147,33 @@ class ColabProvider:
         self._health_data = None
         self._health_at = 0.0
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        data = await self._request("POST", "/embed", {"texts": texts})
+    async def embed(
+        self,
+        texts: list[str],
+        *,
+        mode: str = "document",
+        embedder_id: str | None = None,
+    ) -> list[list[float]]:
+        payload: dict[str, Any] = {"texts": texts, "mode": mode}
+        if embedder_id:
+            payload["embedder_id"] = embedder_id
+        data = await self._request("POST", "/embed", payload)
         vectors = data.get("vectors") or []
         if len(vectors) != len(texts):
             raise InferenceError("Embedding response count does not match input count")
-        dim = get_settings().embedding_dim
+        profile = get_embedder_profile(
+            embedder_id or getattr(get_settings(), "embedding_profile", None)
+        )
+        dim = profile.dimension
+        if data.get("embedder_id") and data["embedder_id"] != profile.id:
+            raise InferenceError(
+                f"Embedding profile mismatch: requested {profile.id}, "
+                f"server used {data['embedder_id']}"
+            )
+        if data.get("dim") is not None and int(data["dim"]) != dim:
+            raise InferenceError(
+                f"Embedding dimension mismatch: expected {dim}, got {data['dim']}"
+            )
         for vector in vectors:
             if len(vector) != dim:
                 raise InferenceError(
@@ -149,19 +181,36 @@ class ColabProvider:
                 )
         return vectors
 
-    async def rerank(self, query: str, documents: list[str]) -> list[float]:
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        reranker_id: str | None = None,
+    ) -> list[float]:
         if not documents:
             return []
         scores: list[float] = []
+        server_activated = False
         # The inference server accepts at most 64 documents per request.
         for start in range(0, len(documents), 64):
             batch = documents[start : start + 64]
-            data = await self._request("POST", "/rerank", {"query": query, "documents": batch})
+            payload: dict[str, Any] = {"query": query, "documents": batch}
+            if reranker_id:
+                payload["reranker_id"] = reranker_id
+            data = await self._request("POST", "/rerank", payload)
+            if "score_activation" in data:
+                server_activated = True
             batch_scores = [float(s) for s in data.get("scores", [])]
             if len(batch_scores) != len(batch):
                 raise InferenceError("Rerank response count does not match document count")
             scores.extend(batch_scores)
-        if scores and (min(scores) < 0 or max(scores) > 1):
+        # Legacy servers returned raw logits without naming the activation.
+        if (
+            not server_activated
+            and scores
+            and (min(scores) < 0 or max(scores) > 1)
+        ):
             scores = [1 / (1 + math.exp(-s)) for s in scores]
         return scores
 
@@ -450,12 +499,28 @@ class InferenceService:
             "groq": await self.groq.health(),
         }
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        return await self.colab.embed(egress.redact_texts(texts))
+    async def embed(
+        self,
+        texts: list[str],
+        *,
+        mode: str = "document",
+        embedder_id: str | None = None,
+    ) -> list[list[float]]:
+        return await self.colab.embed(
+            egress.redact_texts(texts), mode=mode, embedder_id=embedder_id
+        )
 
-    async def rerank(self, query: str, documents: list[str]) -> list[float]:
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        reranker_id: str | None = None,
+    ) -> list[float]:
         return await self.colab.rerank(
-            egress.redact_text(query), egress.redact_texts(documents)
+            egress.redact_text(query),
+            egress.redact_texts(documents),
+            reranker_id=reranker_id,
         )
 
     def auxiliary_provider(self, preferred: str | None = None) -> str:

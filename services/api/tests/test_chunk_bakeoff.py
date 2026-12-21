@@ -1287,19 +1287,19 @@ def test_live_disk_cache_round_trip_and_persistence(tmp_path: Path):
     cache = bo.LiveDiskCache(cache_path)
     try:
         assert cache.get_embedding("missing") is None
-        assert cache.get_rerank(b"\x00" * 16) is None
+        assert cache.get_rerank("missing") is None
         cache.put_embeddings([])
         cache.put_rerank([])
         cache.put_embeddings([("k1", [0.5, -1.25, 3.0])])
-        cache.put_rerank([(b"a" * 16, 0.875)])
+        cache.put_rerank([("r1", 0.875)])
         assert cache.get_embedding("k1") == pytest.approx([0.5, -1.25, 3.0])
-        assert cache.get_rerank(b"a" * 16) == pytest.approx(0.875)
+        assert cache.get_rerank("r1") == pytest.approx(0.875)
     finally:
         cache.close()
     reopened = bo.LiveDiskCache(cache_path)
     try:
         assert reopened.get_embedding("k1") == pytest.approx([0.5, -1.25, 3.0])
-        assert reopened.get_rerank(b"a" * 16) == pytest.approx(0.875)
+        assert reopened.get_rerank("r1") == pytest.approx(0.875)
         reopened.put_embeddings([("k1", [9.0, 0.0, 0.0])])
         assert reopened.get_embedding("k1") == pytest.approx([9.0, 0.0, 0.0])
     finally:

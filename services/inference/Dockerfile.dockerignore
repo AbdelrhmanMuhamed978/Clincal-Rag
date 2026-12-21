@@ -1,0 +1,6 @@
+# The inference image build context is the repository root (so it can copy the
+# canonical profile registry from services/api). Send only the two files the
+# Dockerfile actually copies.
+*
+!services/inference/server.py
+!services/api/app/rag/embedder_profiles.py

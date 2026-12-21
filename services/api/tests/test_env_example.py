@@ -28,6 +28,7 @@ ENV_EXAMPLE = REPO_ROOT / ".env.example"
 INFRA_ONLY_KEYS = {
     "GPU_MEMORY_UTILIZATION",
     "INFERENCE_TOKEN",
+    "MAX_LOADED_MODELS",
     "MAX_MODEL_LEN",
     "MONGO_ROOT_PASSWORD",
     "MONGO_ROOT_USERNAME",
@@ -140,7 +141,17 @@ def validate(entries: dict[str, EnvEntry]) -> list[str]:
             continue
         if key not in TIER1_KEYS or key.lower() not in fields:
             continue
-        default = fields[key.lower()].default
+        if key == "MIN_RERANK" and fields["min_rerank"].default is None:
+            # Profile-derived default: the example documents the baseline
+            # reranker profile's calibrated_min_score.
+            from app.rag.embedder_profiles import (
+                DEFAULT_RERANKER_ID,
+                get_reranker_profile,
+            )
+
+            default = get_reranker_profile(DEFAULT_RERANKER_ID).calibrated_min_score
+        else:
+            default = fields[key.lower()].default
         if not _default_matches(default, entry.value):
             errors.append(
                 f"{key}:{entry.line_number}: value {entry.value!r} != code default "

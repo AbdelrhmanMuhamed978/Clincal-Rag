@@ -106,7 +106,9 @@ services:
     restart: "no"
 
   inference:
-    build: ../services/inference
+    build:
+      context: ../..
+      dockerfile: services/inference/Dockerfile
     profiles: ["gpu"]
     gpus: all
     environment:
@@ -115,6 +117,9 @@ services:
       LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-pritamdeka/S-PubMedBert-MS-MARCO}
       RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-large}
+      EMBEDDING_PROFILE: ${EMBEDDING_PROFILE:-pubmedbert_msmarco}
+      RERANKER_PROFILE: ${RERANKER_PROFILE:-bge_reranker_large}
+      MAX_LOADED_MODELS: ${MAX_LOADED_MODELS:-2}
       GPU_MEMORY_UTILIZATION: ${GPU_MEMORY_UTILIZATION:-0.8}
       MAX_MODEL_LEN: ${MAX_MODEL_LEN:-8192}
     ports:

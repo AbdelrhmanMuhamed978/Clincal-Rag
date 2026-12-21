@@ -47,7 +47,7 @@ import sys
 import time
 from array import array
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -63,6 +63,14 @@ for _path in (str(API_DIR), str(SCRIPTS_DIR)):
 
 from app.rag import chunker, embed_tokens, evidence_eligibility, query_expansion  # noqa: E402
 from app.rag import pipeline as rag_pipeline  # noqa: E402
+from app.rag.embedder_profiles import (  # noqa: E402
+    EmbedderProfile,
+    RerankerProfile,
+    embedding_cache_key,
+    get_embedder_profile,
+    get_reranker_profile,
+    rerank_cache_key,
+)
 from app.services import analysis as analysis_service  # noqa: E402
 
 HEADING_ONLY_MAX_CHARS = 80
@@ -1097,7 +1105,7 @@ class LiveDiskCache:
         )
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS rerank ("
-            "key BLOB PRIMARY KEY, score REAL NOT NULL)"
+            "key TEXT PRIMARY KEY, score REAL NOT NULL)"
         )
         self._conn.commit()
 
@@ -1120,13 +1128,13 @@ class LiveDiskCache:
         )
         self._conn.commit()
 
-    def get_rerank(self, key: bytes) -> float | None:
+    def get_rerank(self, key: str) -> float | None:
         row = self._conn.execute(
             "SELECT score FROM rerank WHERE key = ?", (key,)
         ).fetchone()
         return None if row is None else float(row[0])
 
-    def put_rerank(self, items: list[tuple[bytes, float]]) -> None:
+    def put_rerank(self, items: list[tuple[str, float]]) -> None:
         if not items:
             return
         self._conn.executemany(
@@ -1162,11 +1170,13 @@ class LiveBackend(_BackendBase):
         batch_size: int = 64,
         rerank_max_chars: int = RERANK_MAX_CHARS_DEFAULT,
         embed_cache: dict[str, list[float]] | None = None,
-        rerank_cache: dict[bytes, float] | None = None,
+        rerank_cache: dict[str, float] | None = None,
         disk_cache: LiveDiskCache | None = None,
         progress: Any = None,
         max_retries: int = 3,
         retry_delay: float = 5.0,
+        embedder_id: str | None = None,
+        reranker_id: str | None = None,
     ) -> None:
         if not base_url or not token:
             raise ValueError("Live backend requires a Colab base URL and token")
@@ -1181,19 +1191,28 @@ class LiveBackend(_BackendBase):
         self._embed_cache: dict[str, list[float]] = (
             embed_cache if embed_cache is not None else {}
         )
-        self._rerank_cache: dict[bytes, float] = (
+        self._rerank_cache: dict[str, float] = (
             rerank_cache if rerank_cache is not None else {}
         )
         self._disk_cache = disk_cache
         self._progress = progress
         self._rerank_calls = 0
         self.health = self._fetch_health()
-        self._embedding_model = str(self.health.get("embedding_model") or "")
-        self._reranker_model = str(self.health.get("reranker_model") or "")
+        self.embedder_profile = self._effective_embedder_profile(
+            get_embedder_profile(embedder_id)
+        )
+        self.reranker_profile = self._effective_reranker_profile(
+            get_reranker_profile(reranker_id)
+        )
+        self._embedding_model = self.embedder_profile.query_model
+        self._reranker_model = self.reranker_profile.model
         self.description = (
-            "PubMedBERT embeddings + bge-reranker via the Colab inference server "
-            f"(embedding={self._embedding_model or 'unknown'}, "
-            f"reranker={self._reranker_model or 'unknown'})"
+            f"{self.embedder_profile.id} embeddings + "
+            f"{self.reranker_profile.id} via the inference server "
+            f"(embedding={self._embedding_model}@"
+            f"{self.embedder_profile.document_revision[:8]}, "
+            f"reranker={self._reranker_model}@"
+            f"{self.reranker_profile.revision[:8]})"
         )
         texts = [unit.embedding_input for unit in units]
         embeddings = self.embed(texts)
@@ -1250,10 +1269,75 @@ class LiveBackend(_BackendBase):
     def _fetch_health(self) -> dict[str, Any]:
         return self._request("GET", "/health")
 
+    def _effective_embedder_profile(self, profile: EmbedderProfile) -> EmbedderProfile:
+        """Use server-reported profile metadata when present (legacy fallback)."""
+        embedders = self.health.get("embedders")
+        info = embedders.get(profile.id) if isinstance(embedders, dict) else None
+        if isinstance(info, dict):
+            updates = {
+                name: info[name]
+                for name in (
+                    "query_model",
+                    "document_model",
+                    "query_revision",
+                    "document_revision",
+                    "query_prefix",
+                    "document_prefix",
+                    "query_max_seq_length",
+                    "document_max_seq_length",
+                    "pooling",
+                    "dtype",
+                    "normalize",
+                    "loader",
+                    "append_eos",
+                    "padding_side",
+                )
+                if info.get(name) is not None
+            }
+            return replace(profile, **updates) if updates else profile
+        legacy = self.health.get("embedding_model")
+        if legacy and str(legacy) != profile.document_model:
+            return replace(
+                profile, query_model=str(legacy), document_model=str(legacy)
+            )
+        return profile
+
+    def _effective_reranker_profile(self, profile: RerankerProfile) -> RerankerProfile:
+        rerankers = self.health.get("rerankers")
+        info = rerankers.get(profile.id) if isinstance(rerankers, dict) else None
+        if isinstance(info, dict):
+            updates = {
+                name: info[name]
+                for name in (
+                    "model",
+                    "revision",
+                    "max_length",
+                    "score_activation",
+                    "batch_size",
+                    "input_format",
+                    "dtype",
+                    "loader",
+                )
+                if info.get(name) is not None
+            }
+            return replace(profile, **updates) if updates else profile
+        legacy = self.health.get("reranker_model")
+        if legacy and str(legacy) != profile.model:
+            return replace(profile, model=str(legacy))
+        return profile
+
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        data = self._request("POST", "/embed", {"texts": texts})
+        data = self._request(
+            "POST",
+            "/embed",
+            {
+                "texts": texts,
+                "mode": "document",
+                "embedder_id": self.embedder_profile.id,
+            },
+        )
         vectors = data.get("vectors") or []
         if len(vectors) != len(texts):
             raise RuntimeError(
@@ -1267,8 +1351,7 @@ class LiveBackend(_BackendBase):
         return result
 
     def _embed_key(self, text: str) -> str:
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        return f"{self._embedding_model}:{digest}"
+        return embedding_cache_key(self.embedder_profile, "document", text)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         missing: list[str] = []
@@ -1300,10 +1383,12 @@ class LiveBackend(_BackendBase):
         if not pairs:
             return []
         keys = [
-            _rerank_key(self._reranker_model, query, str(pair)[: self.rerank_max_chars])
+            rerank_cache_key(
+                self.reranker_profile, query, str(pair)[: self.rerank_max_chars]
+            )
             for pair in pairs
         ]
-        pending_docs: dict[bytes, str] = {}
+        pending_docs: dict[str, str] = {}
         for key, pair in zip(keys, pairs, strict=True):
             if key in self._rerank_cache or key in pending_docs:
                 continue
@@ -1318,7 +1403,13 @@ class LiveBackend(_BackendBase):
             batch_keys = ordered_keys[start : start + self.batch_size]
             batch = [pending_docs[key] for key in batch_keys]
             data = self._request(
-                "POST", "/rerank", {"query": query, "documents": batch}
+                "POST",
+                "/rerank",
+                {
+                    "query": query,
+                    "documents": batch,
+                    "reranker_id": self.reranker_profile.id,
+                },
             )
             batch_scores = [float(score) for score in data.get("scores", [])]
             if len(batch_scores) != len(batch):
@@ -1326,7 +1417,13 @@ class LiveBackend(_BackendBase):
                     "Rerank response count does not match document count "
                     f"({len(batch_scores)} != {len(batch)})"
                 )
-            if batch_scores and (min(batch_scores) < 0 or max(batch_scores) > 1):
+            # New servers return already-activated scores and name the
+            # activation; legacy servers returned raw logits.
+            if (
+                "score_activation" not in data
+                and batch_scores
+                and (min(batch_scores) < 0 or max(batch_scores) > 1)
+            ):
                 batch_scores = [
                     1.0 / (1.0 + math.exp(-score)) for score in batch_scores
                 ]
@@ -2145,7 +2242,7 @@ def run_bakeoff(
             "(--colab-url/--colab-token or COLAB_BASE_URL/COLAB_TOKEN)."
         )
     live_embed_cache: dict[str, list[float]] = {}
-    live_rerank_cache: dict[bytes, float] = {}
+    live_rerank_cache: dict[str, float] = {}
     disk_cache = LiveDiskCache(live_cache_path) if live_cache_path else None
 
     if settings is None:
@@ -2267,6 +2364,8 @@ def run_bakeoff(
                 progress=_prefixed_progress(strategy.id, progress),
                 max_retries=int(live_options.get("max_retries", 3)),
                 retry_delay=float(live_options.get("retry_delay", 5.0)),
+                embedder_id=live_options.get("embedder_id"),
+                reranker_id=live_options.get("reranker_id"),
             )
             backend_info = {
                 "kind": "live",
@@ -2802,6 +2901,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Colab inference token for --backend live (default: COLAB_TOKEN)",
     )
     parser.add_argument(
+        "--embedder-profile",
+        default=None,
+        help="Embedder profile id for --backend live (default: server baseline)",
+    )
+    parser.add_argument(
+        "--reranker-profile",
+        default=None,
+        help="Reranker profile id for --backend live (default: server baseline)",
+    )
+    parser.add_argument(
         "--rerank-candidate-limit",
         type=int,
         default=0,
@@ -2964,6 +3073,8 @@ def main(argv: list[str] | None = None) -> int:
                 "timeout": settings.colab_timeout_seconds,
                 "max_retries": args.live_retries,
                 "retry_delay": args.live_retry_delay,
+                "embedder_id": args.embedder_profile,
+                "reranker_id": args.reranker_profile,
             }
         result = run_bakeoff(
             pdf_paths,

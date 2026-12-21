@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -67,6 +68,9 @@ class Settings(BaseSettings):
     colab_max_output: int = 2048
     embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
     embedding_dim: int = 768
+    # Active profile ids from app/rag/embedder_profiles.py. Vector index
+    # settings stay untouched in E1; profiles drive inference/caching here.
+    embedding_profile: str = "pubmedbert_msmarco"
     embedding_include_header: bool = False
     # Header content (Phase C3): "basic" keeps title/society/year/section/page;
     # "structured" adds sectionPath, recommendation number and strength so the
@@ -105,7 +109,10 @@ class Settings(BaseSettings):
     hybrid_search_enabled: bool = True
 
     # RAG defaults (published config can override)
-    min_rerank: float = 0.30
+    # None means: resolve from the active reranker profile calibrated_min_score.
+    # An explicit MIN_RERANK env value always overrides the profile.
+    reranker_profile: str = "bge_reranker_large"
+    min_rerank: float | None = None
     top_k: int = 12
     max_chunks: int = 12
     queries_per_problem: int = 2
@@ -185,6 +192,35 @@ class Settings(BaseSettings):
     otel_service_name: str = "clinical-rag"
     otel_otlp_endpoint: str = ""
 
+    @model_validator(mode="after")
+    def _resolve_profiles_and_min_rerank(self) -> Settings:
+        from app.rag.embedder_profiles import (
+            get_embedder_profile,
+            get_reranker_profile,
+        )
+
+        try:
+            get_embedder_profile(self.embedding_profile)
+        except KeyError as exc:
+            raise ValueError(str(exc)) from exc
+        try:
+            profile = get_reranker_profile(self.reranker_profile)
+        except KeyError as exc:
+            raise ValueError(str(exc)) from exc
+        if self.min_rerank is not None:
+            return self
+        calibrated = profile.calibrated_min_score
+        if calibrated is None:
+            if not self.is_dev:
+                raise RuntimeError(
+                    "MIN_RERANK is not set and the active reranker profile "
+                    f"{profile.id!r} has no calibrated_min_score; set MIN_RERANK "
+                    "or calibrate the profile"
+                )
+            return self
+        self.min_rerank = float(calibrated)
+        return self
+
     @property
     def is_dev(self) -> bool:
         return self.env.lower() in {"dev", "development", "local", "test"}
@@ -223,6 +259,10 @@ class Settings(BaseSettings):
             raise RuntimeError("MIN_QUOTE_MATCH must be <= 1.0")
         if self.embedding_dim <= 0:
             raise RuntimeError("EMBEDDING_DIM must be positive")
+        if not self.is_dev and self.min_rerank is None:
+            raise RuntimeError(
+                "MIN_RERANK must resolve to a calibrated value outside development"
+            )
 
 
 @lru_cache(maxsize=1)
