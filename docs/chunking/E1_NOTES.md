@@ -64,6 +64,27 @@ registry to the daemon.
   BMRetriever last-token with appended EOS and documented padding) implement
   the model card's documented path.
 
+## 2b. Active Colab runtime (not the legacy folder)
+
+The inference folder `services/inference/` (its `ClinicalRAG_Inference.ipynb`
+and vLLM/Docker setup) is legacy and is not what the user runs. The active
+runtime is:
+
+- **Embed/rerank**: `services/Untitled11.ipynb` in Colab. Cell 0 creates
+  `/content/api/app/rag`, cells 1-2 write the canonical
+  `embedder_profiles.py` and `services/inference/server.py` into `/content`
+  (byte-identical; asserted by
+  `services/api/tests/test_colab_notebook_sync.py`), cell 3 installs
+  dependencies and starts `uvicorn inference_server:app` with
+  `USE_VLLM=false`, `MAX_LOADED_MODELS=2`, `RERANK_MAX_CHARS=2000`, and warms
+  up `/health`, `/embed` (document and query) and `/rerank`; the tunnel cell
+  is unchanged. `COLAB_BASE_URL`/`COLAB_TOKEN` in the backend `.env` point at
+  that tunnel.
+- **Generation**: a separate Colab notebook (MedGemma 2 26B-A4B via
+  llama.cpp, OpenAI-compatible `/v1` on port 8081 with its own tunnel),
+  configured as the external LLM provider. The embed/rerank server's
+  `/generate` returns 503 by design.
+
 ## 3. Cache keys
 
 `embedding_cache_key(profile, mode, text)` hashes JSON of

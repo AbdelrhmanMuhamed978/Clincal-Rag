@@ -13,7 +13,7 @@ in sync by `services/api/tests/test_env_example.py`.
 | Web | `apps/web` | React 19 + Vite SPA: auth, documents, chunk review, plan, PDF viewer, Ask, Assistant, rules, tests, settings |
 | API | `services/api` | FastAPI application, workspace RBAC, document/analysis/assistant APIs, SSE |
 | Worker | `services/api/app/workers` | ARQ jobs: parse, profile, chunk, chunk QA, index, analyze; retention cron |
-| Inference | `services/inference` | Stateless `/embed`, `/rerank`, `/generate`; vLLM or Ollama generation |
+| Inference | `services/Untitled11.ipynb` | Active Colab embed/rerank server (profiles from `services/api/app/rag/embedder_profiles.py`); generation via separate MedGemma OpenAI-compatible endpoint; `services/inference/` is legacy |
 | Infrastructure | `infra/docker-compose.yml` | MongoDB Atlas Local, Redis, API, worker, web, Mailpit, bootstrap, optional GPU inference |
 
 ## Start locally

@@ -68,10 +68,15 @@ gold matching, RRF/retrieval mirror, and `LiveBackend`):
 
 ## Run sequence (after E1 server is online on Colab)
 
-1. Update the Colab checkout (`git pull`) so `services/inference/server.py`
-   and `services/api/app/rag/embedder_profiles.py` are current. Start the
-   server with `USE_VLLM=false` (generation is not needed; this frees the GPU
-   for embeddings/rerank), `MAX_LOADED_MODELS=2`, `RERANK_MAX_CHARS=2000`.
+1. Open the updated `services/Untitled11.ipynb` in Colab (the active
+   embed/rerank runtime; `services/inference/` is legacy). Run cells 0-3:
+   they write the canonical registry + server to `/content`, install
+   dependencies, start `uvicorn inference_server:app` with
+   `USE_VLLM=false`, `MAX_LOADED_MODELS=2`, `RERANK_MAX_CHARS=2000`, and warm
+   up `/health`, `/embed` (document + query) and `/rerank`. Run the tunnel
+   cell and put the URL/token into the backend `.env` as `COLAB_BASE_URL` and
+   `COLAB_TOKEN`. The MedGemma LLM notebook is not needed for E2 (no
+   generation is called).
 2. Smoke test: `/health` shows the active profiles and revisions; `/embed`
    document + query; `/rerank`; `/unload`. Verify the baseline revision
    `96786c70` and reranker `55611d7b`.
@@ -110,8 +115,8 @@ E3.
 ## Risks / open questions
 
 - Colab T4 VRAM: `bge_m3` and `qwen3_embedding_0_6b` are the heaviest
-  candidates; running with `USE_VLLM=false` and unloading between profiles is
-  required. `bmretriever_410m` is the only profile with one over-limit unit
+  candidates; the Untitled11 server runs with `USE_VLLM=false` (generation is
+  a separate MedGemma endpoint), and profiles should be unloaded between runs. `bmretriever_410m` is the only profile with one over-limit unit
   (KDIGO `#1732`, 547 tokens > 511).
 - Long candidate weights download on first use; if HF is unreachable from
   Colab, that profile is skipped and reported.

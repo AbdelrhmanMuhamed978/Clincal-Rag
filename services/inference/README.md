@@ -1,3 +1,7 @@
+> **Legacy:** this folder is not the active inference runtime. The active
+> embed/rerank server is `services/Untitled11.ipynb` (which writes the canonical
+> `embedder_profiles.py` and `services/inference/server.py` into `/content`).
+
 # Inference service
 
 Stateless model service used by the FastAPI backend.
