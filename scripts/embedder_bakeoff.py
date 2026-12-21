@@ -1863,6 +1863,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="only setting (a): first stage only, no reranker",
     )
     parser.add_argument(
+        "--skip-no-rerank",
+        action="store_true",
+        help="only setting (b): reranked config; useful for short resume runs",
+    )
+    parser.add_argument(
         "--baseline-embedder",
         default=DEFAULT_BASELINE_EMBEDDER,
         help=f"baseline embedder for paired comparisons (default: {DEFAULT_BASELINE_EMBEDDER})",
@@ -2021,7 +2026,7 @@ def main(argv: list[str] | None = None) -> int:
             embedder_ids=args.embedder_profile or None,
             header_modes=header_modes_for(args.header_mode),
             reranker_id=args.reranker_profile,
-            include_no_rerank=not args.no_rerank,
+            include_no_rerank=not (args.no_rerank or args.skip_no_rerank),
             settings=settings,
             live_config=live_config,
             disk_cache_dir=args.live_cache or None,
