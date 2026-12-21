@@ -683,6 +683,20 @@ def _loaded_summary() -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def _reported_llm_model() -> str:
+    """Name the generation backend that is actually active.
+
+    When generation is disabled (USE_VLLM=false and no Ollama URL), the
+    embed/rerank server does not serve an LLM; the backend uses its external
+    provider, so reporting the vLLM default model would be misleading.
+    """
+    if OLLAMA_BASE_URL:
+        return OLLAMA_MODEL
+    if USE_VLLM:
+        return LLM_MODEL
+    return "external"
+
+
 @app.get("/health", dependencies=[Depends(require_token)])
 async def health() -> dict[str, Any]:
     baseline_embedder = EMBEDDER_PROFILES[DEFAULT_EMBEDDER_ID]
@@ -698,7 +712,7 @@ async def health() -> dict[str, Any]:
     loaded_rerankers = {key for kind, key in keys if kind == "reranker"}
     return {
         "ok": True,
-        "llm_model": LLM_MODEL,
+        "llm_model": _reported_llm_model(),
         "embedding_model": baseline_embedder.query_model,
         "reranker_model": baseline_reranker.model,
         "device": _device(),

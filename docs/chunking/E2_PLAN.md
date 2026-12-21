@@ -68,7 +68,7 @@ gold matching, RRF/retrieval mirror, and `LiveBackend`):
 
 ## Run sequence (after E1 server is online on Colab)
 
-1. Open the updated `services/Untitled11.ipynb` in Colab (the active
+1. Open the updated `services/Untitled11_enhanced.ipynb` in Colab (the active
    embed/rerank runtime; `services/inference/` is legacy). Run cells 0-3:
    they write the canonical registry + server to `/content`, install
    dependencies, start `uvicorn inference_server:app` with

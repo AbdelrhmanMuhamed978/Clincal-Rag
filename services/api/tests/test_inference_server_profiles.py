@@ -389,3 +389,16 @@ def test_trust_remote_code_is_refused_unless_allowlisted(monkeypatch) -> None:
         server, "TRUST_REMOTE_CODE_ALLOWLIST", frozenset({"remote_candidate"})
     )
     server.check_trust_remote_code(profile)
+
+
+def test_health_reports_external_llm_when_generation_is_disabled(env, monkeypatch) -> None:
+    client = env["client"]
+    monkeypatch.setattr(server, "USE_VLLM", False)
+    monkeypatch.setattr(server, "OLLAMA_BASE_URL", "")
+    assert client.get("/health").json()["llm_model"] == "external"
+    monkeypatch.setattr(server, "OLLAMA_BASE_URL", "http://host.docker.internal:11434")
+    monkeypatch.setattr(server, "OLLAMA_MODEL", "qwen3:4b")
+    assert client.get("/health").json()["llm_model"] == "qwen3:4b"
+    monkeypatch.setattr(server, "OLLAMA_BASE_URL", "")
+    monkeypatch.setattr(server, "USE_VLLM", True)
+    assert client.get("/health").json()["llm_model"] == server.LLM_MODEL

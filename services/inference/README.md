@@ -1,5 +1,5 @@
 > **Legacy:** this folder is not the active inference runtime. The active
-> embed/rerank server is `services/Untitled11.ipynb` (which writes the canonical
+> embed/rerank server is `services/Untitled11_enhanced.ipynb` (which writes the canonical
 > `embedder_profiles.py` and `services/inference/server.py` into `/content`).
 
 # Inference service

@@ -70,7 +70,7 @@ The inference folder `services/inference/` (its `ClinicalRAG_Inference.ipynb`
 and vLLM/Docker setup) is legacy and is not what the user runs. The active
 runtime is:
 
-- **Embed/rerank**: `services/Untitled11.ipynb` in Colab. Cell 0 creates
+- **Embed/rerank**: `services/Untitled11_enhanced.ipynb` in Colab. Cell 0 creates
   `/content/api/app/rag`, cells 1-2 write the canonical
   `embedder_profiles.py` and `services/inference/server.py` into `/content`
   (byte-identical; asserted by

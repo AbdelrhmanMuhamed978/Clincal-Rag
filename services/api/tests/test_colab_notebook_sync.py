@@ -1,6 +1,6 @@
 """The active Colab inference notebook must embed the canonical server files.
 
-`services/Untitled11.ipynb` is the inference runtime the user actually runs
+`services/Untitled11_enhanced.ipynb` is the inference runtime the user actually runs
 (embed/rerank on Colab; generation is a separate MedGemma OpenAI-compatible
 endpoint).  It writes the profile registry and the server into /content.  These
 tests assert the notebook copies are byte-identical to the canonical repo files
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-NOTEBOOK = ROOT / "services" / "Untitled11.ipynb"
+NOTEBOOK = ROOT / "services" / "Untitled11_enhanced.ipynb"
 REGISTRY = ROOT / "services" / "api" / "app" / "rag" / "embedder_profiles.py"
 SERVER = ROOT / "services" / "inference" / "server.py"
 
