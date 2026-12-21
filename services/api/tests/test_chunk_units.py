@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.rag import chunk_units, chunker, rec_adapters
+from app.rag import chunk_units, chunker, rec_adapters, structure
 
 VALID_REASONS = {"heading", "recommendation", "size", "table", "paragraph", "merge"}
-FLAG_KEYS = {"figureAdjacent", "headingUncertain", "gradeMissing", "overLimit"}
+FLAG_KEYS = {"figureAdjacent", "headingFontDisagreement", "gradeMissing", "overLimit"}
 
 IDSA_TEXT = (
     "Diagnostic Evaluation\n"
@@ -132,9 +132,9 @@ def test_idsa_fixture_emits_numbered_rec_units_with_grades() -> None:
     assert all(rec["boundaryReason"] == "recommendation" for rec in recs)
     assert all(rec["sectionPath"] == ["Diagnostic Evaluation"] for rec in recs)
     assert all(rec["flags"]["gradeMissing"] is False for rec in recs)
-    # No font metadata on plain pages: headings come from the text heuristic
-    # and are flagged as uncertain.
-    assert all(rec["flags"]["headingUncertain"] is True for rec in recs)
+    # No font metadata on plain pages: the disagreement flag needs a font
+    # signal, so it stays False.
+    assert all(rec["flags"]["headingFontDisagreement"] is False for rec in recs)
     parents = _by_type(units, "parent")
     assert len(parents) == 1
     assert parents[0]["text"].startswith("Diagnostic Evaluation")
@@ -155,7 +155,7 @@ def test_kdigo_fixture_marks_practice_point_grade_missing() -> None:
     assert {rec["gradeSystem"] for rec in recs} == {"kdigo"}
     assert [rec["flags"]["gradeMissing"] for rec in recs] == [False, False, True]
     assert all(rec["sectionPath"] == ["Chapter 2.1 Risk Assessment"] for rec in recs)
-    assert all(rec["flags"]["headingUncertain"] is False for rec in recs)
+    assert all(rec["flags"]["headingFontDisagreement"] is False for rec in recs)
     assert all(rec["bboxes"] for rec in recs)
 
 
@@ -571,3 +571,38 @@ def test_two_chunker_versions_coexist_behind_strategy_flag() -> None:
     assert chunker.CHUNKER_VERSION == "2"
     assert chunker.CHUNKER_VERSION_V3 == "3"
     assert chunk_units.CHUNKER_VERSION_V3 == "3"
+
+
+def test_numbering_font_disagreement_helper() -> None:
+    assert structure.numbering_font_disagreement(
+        {"text": "3.1 Fluid Management", "size": 10, "bold": False}, 10
+    ) is True
+    assert structure.numbering_font_disagreement(
+        {"text": "2.1 Risk Assessment", "size": 16, "bold": True}, 10
+    ) is True
+    assert structure.numbering_font_disagreement(
+        {"text": "1.2.3 Target Population", "size": 12, "bold": True}, 10
+    ) is False
+    assert structure.numbering_font_disagreement(
+        {"text": "Background", "size": 16, "bold": True}, 10
+    ) is False
+    assert structure.numbering_font_disagreement(
+        {"text": "1. Introduction", "size": 0, "bold": False}, 10
+    ) is False
+
+
+def test_numbered_heading_at_body_size_sets_disagreement_flag() -> None:
+    page = _styled_page(
+        1,
+        [
+            ("3.1 Fluid Management", 10, False, [40, 40, 500, 60]),
+            ("We recommend balanced crystalloids for initial resuscitation.", 10, False, [40, 80, 560, 100]),
+        ],
+    )
+    units = chunk_units.build_units(
+        [page], plan={"chunkerStrategy": "structure_v3"}, count_tokens=_words
+    )
+    embeddable = [unit for unit in units if unit["unitType"] != "parent"]
+    assert embeddable
+    assert all(unit["flags"]["headingFontDisagreement"] is True for unit in embeddable)
+    assert all(unit["sectionPath"] == ["3.1 Fluid Management"] for unit in embeddable)

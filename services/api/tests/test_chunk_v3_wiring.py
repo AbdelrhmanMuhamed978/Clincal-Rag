@@ -151,7 +151,7 @@ def test_chunk_document_stores_v3_units_with_parent_ids(monkeypatch: Any) -> Non
         assert isinstance(doc["bboxes"], list)
         assert set(doc["flags"]) == {
             "figureAdjacent",
-            "headingUncertain",
+            "headingFontDisagreement",
             "gradeMissing",
             "overLimit",
         }

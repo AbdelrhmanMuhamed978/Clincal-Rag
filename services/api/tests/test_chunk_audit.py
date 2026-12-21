@@ -418,7 +418,7 @@ def test_audit_reports_v3_unit_types_flags_and_skips_parents_in_embed_metrics() 
             "grade": "A-II",
             "flags": {
                 "figureAdjacent": True,
-                "headingUncertain": False,
+                "headingFontDisagreement": False,
                 "gradeMissing": False,
                 "overLimit": False,
             },
@@ -435,7 +435,7 @@ def test_audit_reports_v3_unit_types_flags_and_skips_parents_in_embed_metrics() 
             "alsoOnPages": [2],
             "flags": {
                 "figureAdjacent": False,
-                "headingUncertain": True,
+                "headingFontDisagreement": True,
                 "gradeMissing": False,
                 "overLimit": False,
             },
@@ -462,7 +462,7 @@ def test_audit_reports_v3_unit_types_flags_and_skips_parents_in_embed_metrics() 
     assert overall["by_unit_type"] == {"parent": 1, "rec": 1, "child": 1}
     assert overall["over_limit_chunks"] == 0
     assert overall["figure_adjacent_chunks"] == 1
-    assert overall["heading_uncertain_chunks"] == 1
+    assert overall["heading_font_disagreement_chunks"] == 1
     assert overall["also_on_pages_chunks"] == 1
     assert overall["recommendation_units_detected"] == 1
     assert overall["rec_with_grade"] == 1

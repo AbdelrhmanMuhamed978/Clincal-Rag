@@ -575,7 +575,7 @@ def test_truncation_and_review_flags_from_units():
             unit_type="table",
             flags={"figureAdjacent": True},
         ),
-        _chunk("3.1 Fluid Management", flags={"headingUncertain": True, "gradeMissing": True}),
+        _chunk("3.1 Fluid Management", flags={"headingFontDisagreement": True, "gradeMissing": True}),
         _chunk(long_text),
         _chunk("normal short passage"),
     ]
@@ -593,7 +593,7 @@ def test_truncation_and_review_flags_from_units():
     assert metrics["units_needing_review"] == 3
     assert metrics["review_by_reason"]["table"] == 1
     assert metrics["review_by_reason"]["figureAdjacent"] == 1
-    assert metrics["review_by_reason"]["headingUncertain"] == 1
+    assert metrics["review_by_reason"]["headingFontDisagreement"] == 1
     assert metrics["review_by_reason"]["gradeMissing"] == 1
     assert metrics["review_by_reason"]["overLimit"] >= 1
     assert metrics["review_by_reason"]["headingOnly"] == 1

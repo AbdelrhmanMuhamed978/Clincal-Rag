@@ -330,6 +330,38 @@ def heading_level(
     return max(1, min(3, min(candidates)))
 
 
+
+def numbering_font_disagreement(
+    line: Mapping[str, Any] | str,
+    body_size: float = DEFAULT_BODY_SIZE,
+) -> bool:
+    """True when a heading's numbering level conflicts with its font style.
+
+    Only meaningful on pages with font metadata.  A numbered heading whose
+    font style yields no heading level (body-size, not bold) also counts as a
+    disagreement: numbering is the only signal calling it a heading.
+    """
+    if isinstance(line, Mapping):
+        raw_text = str(line.get("text") or "")
+        size = _as_float(line.get("size"))
+        bold = bool(line.get("bold"))
+    else:
+        raw_text = str(line or "")
+        size = 0.0
+        bold = False
+    if size <= 0 or body_size <= 0:
+        return False
+    text = _normalize_ws(raw_text)
+    if text.startswith("#"):
+        text = text.lstrip("#").strip()
+    numbered = _numbering_heading_level(text)
+    if numbered is None:
+        return False
+    styled = _style_heading_level(
+        text, size=size, bold=bold, body_size=float(body_size)
+    )
+    return styled != numbered
+
 @dataclass
 class SectionStack:
     """Current heading path as ordered ``(level, text)`` entries.

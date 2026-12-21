@@ -652,7 +652,7 @@ def _summarize_records(
         "over_limit_chunks": flag_count("overLimit"),
         "grade_missing_chunks": flag_count("gradeMissing"),
         "figure_adjacent_chunks": flag_count("figureAdjacent"),
-        "heading_uncertain_chunks": flag_count("headingUncertain"),
+        "heading_font_disagreement_chunks": flag_count("headingFontDisagreement"),
         "also_on_pages_chunks": sum(
             1 for r in embeddable if r.get("also_on_pages")
         ),
@@ -1355,7 +1355,7 @@ def format_report(result: dict[str, Any]) -> str:
         header_s = (
             f"{'document':<{width}} {'rec':>5} {'child':>5} {'table':>5} "
             f"{'parent':>6} {'merged':>6} {'overLim':>7} {'gradeMiss':>9} "
-            f"{'figAdj':>6} {'headUnc':>7} {'alsoPgs':>7}"
+            f"{'figAdj':>6} {'headFont':>8} {'alsoPgs':>7}"
         )
         lines.append(header_s)
         lines.append("-" * len(header_s))
@@ -1369,7 +1369,7 @@ def format_report(result: dict[str, Any]) -> str:
                 f"{row.get('over_limit_chunks', 0):>7} "
                 f"{row.get('grade_missing_chunks', 0):>9} "
                 f"{row.get('figure_adjacent_chunks', 0):>6} "
-                f"{row.get('heading_uncertain_chunks', 0):>7} "
+                f"{row.get('heading_font_disagreement_chunks', 0):>8} "
                 f"{row.get('also_on_pages_chunks', 0):>7}"
             )
         lines.append("")

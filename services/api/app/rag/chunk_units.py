@@ -226,7 +226,7 @@ def _unit_locations(
             "bboxes": [],
             "sectionPath": [],
             "section": None,
-            "headingUncertain": False,
+            "headingFontDisagreement": False,
         }
     first = _line_index_for_offset(starts, start)
     last = _line_index_for_offset(starts, max(start, end - 1))
@@ -251,7 +251,7 @@ def _unit_locations(
         "bboxes": bboxes,
         "sectionPath": list(first_line["path"]),
         "section": first_line["leaf"],
-        "headingUncertain": bool(first_line["uncertain"]),
+        "headingFontDisagreement": bool(first_line["disagreement"]),
     }
 
 
@@ -466,15 +466,16 @@ def build_units(
                 line, boilerplate_keys
             )
             level: int | None = None
-            uncertain = False
+            disagreement = False
             if detect_headings and line.strip() and not is_boilerplate:
                 if has_font_data and style is not None:
                     level = structure.heading_level(style, body_size)
-                    if level is not None and float(style.get("size") or 0) <= 0:
-                        uncertain = True
+                    if level is not None:
+                        disagreement = structure.numbering_font_disagreement(
+                            style, body_size
+                        )
                 elif not has_font_data and chunker.is_heading(line):
                     level = structure.heading_level(line, 0.0) or 1
-                    uncertain = True
             raw_lines.append(
                 {
                     "text": line,
@@ -485,14 +486,14 @@ def build_units(
                     "level": level,
                     "boilerplate": is_boilerplate,
                     "bbox": _line_bbox(style, layout["style_blocks"], line),
-                    "uncertain": uncertain,
+                    "disagreement": disagreement,
                 }
             )
         stream += normal_text + "\n"
 
     # ---- heading stack + subsections ------------------------------------
     stack = structure.SectionStack()
-    heading_uncertain = False
+    heading_disagreement = False
     subsections: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     page_start_sub: dict[int, int | None] = {}
@@ -512,17 +513,17 @@ def build_units(
                 int(line["level"]),
                 chunker._section_from_line(line["text"]) or line["text"].strip(),
             )
-            heading_uncertain = bool(line["uncertain"])
+            heading_disagreement = bool(line["disagreement"])
             line["path"] = stack.path
             line["leaf"] = stack.leaf
-            line["uncertain"] = heading_uncertain
+            line["disagreement"] = heading_disagreement
             current = {
                 "index": len(subsections),
                 "lines": [index],
                 "heading_line": index,
                 "path": list(stack.path),
                 "leaf": stack.leaf,
-                "uncertain": heading_uncertain,
+                "disagreement": heading_disagreement,
                 "page": page_number,
                 "y": float((line.get("bbox") or [0, 0])[1]),
             }
@@ -531,7 +532,7 @@ def build_units(
             continue
         line["path"] = stack.path
         line["leaf"] = stack.leaf
-        line["uncertain"] = heading_uncertain
+        line["disagreement"] = heading_disagreement
         if line["boilerplate"]:
             if current is not None:
                 current["lines"].append(index)
@@ -543,7 +544,7 @@ def build_units(
                 "heading_line": None,
                 "path": list(stack.path),
                 "leaf": stack.leaf,
-                "uncertain": heading_uncertain,
+                "disagreement": heading_disagreement,
                 "page": page_number,
                 "y": float((line.get("bbox") or [0, 0])[1]),
             }
@@ -591,7 +592,7 @@ def build_units(
                     "heading_line": None,
                     "path": [],
                     "leaf": None,
-                    "uncertain": False,
+                    "disagreement": False,
                     "page": page_number,
                     "y": table_top,
                 }
@@ -691,7 +692,9 @@ def build_units(
             "planStrategy": strategy_label,
             "flags": {
                 "figureAdjacent": figure_adjacent(page_start, page_end),
-                "headingUncertain": bool(location["headingUncertain"]),
+                "headingFontDisagreement": bool(
+                    location["headingFontDisagreement"]
+                ),
                 "gradeMissing": False,
                 "overLimit": embeddable
                 and count(unit_text) > text_limit_for(leaf, page_start),
@@ -805,7 +808,9 @@ def build_units(
                         "bboxes": [],
                         "sectionPath": list(subsection["path"]),
                         "section": leaf,
-                        "headingUncertain": bool(subsection["uncertain"]),
+                        "headingFontDisagreement": bool(
+                            subsection["disagreement"]
+                        ),
                     },
                     text_source="table_cells",
                 )
@@ -938,7 +943,7 @@ def build_units(
                 parent_key=parent_key,
                 base_unit=base_unit,
                 page_figure=bool(page_figure.get(page_number, False)),
-                heading_uncertain=bool(subsection["uncertain"]),
+                heading_disagreement=bool(subsection["disagreement"]),
             )
             content_units.extend(table_units)
 
@@ -1103,7 +1108,7 @@ def _build_table_units(
     parent_key: str | None,
     base_unit: Callable[..., dict[str, Any]],
     page_figure: bool,
-    heading_uncertain: bool,
+    heading_disagreement: bool,
 ) -> list[dict[str, Any]]:
     rows = [
         [str(cell or "").strip() for cell in row] for row in (table.get("rows") or [])
@@ -1128,7 +1133,7 @@ def _build_table_units(
                 "bboxes": [bbox] if table_unit else [],
                 "sectionPath": list(section_path),
                 "section": section,
-                "headingUncertain": heading_uncertain,
+                "headingFontDisagreement": heading_disagreement,
             },
         )
         unit["page"] = page_number

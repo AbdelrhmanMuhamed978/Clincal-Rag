@@ -86,7 +86,12 @@ DEDUPE_PER_PAGE_DEFAULT = 3
 CHUNK_MAX_TOKENS_DEFAULT = 500
 EMBEDDER_LIMIT_DEFAULT = 350
 
-REVIEW_FLAGS = ("figureAdjacent", "headingUncertain", "gradeMissing", "overLimit")
+REVIEW_FLAGS = (
+    "figureAdjacent",
+    "headingFontDisagreement",
+    "gradeMissing",
+    "overLimit",
+)
 
 GOLD_MINIMUMS = {
     "answerable": 60,
@@ -2751,7 +2756,7 @@ def render_markdown(result: dict[str, Any]) -> str:
 
     lines.append("## Units needing review")
     lines.append("")
-    lines.append("| Strategy | Embeddable units | Review units | Table | overLimit | figureAdjacent | headingUncertain | gradeMissing | headingOnly | Merged units |")
+    lines.append("| Strategy | Embeddable units | Review units | Table | overLimit | figureAdjacent | headingFontDisagreement | gradeMissing | headingOnly | Merged units |")
     lines.append("|---|---|---|---|---|---|---|---|---|---|")
     for sid in _strategy_order(result):
         m = result["strategies"][sid]["metrics"]
@@ -2760,7 +2765,7 @@ def render_markdown(result: dict[str, Any]) -> str:
             f"| {sid} | {m['units_embeddable']:,} | {m['units_needing_review']:,} "
             f"| {reasons.get('table', 0)} | {reasons.get('overLimit', 0)} "
             f"| {reasons.get('figureAdjacent', 0)} "
-            f"| {reasons.get('headingUncertain', 0)} "
+            f"| {reasons.get('headingFontDisagreement', 0)} "
             f"| {reasons.get('gradeMissing', 0)} "
             f"| {reasons.get('headingOnly', 0)} | {m.get('merged_units', 0)} |"
         )
