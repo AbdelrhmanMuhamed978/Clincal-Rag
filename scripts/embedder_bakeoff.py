@@ -1387,6 +1387,40 @@ def merge_result_files(
         entry.pop("_generated_at", None)
         entry["paired_vs_baseline"] = None
         entry["decision"] = None
+
+    # Warm-cache resume runs have embed_texts=0 (no cold embedding performed).
+    # Carry the cold embedding timing from the sibling setting for the same
+    # (embedder, header) so reported throughput is comparable across configs.
+    timing_fields = (
+        "embed_requests",
+        "embed_texts",
+        "embed_wall_ms",
+        "embed_ms_per_1000_units",
+        "embed_peak_vram_mb",
+        "embed_timing_carried_from",
+    )
+    scopes: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in results.values():
+        emb = entry.get("embedding") or {}
+        if (emb.get("embed_texts") or 0) > 0:
+            scope = (entry["embedder_id"], entry["header_mode"])
+            prev = scopes.get(scope)
+            if prev is None or (emb.get("embed_texts") or 0) > (
+                prev.get("embed_texts") or 0
+            ):
+                scopes[scope] = {**emb, "source_config": entry["id"]}
+    for entry in results.values():
+        emb = entry.get("embedding") or {}
+        if (emb.get("embed_texts") or 0) == 0:
+            source = scopes.get((entry["embedder_id"], entry["header_mode"]))
+            if source is not None:
+                for field in timing_fields:
+                    emb.pop(field, None)
+                for field in timing_fields[:-1]:
+                    if field in source:
+                        emb[field] = source[field]
+                emb["embed_timing_carried_from"] = source["source_config"]
+
     for entry in results.values():
         if entry.get("is_baseline"):
             continue
