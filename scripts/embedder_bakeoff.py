@@ -1420,6 +1420,19 @@ def merge_result_files(
                     if field in source:
                         emb[field] = source[field]
                 emb["embed_timing_carried_from"] = source["source_config"]
+        if not (emb.get("peak_vram_mb") or 0):
+            # A fully cache-served config recorded no VRAM sample; carry the
+            # sibling setting's peak and label it so it is not mistaken for a
+            # fresh measurement.
+            for sibling in results.values():
+                if (
+                    sibling["embedder_id"] == entry["embedder_id"]
+                    and sibling["header_mode"] == entry["header_mode"]
+                    and (sibling.get("embedding", {}).get("peak_vram_mb") or 0)
+                ):
+                    emb["peak_vram_mb"] = sibling["embedding"]["peak_vram_mb"]
+                    emb["peak_vram_mb_carried_from"] = sibling["id"]
+                    break
 
     for entry in results.values():
         if entry.get("is_baseline"):
