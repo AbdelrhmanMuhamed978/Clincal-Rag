@@ -420,3 +420,62 @@ all future comparisons use a fixed held-out split to avoid overfitting:
   field and remain the evidence for the S2 adoption; from Task 1 onward,
   tuning and ablation comparisons (Tasks 3-7) run on `dev` unless a
   milestone report is explicitly requested with `--final`.
+
+## E4 embedder/reranker decision rule (2026-12-23, written before running E3)
+
+Status: fixed **before** running E3 reranker calibration and selection. This
+section is additive; the C4 chunker rule and outcomes above are not edited.
+All decisions use the `dev` split only (80 questions: 73 answerable, 7 OOC);
+the test split is reported once at the end with `--final`.
+
+### Embedder rule (pre-registered in E2_PLAN.md, confirmed here)
+
+Adopt a new embedder only if, on dev, **recall@10 before rerank** improves by
+at least **+3.0 pp** vs the baseline `pubmedbert_msmarco` (same header mode),
+the paired bootstrap 95% CI of the difference is positive (lower bound > 0),
+there is **no loss on the table tag** (recall@10 before and after rerank >=
+baseline), **OOC false top-5 = 0** with the calibrated reranker threshold, and
+it fits the VRAM/latency budget (peak <= 15,360 MB, query p95 <= 12,000 ms,
+with the reranker loaded). If the paired CI half-width for the decision metric
+exceeds **6.0 pp**, the candidate is **not eligible yet** and E5 synthetic
+screening must run before deciding.
+
+### Reranker rule (new, written before E3)
+
+Adopt a new reranker (or keep "no reranker") only if:
+
+1. **recall@10 after rerank does not drop** below the best candidate at the
+   same embedder (within noise is acceptable, but a plain drop is called out);
+2. **MRR improves** OR **latency falls by >= 30% at equal recall**;
+3. its **calibrated_min_score**, found by a threshold sweep on dev, gives
+   **OOC false top-5 = 0** with the least loss of answerable recall
+   (answer-in-context). Never reuse `0.30` for a new reranker — 0.30 is only
+   the baseline `bge_reranker_large` value and rerankers score on different
+   scales.
+4. If a reranker lowers recall versus "no reranker (RRF order)", say so
+   plainly.
+
+### Noise and simplicity rules
+
+- Prefer the simpler/faster option when differences are inside the confidence
+  interval (paired CI half-width <= 6 pp and CI includes 0).
+- If the dev gold set cannot distinguish the finalists (CI half-width > 6 pp
+  on the decision metric), run E5 synthetic-question screening, clearly labelled
+  `source=synthetic`, never mixed into human-reviewed headline metrics; confirm
+  the final choice on the human-reviewed dev and test splits.
+
+### E2 outcome feeding E3 (dev, structured header, setting (b))
+
+- Baseline `pubmedbert_msmarco` reproduced Task 3 exactly (no header R@5/10
+  before 0.7808/0.8219, after 0.8630/0.8904, MRR 0.7267).
+- `qwen3_embedding_0_6b` structured: R@10 before 0.9452 (+8.22 pp), paired CI
+  [0.0, 16.4] pp, half-width 8.2 pp > 6 pp → **not eligible yet, E5 triggered**.
+- `bge_large_en_v1_5` structured: R@10 before 0.9178 (+5.48 pp), paired CI
+  [1.4, 11.0] pp, half-width 4.8 pp, table 0.7895 >= 0.632, OOC 0, p95 4,318
+  ms, VRAM 1,808 MB → **passes every check**.
+- Post-rerank R@10 is ~0.8904 for nearly every embedder with the current
+  `bge_reranker_large` (0.30), so the reranker is now the bottleneck.
+- E3 pairing: baseline `pubmedbert_msmarco` + the two best embedders
+  (`qwen3_embedding_0_6b`, `bge_large_en_v1_5`), each with the structured
+  header, against all rerankers (`bge_reranker_large`, `medcpt_cross_encoder`,
+  `bge_reranker_v2_m3`, "no reranker (RRF order)").
