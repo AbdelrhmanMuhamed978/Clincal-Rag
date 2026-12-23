@@ -425,19 +425,39 @@ def calibrate(
         )
     feasible = [entry for entry in sweep if entry["ooc_false_top5"] == 0]
     if feasible:
-        chosen = min(feasible, key=lambda entry: entry["threshold"])
-        calibrated_min_score: float | None = chosen["threshold"]
-        answer_in_context = chosen["answer_in_context_pct"]
-        final_recall = chosen["final_recall_at_10"]
+        # Among thresholds with OOC false top-5 = 0, keep only those with the
+        # best answerable recall (answer-in-context then final recall@10), then
+        # pick the midpoint of the contiguous best plateau. This gives a safety
+        # margin over the OOC score ceiling with zero loss of answerable recall.
+        best_aic = max(entry["answer_in_context_pct"] for entry in feasible)
+        best_recall = max(
+            entry["final_recall_at_10"]
+            for entry in feasible
+            if entry["answer_in_context_pct"] == best_aic
+        )
+        plateau = [
+            entry["threshold"]
+            for entry in feasible
+            if entry["answer_in_context_pct"] == best_aic
+            and entry["final_recall_at_10"] == best_recall
+        ]
+        first_safe = min(feasible, key=lambda entry: entry["threshold"])["threshold"]
+        calibrated_min_score: float | None = round(
+            (min(plateau) + max(plateau)) / 2.0, 2
+        )
+        answer_in_context = best_aic
+        final_recall = best_recall
         ooc_false_top5 = 0
     else:
         calibrated_min_score = None
         answer_in_context = 0.0
         final_recall = 0.0
         ooc_false_top5 = min(entry["ooc_false_top5"] for entry in sweep)
+        first_safe = None
     return {
         "sweep": sweep,
         "calibrated_min_score": calibrated_min_score,
+        "first_safe_threshold": first_safe,
         "ooc_false_top5": ooc_false_top5,
         "answer_in_context_pct": answer_in_context,
         "final_recall_at_10": final_recall,

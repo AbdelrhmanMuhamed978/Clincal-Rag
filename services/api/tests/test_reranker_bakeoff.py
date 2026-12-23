@@ -321,8 +321,11 @@ def test_calibrate_finds_smallest_threshold_with_zero_ooc_false_top5(monkeypatch
     assert len(cal["sweep"]) == 6
     assert cal["ooc_false_top5"] == 0
     # OOC top-5 max score is 0.5 ("another"), so the smallest grid threshold
-    # with zero false top-5 is 0.6 (not the baseline 0.30).
-    assert cal["calibrated_min_score"] == pytest.approx(0.6)
+    # with zero false top-5 is 0.6. The best-recall plateau is [0.6, 0.8]
+    # (0.95 filters the 0.9 needle), so the midpoint 0.7 is chosen with a
+    # safety margin and zero loss of answerable recall (never 0.30).
+    assert cal["first_safe_threshold"] == pytest.approx(0.6)
+    assert cal["calibrated_min_score"] == pytest.approx(0.7)
     sweep = {entry["threshold"]: entry for entry in cal["sweep"]}
     assert sweep[0.2]["ooc_false_top5"] == 1
     assert sweep[0.6]["ooc_false_top5"] == 0
