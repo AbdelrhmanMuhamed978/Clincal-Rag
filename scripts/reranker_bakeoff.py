@@ -768,9 +768,19 @@ def run_pair(
         if disk_cache is not None:
             disk_cache.close()
     if unload_after:
-        post_unload(
-            base_url, token, kind="embedder", profile_id=embedder_id, timeout=timeout
-        )
+        # Best-effort: a tunnel drop on /unload must not discard a completed
+        # result (all scores are already cached to disk).
+        try:
+            post_unload(
+                base_url,
+                token,
+                kind="embedder",
+                profile_id=embedder_id,
+                timeout=min(timeout, 30.0),
+            )
+        except Exception as exc:
+            if progress:
+                progress(f"unload failed (ignored): {type(exc).__name__}")
     result: dict[str, Any] = {
         "generated_at": started.isoformat(),
         "phase": "E3",
