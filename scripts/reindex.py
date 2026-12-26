@@ -18,6 +18,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--document")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report how many chunks would be reset without writing.",
+    )
     args = parser.parse_args()
 
     uri = os.getenv("MONGODB_URI", "mongodb://root:change-me@localhost:27017/?authSource=admin&directConnection=true")
@@ -26,6 +31,10 @@ def main() -> None:
     query = {"workspaceId": args.workspace}
     if args.document:
         query["documentId"] = args.document
+    if args.dry_run:
+        count = db.chunks.count_documents(query)
+        print(f"Would reset {count} chunks for re-indexing (dry-run).")
+        return
     result = db.chunks.update_many(
         query,
         {
@@ -43,8 +52,19 @@ def main() -> None:
     document_query = {"workspaceId": args.workspace}
     if args.document:
         document_query["_id"] = args.document
-    db.documents.update_many(document_query, {"$set": {"status": "review"}})
-    print(f"Marked {result.modified_count} chunks for re-indexing.")
+    db.documents.update_many(
+        document_query,
+        {
+            "$set": {"status": "review"},
+            "$unset": {
+                "embeddingModel": "",
+                "embeddingDim": "",
+                "embeddingProfile": "",
+                "embeddingHash": "",
+            },
+        },
+    )
+    print(f"Marked {result.modified_count} chunks for re-indexing (model/dim/hash reset).")
     print("Now call the document /index endpoint or use the UI.")
 
 
