@@ -12,7 +12,7 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.db.indexes import ensure_vector_index
 from app.rag import chunker, embed_tokens
-from app.rag.embedder_profiles import embedding_identity
+from app.rag.embedder_profiles import embedding_identity, get_embedder_profile
 from app.repositories import content
 from app.repositories.common import now
 from app.services.inference import InferenceService
@@ -78,6 +78,13 @@ async def index_document(
 ) -> int:
     settings = get_settings()
     include_semantic = bool(getattr(settings, "semantic_in_vector", False))
+    profile_id = getattr(settings, "embedding_profile", None)
+    embedding_model_name = inference.embedding_model
+    if profile_id:
+        try:
+            embedding_model_name = get_embedder_profile(profile_id).document_model
+        except KeyError:
+            embedding_model_name = inference.embedding_model
     workspace_id = document["workspaceId"]
     document_id = document["_id"]
     current = await content.get_document(db, workspace_id, document_id)
@@ -230,9 +237,9 @@ async def index_document(
                     chunk_id=chunk["_id"],
                     fields={
                         "embedding": vector,
-                        "embeddingModel": inference.embedding_model,
+                        "embeddingModel": embedding_model_name,
                         "embeddingDim": len(vector),
-                        "embeddingProfile": getattr(settings, "embedding_profile", None),
+                        "embeddingProfile": profile_id,
                         "indexStatus": "indexed",
                         "indexedAt": now(),
                         "contentHash": chunk.get("contentHash"),
