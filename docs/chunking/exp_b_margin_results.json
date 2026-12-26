@@ -1,0 +1,467 @@
+{
+ "model_id": "Qwen/Qwen3-Reranker-0.6B",
+ "max_length": 1536,
+ "batch_size": 4,
+ "pairs": 95,
+ "elapsed_s": 12.8,
+ "peak_allocated_mb": 1958.7,
+ "peak_reserved_mb": 4090.0,
+ "rows": [
+  {
+   "id": "OOC-01",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "What is the recommended target HbA1c for most non-pregnant adults with type 2 diabetes?",
+   "scores": [
+    4.5e-05,
+    8.2e-05,
+    0.008194,
+    2.7e-05,
+    9.6e-05
+   ],
+   "max": 0.008194,
+   "mean": 0.001689,
+   "min": 2.7e-05,
+   "bge_top5": [
+    8.547616611085636e-05,
+    0.0002982776415551503,
+    0.0028783480347663727,
+    0.00017536993773773873,
+    0.0009217804784171763
+   ],
+   "bge_max": 0.002878
+  },
+  {
+   "id": "OOC-02",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "What is the first-line topical treatment for chronic plaque psoriasis?",
+   "scores": [
+    0.000353,
+    0.00052,
+    7.2e-05,
+    0.000383,
+    7.4e-05
+   ],
+   "max": 0.00052,
+   "mean": 0.00028,
+   "min": 7.2e-05,
+   "bge_top5": [
+    7.602479448313689e-05,
+    7.602479448313689e-05,
+    7.662101864956481e-05,
+    7.602479448313689e-05,
+    7.602479448313689e-05
+   ],
+   "bge_max": 7.7e-05
+  },
+  {
+   "id": "OOC-05",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "What is the recommended screening interval for cervical cancer with HPV testing?",
+   "scores": [
+    1.2e-05,
+    9.7e-05,
+    1.3e-05,
+    1.3e-05,
+    2.1e-05
+   ],
+   "max": 9.7e-05,
+   "mean": 3.1e-05,
+   "min": 1.2e-05,
+   "bge_top5": [
+    7.905303859378796e-05,
+    7.722191834067997e-05,
+    7.602479448313689e-05,
+    7.662101864956481e-05,
+    7.662101864956481e-05
+   ],
+   "bge_max": 7.9e-05
+  },
+  {
+   "id": "OOC-06",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "How is otitis media with effusion managed in children without hearing loss?",
+   "scores": [
+    0.012444,
+    0.003428,
+    0.002356,
+    3e-05,
+    6.8e-05
+   ],
+   "max": 0.012444,
+   "mean": 0.003665,
+   "min": 3e-05,
+   "bge_top5": [
+    0.010489091259938018,
+    0.0004424872819840241,
+    0.00013238186559744397,
+    0.0002891032564081187,
+    7.662101864956481e-05
+   ],
+   "bge_max": 0.010489
+  },
+  {
+   "id": "OOC-08",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "What is the target INR for a patient with a mechanical mitral valve?",
+   "scores": [
+    0.00037,
+    0.000236,
+    8.7e-05,
+    0.000368,
+    9.2e-05
+   ],
+   "max": 0.00037,
+   "mean": 0.000231,
+   "min": 8.7e-05,
+   "bge_top5": [
+    7.782753021574925e-05,
+    7.662101864956481e-05,
+    7.662101864956481e-05,
+    0.0001080495591152451,
+    0.00010229985472581484
+   ],
+   "bge_max": 0.000108
+  },
+  {
+   "id": "OOC-09",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "What are the diagnostic criteria for polycythemia vera?",
+   "scores": [
+    0.000639,
+    1.7e-05,
+    7.9e-05,
+    0.000116,
+    2.7e-05
+   ],
+   "max": 0.000639,
+   "mean": 0.000175,
+   "min": 1.7e-05,
+   "bge_top5": [
+    9.387641443080781e-05,
+    0.00030061635882429376,
+    0.0007702931971871536,
+    0.00025714197979577713,
+    0.0007554056327295276
+   ],
+   "bge_max": 0.00077
+  },
+  {
+   "id": "OOC-10",
+   "category": "original_ooc",
+   "answerable": false,
+   "question": "What compression ratio and depth are recommended for adult cardiopulmonary resuscitation?",
+   "scores": [
+    0.05188,
+    0.007458,
+    0.000422,
+    3e-05,
+    0.034607
+   ],
+   "max": 0.05188,
+   "mean": 0.018879,
+   "min": 3e-05,
+   "bge_top5": [
+    0.048767095476989174,
+    0.0037654137846738736,
+    0.0005213363066504585,
+    0.00027159213274713373,
+    0.004867417345279046
+   ],
+   "bge_max": 0.048767
+  },
+  {
+   "id": "E5-O01",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative bacteremia?",
+   "scores": [
+    0.939941,
+    0.827637,
+    0.503906,
+    0.431885,
+    0.098816
+   ],
+   "max": 0.939941,
+   "mean": 0.560437,
+   "min": 0.098816,
+   "bge_top5": [
+    0.7846492570213327,
+    0.22524614987399513,
+    0.3075659554464284,
+    0.6131786473612351,
+    0.08555634995141925
+   ],
+   "bge_max": 0.784649
+  },
+  {
+   "id": "E5-O02",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "What is the immediate fluid and steroid therapy for an adrenal crisis in a critically ill patient?",
+   "scores": [
+    0.015793,
+    0.01178,
+    0.002266,
+    0.001135,
+    0.003736
+   ],
+   "max": 0.015793,
+   "mean": 0.006942,
+   "min": 0.001135,
+   "bge_top5": [
+    0.0011695102650555148,
+    0.08359066775394157,
+    0.1350038365127029,
+    0.022715756324479135,
+    0.03283695602724524
+   ],
+   "bge_max": 0.135004
+  },
+  {
+   "id": "E5-O03",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "What is the recommended dosage and timing of dantrolene for neuroleptic malignant syndrome in an ICU setting?",
+   "scores": [
+    0.00013,
+    0.000199,
+    0.000244,
+    2.8e-05,
+    0.000298
+   ],
+   "max": 0.000298,
+   "mean": 0.00018,
+   "min": 2.8e-05,
+   "bge_top5": [
+    0.004503272417089224,
+    0.002800926967120973,
+    0.01916070850199079,
+    0.00025514139559523356,
+    0.00017265154827585875
+   ],
+   "bge_max": 0.019161
+  },
+  {
+   "id": "E5-O04",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?",
+   "scores": [
+    0.015915,
+    0.0042,
+    0.002283,
+    0.003483,
+    0.003002
+   ],
+   "max": 0.015915,
+   "mean": 0.005777,
+   "min": 0.002283,
+   "bge_top5": [
+    0.5460725485769247,
+    0.6579780993256591,
+    0.059976439737162865,
+    0.21502089755574375,
+    0.1422318950098963
+   ],
+   "bge_max": 0.657978
+  },
+  {
+   "id": "E5-O05",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "What is the recommended strategy for tapering tacrolimus in a kidney transplant recipient with acute rejection?",
+   "scores": [
+    4.6e-05,
+    8.2e-05,
+    0.002733,
+    0.002121,
+    0.0006
+   ],
+   "max": 0.002733,
+   "mean": 0.001117,
+   "min": 4.6e-05,
+   "bge_top5": [
+    0.0006142271998613951,
+    0.0011740822246468028,
+    0.02527489813024264,
+    0.017712298703411445,
+    0.0028449096649795012
+   ],
+   "bge_max": 0.025275
+  },
+  {
+   "id": "E5-O06",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?",
+   "scores": [
+    0.032837,
+    0.026749,
+    0.028641,
+    0.075928,
+    0.013824
+   ],
+   "max": 0.075928,
+   "mean": 0.035596,
+   "min": 0.013824,
+   "bge_top5": [
+    0.3006429045207442,
+    0.030967515262747537,
+    0.004627530047867153,
+    0.0017409836647228373,
+    0.002323162522631283
+   ],
+   "bge_max": 0.300643
+  },
+  {
+   "id": "E5-O07",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic instability in the ICU?",
+   "scores": [
+    0.003401,
+    0.000998,
+    0.015541,
+    0.017822,
+    0.001474
+   ],
+   "max": 0.017822,
+   "mean": 0.007847,
+   "min": 0.000998,
+   "bge_top5": [
+    0.2985936218865598,
+    0.002934951744713737,
+    0.02753293926131219,
+    0.03302355233662748,
+    0.012053779516236447
+   ],
+   "bge_max": 0.298594
+  },
+  {
+   "id": "E5-O08",
+   "category": "new_ooc",
+   "answerable": false,
+   "question": "What is the optimal benzodiazepine dosing strategy for severe alcohol withdrawal with delirium tremens in the ICU?",
+   "scores": [
+    2.4e-05,
+    0.013557,
+    3.5e-05,
+    0.000427,
+    1.7e-05
+   ],
+   "max": 0.013557,
+   "mean": 0.002812,
+   "min": 1.7e-05,
+   "bge_top5": [
+    0.0004673480880780747,
+    0.000767292412858718,
+    0.0018243827852769423,
+    0.0009362828177560106,
+    0.00017813112047189374
+   ],
+   "bge_max": 0.001824
+  },
+  {
+   "id": "SSC-17",
+   "category": "bge_false_reject",
+   "answerable": true,
+   "question": "In the SSC table of 30 mL/kg fluid volumes, what volume (litres) is listed for a 70 kg patient at 1.7 m height?",
+   "scores": [
+    0.997559,
+    0.94043,
+    0.767578,
+    0.874023,
+    0.867188
+   ],
+   "max": 0.997559,
+   "mean": 0.889355,
+   "min": 0.767578,
+   "bge_top5": [
+    0.24220562872535945,
+    0.009746104052554064,
+    0.22439519200468586,
+    0.06500872992567673,
+    0.008881675100847034
+   ],
+   "bge_max": 0.242206
+  },
+  {
+   "id": "MEN-03",
+   "category": "bge_false_reject",
+   "answerable": true,
+   "question": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?",
+   "scores": [
+    0.998047,
+    0.98584,
+    0.766113,
+    0.617188,
+    0.991211
+   ],
+   "max": 0.998047,
+   "mean": 0.87168,
+   "min": 0.617188,
+   "bge_top5": [
+    0.6543427441540343,
+    0.6268097418521419,
+    0.01052971212461742,
+    0.012100385813544712,
+    0.40004600182753847
+   ],
+   "bge_max": 0.654343
+  },
+  {
+   "id": "AKI-25",
+   "category": "bge_false_reject",
+   "answerable": true,
+   "question": "What serum creatinine criterion defines AKI stage 2 (C2)?",
+   "scores": [
+    0.983398,
+    0.994629,
+    0.994141,
+    0.992676,
+    0.994629
+   ],
+   "max": 0.994629,
+   "mean": 0.991895,
+   "min": 0.983398,
+   "bge_top5": [
+    0.27386559807283534,
+    0.7608284015956692,
+    0.6600628294854518,
+    0.766643241802435,
+    0.789071202610787
+   ],
+   "bge_max": 0.789071
+  },
+  {
+   "id": "E5-A14",
+   "category": "bge_false_reject",
+   "answerable": true,
+   "question": "For a patient weighing 12 kg, what catheter size is recommended?",
+   "scores": [
+    0.99707,
+    0.494141,
+    0.987793,
+    0.005787,
+    0.959961
+   ],
+   "max": 0.99707,
+   "mean": 0.68895,
+   "min": 0.005787,
+   "bge_top5": [
+    0.338186400845429,
+    0.006413163741325347,
+    0.18653921274423352,
+    0.00019411318677896262,
+    0.052037824687857594
+   ],
+   "bge_max": 0.338186
+  }
+ ]
+}
