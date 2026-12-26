@@ -2650,7 +2650,7 @@
           "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
           "page": 304,
           "textHash": "02f70629daa9",
-          "text": "Acrylonitrile polymer | - High adsorption\n- Negative surface charge\n(Risk of bradykinin release)"
+          "text": "Acrylonitrile polymer | - High adsorption - Negative surface charge (Risk of bradykinin release)"
         }
       ],
       "reviewer": "",
@@ -3070,7 +3070,7 @@
           "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
           "page": 41,
           "textHash": "a18b4396425f",
-          "text": "65. For adults with sepsis, we “suggest” measuring oxygenation \nby either pulse oximeter (Spo2) or arterial blood gas (Sao2) in \nconjunction with physical examination and clinical acumen"
+          "text": "65. For adults with sepsis, we “suggest” measuring oxygenation by either pulse oximeter (Spo2) or arterial blood gas (Sao2) in conjunction with physical examination and clinical acumen"
         }
       ],
       "reviewer": "",
@@ -3130,7 +3130,7 @@
           "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
           "page": 45,
           "textHash": "601eca4b8ecf",
-          "text": "Meta-analysis revealed possibly no difference in mortality at 90 days (RR 1.04; 95% \nCI, 0.89–1.22)"
+          "text": "Meta-analysis revealed possibly no difference in mortality at 90 days (RR 1.04; 95% CI, 0.89–1.22)"
         }
       ],
       "reviewer": "",
@@ -3160,7 +3160,7 @@
           "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
           "page": 49,
           "textHash": "fa1f2477df73",
-          "text": "In the absence of \nPPIs, H2 receptor antagonists are a reasonable alternative \n[549]."
+          "text": "In the absence of PPIs, H2 receptor antagonists are a reasonable alternative [549]."
         }
       ],
       "reviewer": "",
@@ -3190,7 +3190,7 @@
           "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
           "page": 50,
           "textHash": "7f9faba1be5d",
-          "text": "initiating insulin therapy at a glucose level of ≥ 180 mg/dL \n(10 mmol/L)"
+          "text": "initiating insulin therapy at a glucose level of ≥ 180 mg/dL (10 mmol/L)"
         }
       ],
       "reviewer": "",
@@ -3220,7 +3220,7 @@
           "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
           "page": 51,
           "textHash": "e535bd2a5fef",
-          "text": "either continuous or intermittent renal replacement \ntherapy"
+          "text": "either continuous or intermittent renal replacement therapy"
         }
       ],
       "reviewer": "",
@@ -3250,7 +3250,7 @@
           "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
           "page": 53,
           "textHash": "1fc073c92842",
-          "text": "comprehensive medication reconciliation using a phar‑\nmacist-based approach"
+          "text": "comprehensive medication reconciliation using a phar‑ macist-based approach"
         }
       ],
       "reviewer": "",
@@ -3280,7 +3280,7 @@
           "documentId": "VAP. IDSA.pdf",
           "page": 3,
           "textHash": "718312316503",
-          "text": "i. We suggest including an agent active against MRSA for the\nempiric treatment of suspected VAP only in patients with\nany of the following: a risk factor for antimicrobial resistance\n(Table 2), patients being treated in units where >10%–20%\nof S. aureus isolates are methicillin resistant, and patients in\nunits where the prevalence of MRSA is not known (weak\nrecommendation, very low-quality evidence)."
+          "text": "i. We suggest including an agent active against MRSA for the empiric treatment of suspected VAP only in patients with any of the following: a risk factor for antimicrobial resistance (Table 2), patients being treated in units where >10%–20% of S. aureus isolates are methicillin resistant, and patients in units where the prevalence of MRSA is not known (weak recommendation, very low-quality evidence)."
         }
       ],
       "reviewer": "",
@@ -3460,7 +3460,7 @@
           "documentId": "VAP. IDSA.pdf",
           "page": 8,
           "textHash": "836794929821",
-          "text": "1. For patients with HAP, we recommend a 7-day course of\nantimicrobial therapy (strong recommendation, very low-quality evidence)."
+          "text": "1. For patients with HAP, we recommend a 7-day course of antimicrobial therapy (strong recommendation, very low-quality evidence)."
         }
       ],
       "reviewer": "",
@@ -3490,7 +3490,7 @@
           "documentId": "VAP. IDSA.pdf",
           "page": 26,
           "textHash": "abbc1d48ed1c",
-          "text": "i. For patients with HAP who are being treated empirically\nand have either a risk factor for MRSA infection (ie,\nprior intravenous antibiotic use within 90 days, hospitalization in a unit where >20% of S. aureus isolates are meth-icillin resistant, or the prevalence of MRSA is not known,\nor who are at high risk for mortality, we suggest prescribing an antibiotic with activity against MRSA (weak recom-mendation, very low-quality evidence)."
+          "text": "i. For patients with HAP who are being treated empirically and have either a risk factor for MRSA infection (ie, prior intravenous antibiotic use within 90 days, hospitalization in a unit where >20% of S. aureus isolates are meth-icillin resistant, or the prevalence of MRSA is not known, or who are at high risk for mortality, we suggest prescribing an antibiotic with activity against MRSA (weak recom-mendation, very low-quality evidence)."
         }
       ],
       "reviewer": "",
@@ -3520,7 +3520,7 @@
           "documentId": "VAP. IDSA.pdf",
           "page": 39,
           "textHash": "e90d4c901a00",
-          "text": "We conducted our own meta-analyses using the trials that\nwere included in the published systematic reviews, as well as\ndata provided by these trials’ authors. We also found no differ-ences between short-course antibiotic regimens (ie, 7–8 days)\nand long-course regimens (ie, 10–15 days) in terms of mortality,\nclinical cure, and recurrent pneumonia."
+          "text": "We conducted our own meta-analyses using the trials that were included in the published systematic reviews, as well as data provided by these trials’ authors. We also found no differ-ences between short-course antibiotic regimens (ie, 7–8 days) and long-course regimens (ie, 10–15 days) in terms of mortality, clinical cure, and recurrent pneumonia."
         }
       ],
       "reviewer": "",

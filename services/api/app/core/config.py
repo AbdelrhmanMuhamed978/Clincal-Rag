@@ -66,11 +66,11 @@ class Settings(BaseSettings):
     colab_llm_model: str = "Qwen/Qwen3-4B-Instruct-2507"
     colab_context_window: int = 8192
     colab_max_output: int = 2048
-    embedding_model: str = "Qwen/Qwen3-Embedding-0.6B"
-    embedding_dim: int = 1024
+    embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
+    embedding_dim: int = 768
     # Active profile ids from app/rag/embedder_profiles.py. Vector index
     # settings stay untouched in E1; profiles drive inference/caching here.
-    embedding_profile: str = "qwen3_embedding_0_6b"
+    embedding_profile: str = "pubmedbert_msmarco"
     embedding_include_header: bool = False
     # Header content (Phase C3): "basic" keeps title/society/year/section/page;
     # "structured" adds sectionPath, recommendation number and strength so the
