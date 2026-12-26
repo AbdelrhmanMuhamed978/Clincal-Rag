@@ -1,0 +1,531 @@
+[
+ {
+  "id": "E5-O01",
+  "answerable": false,
+  "question": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative bacteremia?",
+  "status": "done",
+  "error": null,
+  "runId": "7d88d10d733b420b86db0c8aa2fba668",
+  "problems": [
+   {
+    "title": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative…",
+    "status": "ok",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.392861,
+      0.901401
+     ],
+     "max_score": 0.901401,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": null,
+    "items": 1,
+    "sources": 12,
+    "first_item": "Suggested Empiric Treatment Options for Clinically Suspected Ventilator-Associated Pneumonia in Units Where Empiric Methicillin-Resistant Staphylococcus aureus Coverage and Double Antipseudomonal/Gram-Negative Coverage A"
+   }
+  ],
+  "not_covered": [],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative…. Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
+  ],
+  "answer": {
+   "bottomLine": "Suggested Empiric Treatment Options for Clinically Suspected Ventilator-Associated Pneumonia in Units Where Empiric Methicillin-Resistant Staphylococcus aureus Coverage and Double Antipseudomonal/Gram-Negative Coverage Are Appropriate C. [C1]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C1"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "Suggested Empiric Treatment Options for Clinically Suspected Ventilator-Associated Pneumonia in Units Where Empiric Methicillin-Resistant Staphylococcus aureus Coverage and Double Antipseudomonal/Gram-Negative Coverage Are Appropriate C.",
+     "citations": [],
+     "label": "guideline",
+     "evidenceType": "guideline",
+     "sourceNote": null,
+     "condition": null,
+     "sourceTitle": null,
+     "section": null,
+     "page": null,
+     "problem": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative…"
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "C1",
+     "expansion": "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "6b2fddc22912e10157832287",
+     "page": 20,
+     "section": "1.6.4. AKI staging in neonates",
+     "method": "table",
+     "ambiguous": true,
+     "alternatives": [
+      "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+      "≥0.3 mg/dl (≥26.5 µmol/l) increase, Or 1.5-1.9 times baseline"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "SSC-17",
+  "answerable": true,
+  "question": "In the SSC table of 30 mL/kg fluid volumes, what volume (litres) is listed for a 70 kg patient at 1.7 m height?",
+  "status": "done",
+  "error": null,
+  "runId": "4572a4bbf6d341d483dd183131d3e6e3",
+  "problems": [
+   {
+    "title": "In the SSC table of 30 mL/kg fluid volumes, what volume (litres) is listed for a 70 kg patient at 1.7 m height?",
+    "status": "ok",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.502302,
+      0.719186
+     ],
+     "max_score": 0.719186,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": null,
+    "items": 1,
+    "sources": 12,
+    "first_item": "For a patient weighing 70 kg (154 lb) and 1.7 m tall, the table lists a 30 mL/kg fluid volume of **2.1 L**."
+   }
+  ],
+  "not_covered": [],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: In the SSC table of 30 mL/kg fluid volumes, what volume (litres) is listed for a 70 kg patient at 1.7 m height?. Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
+  ],
+  "answer": {
+   "bottomLine": "For a patient weighing 70 kg (154 lb) and 1.7 m tall, the table lists a 30 mL/kg fluid volume of **2.1 L**. [C6]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C6"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
+     "citations": [],
+     "label": "not_covered",
+     "condition": null
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "SSC",
+     "expansion": "The Surviving Sepsis Campaign",
+     "documentId": "03f5c391342b42e290eeb48f56b4a20f",
+     "documentLabel": "SSC 2026",
+     "chunkId": "1503caedbf914d449e2d01e57453e90e",
+     "page": 1,
+     "section": "",
+     "method": "inline",
+     "ambiguous": false,
+     "alternatives": [
+      "The Surviving Sepsis Campaign"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "E5-A14",
+  "answerable": true,
+  "question": "For a patient weighing 12 kg, what catheter size is recommended?",
+  "status": "done",
+  "error": null,
+  "runId": "27f243a070884657a73f20495afccf27",
+  "problems": [
+   {
+    "title": "For a patient weighing 12 kg, what catheter size is recommended?",
+    "status": "ok",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.331444,
+      0.550758
+     ],
+     "max_score": 0.550758,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": null,
+    "items": 1,
+    "sources": 12,
+    "first_item": "For patients weighing 5–15 kg, a catheter size of 7–8 French is recommended."
+   }
+  ],
+  "not_covered": [],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: For a patient weighing 12 kg, what catheter size is recommended?. Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
+  ],
+  "answer": {
+   "bottomLine": "For patients weighing 5–15 kg, a catheter size of 7–8 French is recommended. [C1]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C1"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
+     "citations": [],
+     "label": "not_covered",
+     "condition": null
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "C1",
+     "expansion": "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "6b2fddc22912e10157832287",
+     "page": 20,
+     "section": "1.6.4. AKI staging in neonates",
+     "method": "table",
+     "ambiguous": true,
+     "alternatives": [
+      "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+      "≥0.3 mg/dl (≥26.5 µmol/l) increase, Or 1.5-1.9 times baseline"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "AKI-25",
+  "answerable": true,
+  "question": "What serum creatinine criterion defines AKI stage 2 (C2)?",
+  "status": "done",
+  "error": null,
+  "runId": "1701d322017443448a494e9f1f3eb111",
+  "problems": [
+   {
+    "title": "What serum creatinine criterion defines AKI stage 2 (C2)?",
+    "status": "ok",
+    "gateZone": "pass",
+    "gate": {
+     "zone": "pass",
+     "scores": [
+      0.808974,
+      0.935465
+     ],
+     "max_score": 0.935465,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": false,
+    "lowConfidence": false,
+    "notCoveredReason": null,
+    "items": 2,
+    "sources": 12,
+    "first_item": "C2 | 2–2.9 times baseline"
+   }
+  ],
+  "not_covered": [],
+  "warnings": [],
+  "answer": {
+   "bottomLine": "C2 | 2–2.9 times baseline [C3]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C3"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
+     "citations": [],
+     "label": "not_covered",
+     "condition": null
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "AKI",
+     "expansion": "Acute kidney injury",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "c35137b83d464a6382aa5c57a0a68c7e",
+     "page": 15,
+     "section": "1.1. Definition of AKI",
+     "method": "inline",
+     "ambiguous": true,
+     "alternatives": [
+      "Acute kidney injury",
+      "C1-C3 indicates acute kidney injury",
+      "Figure 15",
+      "Figure 2",
+      "Figure 4",
+      "Figure 7",
+      "Guideline for Acute Kidney Injury",
+      "Prevalence of acute kidney injury",
+      "RQ 4",
+      "SCr or serum cystatin C <1.2 times higher than baseline within 7 days",
+      "Supplementary Table S23",
+      "Supplementary Table S68",
+      "Supplementary Tables S9 and S10",
+      "Table 18",
+      "Table 2",
+      "Table 30",
+      "Table 33",
+      "by functional criteria",
+      "by structural criteria",
+      "discontinuation in patients with Acute Kidney Injury",
+      "including the need for RRT",
+      "of disparate terms into a unified framework of Acute Kidney Injury",
+      "or related outcome"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "MEN-03",
+  "answerable": true,
+  "question": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?",
+  "status": "done",
+  "error": null,
+  "runId": "363f213a1e684ce4ab9ad4ecaf9a8535",
+  "problems": [
+   {
+    "title": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?",
+    "status": "ok",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.28577,
+      0.880386
+     ],
+     "max_score": 0.880386,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": null,
+    "items": 1,
+    "sources": 12,
+    "first_item": "For adults aged 2–50 years with purulent meningitis, the recommended empiric regimen is vancomycin plus ceftriaxone (or cefotaxime)."
+   }
+  ],
+  "not_covered": [],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?. Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
+  ],
+  "answer": {
+   "bottomLine": "For adults aged 2–50 years with purulent meningitis, the recommended empiric regimen is vancomycin plus ceftriaxone (or cefotaxime). [C1]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C1"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "For adults aged 2–50 years with purulent meningitis, the recommended empiric regimen is vancomycin plus ceftriaxone (or cefotaxime).",
+     "citations": [],
+     "label": "guideline_conditional",
+     "evidenceType": "guideline",
+     "sourceNote": null,
+     "condition": "For adults aged 2–50 years with purulent meningitis, the recommended empiric regimen is vancomycin plus ceftriaxone (or cefotaxime). empirical antimicrobial therapy for purulent me",
+     "sourceTitle": null,
+     "section": null,
+     "page": null,
+     "problem": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?"
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "PLUS",
+     "expansion": "Neither the Plasma-Lyte 148 versus Saline",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "209b3b43cfb14191bc986ced245d38e9",
+     "page": 137,
+     "section": "Key information",
+     "method": "inline",
+     "ambiguous": false,
+     "alternatives": [
+      "Neither the Plasma-Lyte 148 versus Saline"
+     ]
+    },
+    {
+     "abbr": "C1",
+     "expansion": "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "6b2fddc22912e10157832287",
+     "page": 20,
+     "section": "1.6.4. AKI staging in neonates",
+     "method": "table",
+     "ambiguous": true,
+     "alternatives": [
+      "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+      "≥0.3 mg/dl (≥26.5 µmol/l) increase, Or 1.5-1.9 times baseline"
+     ]
+    }
+   ]
+  }
+ }
+]

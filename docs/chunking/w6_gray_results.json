@@ -1,0 +1,554 @@
+[
+ {
+  "id": "E5-O01",
+  "answerable": false,
+  "question": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative bacteremia?",
+  "status": "done",
+  "error": null,
+  "runId": "31afeaa1a74c4d0d91ddbfbc79d40bf0",
+  "problems": [
+   {
+    "title": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative…",
+    "status": "ok",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.392861,
+      0.901401
+     ],
+     "max_score": 0.901401,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": null,
+    "items": 1,
+    "sources": 12,
+    "first_item": "Suggested Empiric Treatment Options for Clinically Suspected Ventilator-Associated Pneumonia in Units Where Empiric Methicillin-Resistant Staphylococcus aureus Coverage and Double Antipseudomonal/Gram-Negative Coverage A"
+   }
+  ],
+  "not_covered": [],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative…. Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
+  ],
+  "answer": {
+   "bottomLine": "Suggested Empiric Treatment Options for Clinically Suspected Ventilator-Associated Pneumonia in Units Where Empiric Methicillin-Resistant Staphylococcus aureus Coverage and Double Antipseudomonal/Gram-Negative Coverage Are Appropriate C. [C1]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C1"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "Suggested Empiric Treatment Options for Clinically Suspected Ventilator-Associated Pneumonia in Units Where Empiric Methicillin-Resistant Staphylococcus aureus Coverage and Double Antipseudomonal/Gram-Negative Coverage Are Appropriate C.",
+     "citations": [],
+     "label": "guideline",
+     "evidenceType": "guideline",
+     "sourceNote": null,
+     "condition": null,
+     "sourceTitle": null,
+     "section": null,
+     "page": null,
+     "problem": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative…"
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "C1",
+     "expansion": "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "6b2fddc22912e10157832287",
+     "page": 20,
+     "section": "1.6.4. AKI staging in neonates",
+     "method": "table",
+     "ambiguous": true,
+     "alternatives": [
+      "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+      "≥0.3 mg/dl (≥26.5 µmol/l) increase, Or 1.5-1.9 times baseline"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "E5-O04",
+  "answerable": false,
+  "question": "Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?",
+  "status": "done",
+  "error": null,
+  "runId": "811e05b952a042eeaee6486ecf41ef6a",
+  "problems": [
+   {
+    "title": "Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?",
+    "status": "unverified",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.035881,
+      0.649356,
+      0.76769
+     ],
+     "max_score": 0.76769,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": "no_verified_quote",
+    "items": 0,
+    "sources": 12,
+    "first_item": ""
+   }
+  ],
+  "not_covered": [
+   "Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?"
+  ],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?. Verify the cited sources carefully; the answer may abstain when evidence is out of scope.",
+   "Guideline passages were retrieved for Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?, but none contained a verifiable recommendation."
+  ],
+  "answer": {
+   "bottomLine": "Guideline passages were retrieved for Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?, but none contained a verifiable recommendation.",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [
+    "Guideline passages were retrieved for Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?, but none contained a verifiable recommendation."
+   ],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
+     "citations": [],
+     "label": "not_covered",
+     "condition": null
+    }
+   ],
+   "conflicts": [],
+   "source": "deterministic",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "skipped",
+     "checked": 0,
+     "detail": "no code-verified item was available"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 0,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": []
+  }
+ },
+ {
+  "id": "E5-O06",
+  "answerable": false,
+  "question": "What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?",
+  "status": "done",
+  "error": null,
+  "runId": "580f74a997854f6aa0090b66eb9b3fad",
+  "problems": [
+   {
+    "title": "What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?",
+    "status": "unverified",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.158435,
+      0.423041
+     ],
+     "max_score": 0.423041,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": "no_verified_quote",
+    "items": 0,
+    "sources": 12,
+    "first_item": ""
+   }
+  ],
+  "not_covered": [
+   "What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?"
+  ],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?. Verify the cited sources carefully; the answer may abstain when evidence is out of scope.",
+   "Guideline passages were retrieved for What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?, but none contained a verifiable recommendation."
+  ],
+  "answer": {
+   "bottomLine": "Guideline passages were retrieved for What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?, but none contained a verifiable recommendation.",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [
+    "Guideline passages were retrieved for What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?, but none contained a verifiable recommendation."
+   ],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
+     "citations": [],
+     "label": "not_covered",
+     "condition": null
+    }
+   ],
+   "conflicts": [],
+   "source": "deterministic",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "skipped",
+     "checked": 0,
+     "detail": "no code-verified item was available"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 0,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "mode": "lookup",
+   "abbreviations": [
+    {
+     "abbr": "ICU",
+     "expansion": "days of intensive care unit",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "b615fcf1ff5c4df7bec0106b65896168",
+     "page": 43,
+     "section": "5.12.1 Starting renal replacement therapy (RRT)",
+     "method": "inline",
+     "ambiguous": true,
+     "alternatives": [
+      "In a study of 38 mechanically ventilated adults in the intensive care unit",
+      "days of intensive care unit"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "E5-O07",
+  "answerable": false,
+  "question": "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic instability in the ICU?",
+  "status": "done",
+  "error": null,
+  "runId": "a8e6d8a178854add81ee05d48da30a89",
+  "problems": [
+   {
+    "title": "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…",
+    "status": "unverified",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.000779,
+      0.599485,
+      0.101056
+     ],
+     "max_score": 0.599485,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": "no_verified_quote",
+    "items": 0,
+    "sources": 12,
+    "first_item": ""
+   }
+  ],
+  "not_covered": [
+   "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…"
+  ],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…. Verify the cited sources carefully; the answer may abstain when evidence is out of scope.",
+   "Guideline passages were retrieved for What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…, but none contained a verifiable recommendation."
+  ],
+  "answer": {
+   "bottomLine": "Guideline passages were retrieved for What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…, but none contained a verifiable recommendation.",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [
+    "Guideline passages were retrieved for What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…, but none contained a verifiable recommendation."
+   ],
+   "missingData": [
+    "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic…: question"
+   ],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "No explicit empiric recommendation was found in the loaded guidelines for this question.",
+     "citations": [],
+     "label": "not_covered",
+     "condition": null
+    }
+   ],
+   "conflicts": [],
+   "source": "deterministic",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "skipped",
+     "checked": 0,
+     "detail": "no code-verified item was available"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 0,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "mode": "lookup",
+   "abbreviations": [
+    {
+     "abbr": "ICU",
+     "expansion": "days of intensive care unit",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "b615fcf1ff5c4df7bec0106b65896168",
+     "page": 43,
+     "section": "5.12.1 Starting renal replacement therapy (RRT)",
+     "method": "inline",
+     "ambiguous": true,
+     "alternatives": [
+      "In a study of 38 mechanically ventilated adults in the intensive care unit",
+      "days of intensive care unit"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "SSC-17",
+  "answerable": true,
+  "question": "In the SSC table of 30 mL/kg fluid volumes, what volume (litres) is listed for a 70 kg patient at 1.7 m height?",
+  "status": "failed",
+  "error": "Groq returned HTTP 429: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m2664pvje2na2zvzn4d6ye8r` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6805, Requested 3356. Please try again in 16.2075s. Need more tokens? Upgrade to Dev Tier today at https://co",
+  "runId": "74973ceca8e04162813c17fa18f7e503",
+  "problems": [],
+  "not_covered": null,
+  "warnings": null,
+  "answer": null
+ },
+ {
+  "id": "E5-A14",
+  "answerable": true,
+  "question": "For a patient weighing 12 kg, what catheter size is recommended?",
+  "status": "failed",
+  "error": "Groq returned HTTP 429: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m2664pvje2na2zvzn4d6ye8r` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5803, Requested 2991. Please try again in 5.955s. Need more tokens? Upgrade to Dev Tier today at https://cons",
+  "runId": "96231b7677af49e4b41bfb05009798ff",
+  "problems": [],
+  "not_covered": null,
+  "warnings": null,
+  "answer": null
+ },
+ {
+  "id": "MEN-03",
+  "answerable": true,
+  "question": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?",
+  "status": "done",
+  "error": null,
+  "runId": "64941e0be336408099caf5b209b85c1f",
+  "problems": [
+   {
+    "title": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?",
+    "status": "ok",
+    "gateZone": "gray",
+    "gate": {
+     "zone": "gray",
+     "scores": [
+      0.28577,
+      0.880386
+     ],
+     "max_score": 0.880386,
+     "hard_reject_threshold": 0.15,
+     "pass_threshold": 0.8
+    },
+    "caution": true,
+    "lowConfidence": true,
+    "notCoveredReason": null,
+    "items": 1,
+    "sources": 12,
+    "first_item": "condition (A-III)."
+   }
+  ],
+  "not_covered": [],
+  "warnings": [
+   "Low-confidence retrieval (gray-zone gate) for: Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?. Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
+  ],
+  "answer": {
+   "bottomLine": "condition (A-III). [C1]",
+   "patientApplication": "No structured case context was confirmed.",
+   "rationale": [],
+   "uncertainty": [],
+   "missingData": [],
+   "nextSteps": [
+    "Review the cited evidence below and confirm the recommendation against local protocol and patient preferences."
+   ],
+   "citations": [
+    "C1"
+   ],
+   "medications": [],
+   "empiricTherapy": [
+    {
+     "text": "condition (A-III).",
+     "citations": [],
+     "label": "guideline",
+     "evidenceType": "guideline",
+     "sourceNote": null,
+     "condition": null,
+     "sourceTitle": null,
+     "section": null,
+     "page": null,
+     "problem": "Which empiric regimen is recommended for adults aged 2–50 years with purulent meningitis?"
+    }
+   ],
+   "conflicts": [],
+   "source": "fallback",
+   "meta": {},
+   "checks": [
+    {
+     "name": "verified-evidence",
+     "status": "pass",
+     "checked": 1,
+     "detail": "1 code-verified item(s) used as the clinical source"
+    },
+    {
+     "name": "deterministic-answer",
+     "status": "pass",
+     "checked": 1,
+     "detail": "composer prose was not used; verified items were rendered directly"
+    },
+    {
+     "name": "answer-consistency",
+     "status": "pass",
+     "checked": 1,
+     "detail": "no case-specific or rationale inconsistency found"
+    }
+   ],
+   "abbreviations": [
+    {
+     "abbr": "A-III",
+     "expansion": "clinically after 48 h of appropriate antimicrobial therapy",
+     "documentId": "8eb9388f031046b6bbb2d9407aa4f951",
+     "documentLabel": "IDSA 2025",
+     "chunkId": "e923eb21b2b243b791a29cdd8be4ee22",
+     "page": 15,
+     "section": "What Are the Indications for Repeated Lumbar Puncture",
+     "method": "inline",
+     "ambiguous": true,
+     "alternatives": [
+      "Recommended dosages of antimicrobial therapy in patients with bacterial meningitis",
+      "clinically after 48 h of appropriate antimicrobial therapy",
+      "components of therapy",
+      "contains meropenem",
+      "patients being evaluated for suspected meningitis undergo a Gram stain examination of CSF",
+      "vancomycin should be combined with a thirdgeneration cephalosporin",
+      "with bacterial meningitis"
+     ]
+    },
+    {
+     "abbr": "C1",
+     "expansion": "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+     "documentId": "fd89135b9de84d81ab9302f358144a7b",
+     "documentLabel": "KDIGO 2026",
+     "chunkId": "6b2fddc22912e10157832287",
+     "page": 20,
+     "section": "1.6.4. AKI staging in neonates",
+     "method": "table",
+     "ambiguous": true,
+     "alternatives": [
+      "No decline in SCr from birth to 7 days of life, Or ≥0.3 mg/dl (26.5 µmol/l) increase, Or 1.5–1.9 times baseline",
+      "≥0.3 mg/dl (≥26.5 µmol/l) increase, Or 1.5-1.9 times baseline"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "AKI-25",
+  "answerable": true,
+  "question": "What serum creatinine criterion defines AKI stage 2 (C2)?",
+  "status": "failed",
+  "error": "Groq returned HTTP 429: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m2664pvje2na2zvzn4d6ye8r` service tier `on_demand` on requests per minute (RPM): Limit 10, Used 10, Requested 1. Please try again in 6s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.",
+  "runId": "02ffd22590684cf79e90d15bee42c2a0",
+  "problems": [],
+  "not_covered": null,
+  "warnings": null,
+  "answer": null
+ }
+]
