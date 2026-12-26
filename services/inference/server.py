@@ -577,7 +577,7 @@ def _score_reranker(
             encoded = {
                 key: value.to(device)
                 for key, value in encoded.items()
-                if key in ("input_ids", "attention_mask")
+                if key in ("input_ids", "attention_mask", "token_type_ids")
             }
             with torch.no_grad():
                 logits = model(**encoded).logits
