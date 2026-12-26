@@ -644,8 +644,8 @@ def run_pair(
     if config is None:
         config = bo.BakeoffConfig.from_settings(settings)
     embedder_profile = get_embedder_profile(embedder_id)
-    reranker_profile = get_reranker_profile(reranker_id) if reranker_id else None
     use_reranker = reranker_id not in (None, "", "none")
+    reranker_profile = get_reranker_profile(reranker_id) if use_reranker else None
     timeout = float(live_options.get("timeout", 600.0))
     max_retries = int(live_options.get("max_retries", 3))
     retry_delay = float(live_options.get("retry_delay", 5.0))
