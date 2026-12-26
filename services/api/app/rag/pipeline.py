@@ -120,6 +120,11 @@ RECOMMENDATION: Drug X is recommended for condition Y.
 QUOTE: we recommend drug X for condition Y
 """
 
+GRAY_ZONE_GUARD = """
+IMPORTANT — LOW-CONFIDENCE (GRAY-ZONE) RETRIEVAL:
+The retrieval gate placed this query in the borderline zone. Before answering, verify that the sources directly address the exact condition, intervention, population and setting in the problem. If the sources only match an adjacent topic, a different condition, or a different population (for example, a different infection or a non-matching patient group), or if they do not directly answer the question, output exactly: NOT_FOUND. Do not infer, extrapolate or use outside knowledge. Only if the sources directly answer the question, extract the recommendations as specified.
+"""
+
 SUMMARY_PROMPT = """Write a concise clinical answer using ONLY the verified recommendations below.
 Do not use outside knowledge. Do not add doses, thresholds, conditions or patient-specific orders that are not present in the verified items.
 If a problem is not covered, say that the loaded guidelines did not provide a verified answer for it.
@@ -1370,6 +1375,9 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
     degraded_hits = 0
     facet_counts: dict[str, int] = {}
     traces: list[dict] = []
+    gate_zones: list[str] = []
+    gate_infos: list[dict] = []
+    new_gate_mode = False
     for facet, result in zip(facets, rets):
         if isinstance(result, Exception):
             errors += 1
@@ -1380,6 +1388,11 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
             traces.append({"facet": facet["name"], "phase": "facet", **trace})
         if result.get("degraded"):
             degraded_hits += 1
+        if "gateZone" in result:
+            new_gate_mode = True
+            gate_zones.append(str(result.get("gateZone") or ""))
+            if isinstance(result.get("gate"), dict):
+                gate_infos.append(result["gate"])
         ctx = result.get("context", "")
         if ctx.startswith("ERROR"):
             errors += 1
@@ -1390,11 +1403,14 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
             if result.get("chunks")
             else sources_from_text(ctx)
         )
-        kept = [
-            source
-            for source in facet_sources
-            if source.get("score") is None or source["score"] >= min_score
-        ]
+        if "gateZone" in result:
+            kept = list(facet_sources)
+        else:
+            kept = [
+                source
+                for source in facet_sources
+                if source.get("score") is None or source["score"] >= min_score
+            ]
         facet_counts[facet["name"]] = len(kept)
         if kept:
             lists.append(kept)
@@ -1424,6 +1440,11 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
                 )
             if result.get("degraded"):
                 degraded_hits += 1
+            if "gateZone" in result:
+                new_gate_mode = True
+                gate_zones.append(str(result.get("gateZone") or ""))
+                if isinstance(result.get("gate"), dict):
+                    gate_infos.append(result["gate"])
             ctx = result.get("context", "")
             if ctx.startswith("ERROR"):
                 continue
@@ -1432,21 +1453,28 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
                 if result.get("chunks")
                 else sources_from_text(ctx)
             )
-            kept = [
-                source
-                for source in facet_sources
-                if source.get("score") is None or source["score"] >= min_score
-            ]
+            if "gateZone" in result:
+                kept = list(facet_sources)
+            else:
+                kept = [
+                    source
+                    for source in facet_sources
+                    if source.get("score") is None or source["score"] >= min_score
+                ]
             if kept:
                 facet_counts[facet["name"]] = len(kept)
                 lists.append(kept)
 
     multi = len(lists) > 2
     srcs = number_sources(
-        _interleave(lists), p.get("max_chunks") or max_chunks, min_score, keep_order=multi
+        _interleave(lists),
+        p.get("max_chunks") or max_chunks,
+        0.0 if new_gate_mode else min_score,
+        keep_order=multi or new_gate_mode,
     )
     diagnostic = False
-    if not srcs:
+    all_hard_reject = bool(new_gate_mode and gate_zones and all(z == "hard_reject" for z in gate_zones))
+    if not srcs and not all_hard_reject:
         # The answer threshold can hide a near miss. Keep a small, clearly
         # labelled diagnostic set so "not covered" is distinguishable from a
         # retrieval gap.
@@ -1491,6 +1519,34 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
     for facet in facets:
         facet["sourceCount"] = facet_counts.get(facet["name"], 0)
         facet["covered"] = facet_counts.get(facet["name"], 0) > 0
+    gate_zone = None
+    if gate_zones:
+        if all(z == "hard_reject" for z in gate_zones):
+            gate_zone = "hard_reject"
+        elif any(z in {"gray", "hard_reject"} for z in gate_zones) or len(set(gate_zones)) > 1:
+            gate_zone = "gray"
+        else:
+            gate_zone = "pass"
+    gate_scores = [
+        info.get("score")
+        for info in gate_infos
+        if isinstance(info, dict) and info.get("score") is not None
+    ]
+    gate_info = (
+        {
+            "zone": gate_zone,
+            "scores": gate_scores,
+            "max_score": max(gate_scores) if gate_scores else None,
+            "hard_reject_threshold": gate_infos[0].get("hard_reject_threshold")
+            if gate_infos
+            else None,
+            "pass_threshold": gate_infos[0].get("pass_threshold")
+            if gate_infos
+            else None,
+        }
+        if gate_zone is not None
+        else None
+    )
     return {
         "queries": queries,
         "facets": facets,
@@ -1501,6 +1557,10 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         "errored": errors == len(rets),
         "degraded": degraded_hits > 0,
         "rerankFailed": degraded_hits > 0,
+        "gateZone": gate_zone,
+        "gate": gate_info,
+        "caution": gate_zone == "gray",
+        "lowConfidence": gate_zone == "gray",
     }
 
 
@@ -1585,6 +1645,10 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         ],
         "llm_meta": {},
         "retrievalTrace": ret.get("retrievalTrace") or [],
+        "gateZone": ret.get("gateZone"),
+        "gate": ret.get("gate"),
+        "caution": bool(ret.get("caution")),
+        "lowConfidence": bool(ret.get("lowConfidence")),
     }
     if ret["errored"]:
         return res | {
@@ -1598,6 +1662,8 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     k = p.get("max_items", 6)
     prompts = prompts or {}
     _ans_prompt = prompts.get("answer") or ANSWER_PROMPT
+    if ret.get("gateZone") == "gray":
+        _ans_prompt = _ans_prompt + GRAY_ZONE_GUARD
     generate = getattr(backend, "generate_low_reasoning", backend.generate)
     facets = json.dumps(
         [
@@ -3504,6 +3570,17 @@ async def analyze(
     if any(pr.get("status") == "partial" for pr in problems):
         warnings.append(
             "Some problems have incomplete evidence. Read the missing facets before acting on those answers."
+        )
+    gray_problems = [
+        str(pr.get("title") or "")
+        for pr in problems
+        if pr.get("gateZone") == "gray"
+    ]
+    if gray_problems:
+        warnings.append(
+            "Low-confidence retrieval (gray-zone gate) for: "
+            + "; ".join(gray_problems)
+            + ". Verify the cited sources carefully; the answer may abstain when evidence is out of scope."
         )
     rerank_failed = any(pr.get("rerankFailed") for pr in problems)
     if rerank_failed:

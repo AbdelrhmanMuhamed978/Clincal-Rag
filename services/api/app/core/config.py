@@ -123,6 +123,15 @@ class Settings(BaseSettings):
     vector_num_candidates: int = 300
     vector_candidate_limit: int = 80
     rrf_k: int = 60
+    # Final retrieval decision (2026-12-26): Qwen3 + bge weighted RRF over the
+    # top-20 Stage 1 candidates, with a 3-zone top-5 Stage 1 bge gate.
+    retrieval_mode: str = "finalist2"
+    weighted_rrf_weight: float = 0.6
+    weighted_rrf_k: int = 20
+    rerank_candidate_limit: int = 20
+    gate_stage1_top_n: int = 5
+    gate_hard_reject: float = 0.15
+    gate_pass: float = 0.80
     rerank_max_chars: int = 4000
     # Post-rerank diversity. MMR trades a little rank score for coverage;
     # the section cap stops one section from filling the whole result list.

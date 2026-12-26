@@ -735,88 +735,233 @@ class AtlasRetriever:
             for doc in docs.values()
             if (vector := doc.get("embedding"))
         }
-        pairs = [
-            (
-                doc.get("embeddingText")
-                or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
-            )[: settings.rerank_max_chars]
-            for doc in ordered
-        ]
-        try:
-            rerank_scores = await self.inference.rerank(
-                query, pairs, reranker_id=getattr(settings, "reranker_profile", None)
-            )
-        except InferenceError as exc:
-            # A reranker outage must not blank the whole corpus for the user;
-            # rank by reciprocal-rank fusion until the reranker recovers.
-            log.warning("rerank_failed_using_fusion_order", error=str(exc))
-            rerank_scores = [
-                1.0 - index / max(len(ordered), 1)
-                for index in range(len(ordered))
-            ]
-            rerank_failed = True
-        else:
-            rerank_failed = False
-
+        mode = str(getattr(settings, "retrieval_mode", "legacy") or "legacy").strip().lower()
+        finalist2 = mode in {"finalist2", "weighted_rrf_gate"}
+        gate_info: dict[str, Any] | None = None
+        gate_zone: str | None = None
+        gate_score: float | None = None
         results: list[dict[str, Any]] = []
-        rerank_threshold = 0.0 if rerank_failed else (
-            self.min_score if min_score is None else min_score
-        )
+        rerank_failed = False
+        rerank_threshold = 0.0
         rerank_dropped: list[dict[str, Any]] = []
-        for doc, score in zip(ordered, rerank_scores, strict=True):
-            if score < rerank_threshold:
-                rerank_dropped.append(
-                    {
-                        "id": str(doc["_id"]),
-                        "score": round(float(score), 6),
-                        "reason": "below_min_score",
-                    }
-                )
-                continue
+
+        def _result_item(doc: dict[str, Any], score: float) -> dict[str, Any]:
             metadata = doc.get("metadata") or {}
-            results.append(
-                {
-                    "chunk_id": str(doc["_id"]),
-                    "document_id": str(doc.get("documentId") or ""),
-                    "workspace_id": str(doc.get("workspaceId") or self.workspace_id),
-                    "society": doc.get("society", ""),
-                    "year": str(doc.get("year") or ""),
-                    "status": "draft"
-                    if doc.get("guidelineStatus") == "draft"
-                    else "final",
-                    "document_type": doc.get("documentType") or "guideline",
-                    "version": doc.get("version") or "",
-                    "index_status": doc.get("indexStatus") or "",
-                    "section": doc.get("section") or "General",
-                    "page": str(doc.get("page") or ""),
-                    "strength": doc.get("strength") or "",
-                    "text": doc.get("text", ""),
-                    "table": bool(metadata.get("table")),
-                    "bbox": metadata.get("tableBBox") or [],
-                    "unit_type": doc.get("unitType") or "",
-                    "chunker_version": doc.get("chunkerVersion") or "",
-                    "parent_id": str(doc.get("parentId") or ""),
-                    "section_path": doc.get("sectionPath") or [],
-                    "page_start": doc.get("pageStart"),
-                    "page_end": doc.get("pageEnd"),
-                    "bboxes": doc.get("bboxes") or [],
-                    "boundary_reason": doc.get("boundaryReason") or "",
-                    "flags": doc.get("flags") or {},
-                    "evidence_eligible": doc.get("evidenceEligible") is not False,
-                    "non_evidence_type": doc.get("nonEvidenceType"),
-                    "rerank_score": float(score),
-                }
+            return {
+                "chunk_id": str(doc["_id"]),
+                "document_id": str(doc.get("documentId") or ""),
+                "workspace_id": str(doc.get("workspaceId") or self.workspace_id),
+                "society": doc.get("society", ""),
+                "year": str(doc.get("year") or ""),
+                "status": "draft"
+                if doc.get("guidelineStatus") == "draft"
+                else "final",
+                "document_type": doc.get("documentType") or "guideline",
+                "version": doc.get("version") or "",
+                "index_status": doc.get("indexStatus") or "",
+                "section": doc.get("section") or "General",
+                "page": str(doc.get("page") or ""),
+                "strength": doc.get("strength") or "",
+                "text": doc.get("text", ""),
+                "table": bool(metadata.get("table")),
+                "bbox": metadata.get("tableBBox") or [],
+                "unit_type": doc.get("unitType") or "",
+                "chunker_version": doc.get("chunkerVersion") or "",
+                "parent_id": str(doc.get("parentId") or ""),
+                "section_path": doc.get("sectionPath") or [],
+                "page_start": doc.get("pageStart"),
+                "page_end": doc.get("pageEnd"),
+                "bboxes": doc.get("bboxes") or [],
+                "boundary_reason": doc.get("boundaryReason") or "",
+                "flags": doc.get("flags") or {},
+                "evidence_eligible": doc.get("evidenceEligible") is not False,
+                "non_evidence_type": doc.get("nonEvidenceType"),
+                "rerank_score": float(score),
+            }
+
+        if finalist2:
+            candidate_limit = max(
+                1,
+                min(int(getattr(settings, "rerank_candidate_limit", 20)), len(ordered)),
             )
-        results.sort(key=lambda d: d["rerank_score"], reverse=True)
-        trace["stages"]["rerank"] = {
-            "candidates": [
-                {"id": item["chunk_id"], "score": item["rerank_score"]}
-                for item in results
-            ],
-            "dropped": rerank_dropped,
-            "rerankFailed": rerank_failed,
-            "threshold": float(rerank_threshold),
-        }
+            stage1 = ordered[:candidate_limit]
+            top_n = max(
+                1,
+                min(int(getattr(settings, "gate_stage1_top_n", 5)), len(stage1)),
+            )
+            weight = float(getattr(settings, "weighted_rrf_weight", 0.6))
+            wk = int(getattr(settings, "weighted_rrf_k", 20))
+            hard_reject = float(getattr(settings, "gate_hard_reject", 0.15))
+            pass_threshold = float(getattr(settings, "gate_pass", 0.80))
+            pairs = [
+                (
+                    doc.get("embeddingText")
+                    or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
+                )[: settings.rerank_max_chars]
+                for doc in stage1
+            ]
+            try:
+                stage1_scores = await self.inference.rerank(
+                    query,
+                    pairs,
+                    reranker_id=getattr(settings, "reranker_profile", None),
+                )
+            except InferenceError as exc:
+                log.warning("rerank_failed_using_fusion_order", error=str(exc))
+                rerank_failed = True
+                stage1_scores = [0.0 for _ in stage1]
+            if rerank_failed:
+                gate_score = None
+                gate_zone = "gray"
+            else:
+                gate_score = (
+                    max(float(s) for s in stage1_scores[:top_n])
+                    if stage1_scores
+                    else 0.0
+                )
+                if gate_score < hard_reject:
+                    gate_zone = "hard_reject"
+                elif gate_score < pass_threshold:
+                    gate_zone = "gray"
+                else:
+                    gate_zone = "pass"
+            gate_info = {
+                "zone": gate_zone,
+                "score": round(float(gate_score), 6) if gate_score is not None else None,
+                "hard_reject_threshold": hard_reject,
+                "pass_threshold": pass_threshold,
+                "stage1_top_n": top_n,
+                "candidate_limit": candidate_limit,
+                "weight": weight,
+                "k": wk,
+                "rerankFailed": rerank_failed,
+            }
+            trace["gate"] = gate_info
+            trace["stages"]["gate"] = {
+                "candidates": [
+                    {
+                        "id": str(stage1[i]["_id"]),
+                        "score": round(float(stage1_scores[i]), 6)
+                        if not rerank_failed
+                        else None,
+                    }
+                    for i in range(min(top_n, len(stage1)))
+                ],
+                "dropped": [],
+                **gate_info,
+            }
+            if gate_zone == "hard_reject":
+                trace["stages"]["rerank"] = {
+                    "candidates": [],
+                    "dropped": [],
+                    "rerankFailed": False,
+                    "threshold": None,
+                    "gate": gate_info,
+                }
+                return {
+                    "context": "NOT_FOUND",
+                    "chunks": [],
+                    "degraded": False,
+                    "rerankFailed": False,
+                    "gate": gate_info,
+                    "gateZone": gate_zone,
+                    "gateScore": gate_score,
+                    "caution": False,
+                    "lowConfidence": False,
+                    "trace": trace,
+                }
+            r1 = {
+                str(doc["_id"]): index + 1
+                for index, doc in enumerate(stage1)
+            }
+            if rerank_failed:
+                scored = [
+                    (doc, float(scores[str(doc["_id"])])) for doc in stage1
+                ]
+            else:
+                r2 = {
+                    str(stage1[index]["_id"]): position + 1
+                    for position, index in enumerate(
+                        sorted(
+                            range(len(stage1)),
+                            key=lambda i: (
+                                -float(stage1_scores[i]),
+                                r1[str(stage1[i]["_id"])],
+                            ),
+                        )
+                    )
+                }
+                scored = []
+                for doc in stage1:
+                    uid = str(doc["_id"])
+                    blended = weight / (wk + r1[uid]) + (1.0 - weight) / (
+                        wk + r2[uid]
+                    )
+                    scored.append((doc, blended))
+                scored.sort(key=lambda item: (-item[1], r1[str(item[0]["_id"])]))
+            results = [_result_item(doc, score) for doc, score in scored]
+            trace["stages"]["rerank"] = {
+                "candidates": [
+                    {"id": item["chunk_id"], "score": item["rerank_score"]}
+                    for item in results
+                ],
+                "dropped": [],
+                "rerankFailed": rerank_failed,
+                "threshold": None,
+                "weighted": {
+                    "weight": weight,
+                    "k": wk,
+                    "candidate_limit": candidate_limit,
+                },
+            }
+        else:
+            pairs = [
+                (
+                    doc.get("embeddingText")
+                    or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
+                )[: settings.rerank_max_chars]
+                for doc in ordered
+            ]
+            try:
+                rerank_scores = await self.inference.rerank(
+                    query, pairs, reranker_id=getattr(settings, "reranker_profile", None)
+                )
+            except InferenceError as exc:
+                # A reranker outage must not blank the whole corpus for the user;
+                # rank by reciprocal-rank fusion until the reranker recovers.
+                log.warning("rerank_failed_using_fusion_order", error=str(exc))
+                rerank_scores = [
+                    1.0 - index / max(len(ordered), 1)
+                    for index in range(len(ordered))
+                ]
+                rerank_failed = True
+            else:
+                rerank_failed = False
+
+            rerank_threshold = 0.0 if rerank_failed else (
+                self.min_score if min_score is None else min_score
+            )
+            for doc, score in zip(ordered, rerank_scores, strict=True):
+                if score < rerank_threshold:
+                    rerank_dropped.append(
+                        {
+                            "id": str(doc["_id"]),
+                            "score": round(float(score), 6),
+                            "reason": "below_min_score",
+                        }
+                    )
+                    continue
+                results.append(_result_item(doc, score))
+            results.sort(key=lambda d: d["rerank_score"], reverse=True)
+            trace["stages"]["rerank"] = {
+                "candidates": [
+                    {"id": item["chunk_id"], "score": item["rerank_score"]}
+                    for item in results
+                ],
+                "dropped": rerank_dropped,
+                "rerankFailed": rerank_failed,
+                "threshold": float(rerank_threshold),
+            }
 
         results, dedupe_dropped = _dedupe_evidence_trace(results)
         trace["stages"]["dedupe"] = {
@@ -896,6 +1041,15 @@ class AtlasRetriever:
             {"id": item["chunk_id"], "score": item["rerank_score"]}
             for item in results
         ]
+        gate_extra: dict[str, Any] = {}
+        if finalist2:
+            gate_extra = {
+                "gate": gate_info,
+                "gateZone": gate_zone,
+                "gateScore": gate_score,
+                "caution": gate_zone == "gray",
+                "lowConfidence": gate_zone == "gray",
+            }
         if not results:
             return {
                 "context": "NOT_FOUND",
@@ -903,6 +1057,7 @@ class AtlasRetriever:
                 "degraded": rerank_failed,
                 "rerankFailed": rerank_failed,
                 "trace": trace,
+                **gate_extra,
             }
         return {
             "context": "\n\n".join(r["text"] for r in results),
@@ -910,6 +1065,7 @@ class AtlasRetriever:
             "degraded": rerank_failed,
             "rerankFailed": rerank_failed,
             "trace": trace,
+            **gate_extra,
         }
 
 
