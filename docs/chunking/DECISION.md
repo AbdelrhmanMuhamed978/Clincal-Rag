@@ -514,3 +514,51 @@ E4 rule above was not changed; this section records its outcome. Dev split only.
   R@10 0.8904); or adopt bge_large_en_v1_5 (eligible, full re-embed, no post-rerank gain
   yet); or evaluate RRF-order retrieval with a stronger embedder plus a replacement OOC
   gate; or add reranker candidates outside the E3 matrix.
+
+## Final retrieval decision — Finalist 2 + 3-zone top-5 Stage 1 bge gate (2026-12-26, locked)
+
+Status: **locked** after Experiment A/B, E5 synthetic screening (dev 153: 138 answerable +
+15 OOC; echo-free combined paired CI half-width 5.42 pp < 6.0 pp) and the isolated Exp B
+margin check. Additive section; earlier rules and outcomes are unchanged. Test split (34
+questions) remains untouched until the final `--final` evaluation.
+
+### Adopted configuration
+
+- **Embedder:** `qwen3_embedding_0_6b` (`Qwen/Qwen3-Embedding-0.6B`, 1024-d,
+  `mode="query"` for queries, document mode for indexing; structured C4 header).
+- **Reranker:** `bge_reranker_large` (unchanged).
+- **Fusion/ranking:** weighted RRF of ranks over the top-20 Stage 1 candidates:
+  `score = 0.6/(20 + r_stage1) + 0.4/(20 + r_rerank)`, `w=0.6`, `k=20`, `K=20`.
+- **OOC gate (top-5 Stage 1 candidates, bge max score):** 3-zone policy:
+  - `< 0.15` → **hard reject** (`not_covered`; no evidence passed to the LLM);
+  - `0.15–0.80` → **gray zone**: pass evidence to the LLM with a strict
+    scope/population-exclusion abstention prompt and a caution/low-confidence flag;
+  - `≥ 0.80` → **confident pass**.
+  Thresholds are the E5-calibrated values on 15 OOC (top-5 gate plateau 0.79–0.81;
+  hard-reject floor kept at the prior 0.15; gray-zone thresholds are draft and must be
+  rechecked after the table-row header fix and human review).
+- **Decision evidence (combined 153 dev, top-5 gate 0.80):** Finalist 2 R@5 92.75,
+  R@10 97.83, MRR 0.8122, table R@10 93.1, AIC 94.20, final R@10 92.75, OOC 0/15,
+  answerable false-reject 2.9% (4/138: SSC-17, MEN-03, AKI-25, E5-A14 — all routed to the
+  gray zone rather than hard-rejected). Finalist 1 for comparison: R@5 92.03, R@10 97.10,
+  MRR 0.7983, table 93.1, AIC 92.75, final R@10 91.30, same OOC/false-reject. Live p95:
+  Finalist 2 1,452 ms vs Finalist 1 678 ms (both < 12 s budget).
+- **Why not cosine floor:** at old 0.61 it accepts E5-O01 (0.6275) and rejects 3
+  answerables; class gap is inverted (−0.0524); recalibrated 0.64 still rejects 5/138.
+  Dropped as a deployment candidate (logged in E5 only).
+- **Why not top-20 gate:** recalibrating top-20 on 15 OOC needs 0.91 and costs 5.1%
+  answerable false-reject vs 2.9% for top-5.
+- **Why not Finalist 1:** F2 wins combined R@5/R@10/MRR/AIC/final at equal table/OOC/
+  false-reject with the same top-5 gate; F1 remains faster and keeps the original-80 table
+  edge (94.7 vs 89.5).
+- **Phase 2 candidate (parked, not integrated):** `Qwen3-Reranker-0.6B` — clean separation
+  of E5-O04 (0.0159) and 13 other OOC from the four bge false-rejects (0.9946–0.9980), with
+  a narrow ~2.0–2.5 logit gap on E5-O01 (0.9399 vs ~0.99+), 1,959 MB peak on top-5, but
+  ~3.96 GB co-resident VRAM and ~8.6 s p95 at K=30 on the 4 GB RTX 3050; revisit on a
+  bigger GPU or quantized.
+- **Targeted follow-up:** prepend table title + column headers to table-row chunks before
+  embedding/reranking (SSC-17 row `70 (154) 2.1 2.1 2.1`), verify no regression on the
+  other 18 original / 10 synthetic table items; then re-index the 6-PDF corpus at 1024-d
+  and smoke-test the live stack. Gray-zone abstention behavior is checked in W6 with the
+  configured Groq LLM before MedGemma.
+

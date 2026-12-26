@@ -1,6 +1,6 @@
 # STATE — Clinical RAG Platform
 
-_Last updated: 2026-12-26 (E5 verification checks done; recommendation draft recorded; pending owner approval; DECISION provisional). Update at the end of every phase._
+_Last updated: 2026-12-26 (DECISION locked: Finalist 2 + 3-zone top-5 bge gate; implementing F2-F5, table-row header fix, 1024-d re-index, W6 gray-zone test). Update at the end of every phase._
 
 ## Current phase
 
@@ -52,7 +52,7 @@ split only for choices; nothing deleted.
 
 ## Decisions
 
-- `docs/chunking/DECISION.md` — C4 chunker choice, E4 pre-registered embedder/reranker adoption rules (written before E3). **No E5/Exp A/B outcome appended yet — waiting for owner review.**
+- `docs/chunking/DECISION.md` — C4 chunker choice, E4 rules, E3 outcome, **locked final retrieval decision (2026-12-26): Finalist 2 (`qwen3_embedding_0_6b` 1024-d + `bge_reranker_large` weighted RRF w=0.6 k=20 K=20) with 3-zone top-5 Stage 1 bge gate (<0.15 hard reject / 0.15–0.80 gray zone with strict abstention prompt + caution flag / ≥0.80 pass); `Qwen3-Reranker-0.6B` parked as Phase 2; 34-question test split frozen until final evaluation.**
 - `docs/chunking/EXP_A_QWEN3_ORDER.md`, `EXP_B_QWEN3_RERANKER.md`, `EXP_A_B_CONFIG_COMPARISON.md`, `E5_PREP_QUESTION_SET.md` — Experiment A/B results and E5 preparation (committed `d3bc121`, dev split only).
 - `docs/chunking/EXP_A_LIVE_LATENCY.md`, `exp_a_live_latency.json`, `E5_PLAN.md` — live latency benchmark, exact gate margins, and E5 draft plan (committed `9522964`; `DECISION.md` still provisional).
 - `docs/chunking/E5_RESULTS.md`, `e5_results.json`, `e5_validation.json` + expanded `docs/chunking/bakeoff_gold.json` — E5 execution results (73 synthetic dev questions; test split unchanged; committed `55625b4`; `DECISION.md` still provisional).
