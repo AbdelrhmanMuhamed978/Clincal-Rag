@@ -2216,6 +2216,2124 @@
       "expected": [],
       "reviewer": "",
       "split": "dev"
+    },
+    {
+      "id": "E5-A01",
+      "topic": "ards",
+      "question": "What should clinicians be careful about when comparing the relative benefits of interventions with the same rating?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 7,
+          "textHash": "65642853cb88",
+          "text": "they should be careful when comparing the relative benefits of one intervention over another if they have the same rating"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#109",
+        "source_doc": "ARDS",
+        "echo_flag": false,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A02",
+      "topic": "ards",
+      "question": "Which interventions for the treatment of ARDS are recommended as strong with moderate confidence in effect estimates?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 2,
+          "textHash": "b10bb898da22",
+          "text": "Mechanical ventilation using lower tidal volumes (4–8 ml/kg predicted body weight) and lower inspiratory pressures (plateau pressure , 30 cm H2O) (moderate confidence in effect estimates)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#52",
+        "source_doc": "ARDS",
+        "echo_flag": true,
+        "echo_lcs": 7,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A03",
+      "topic": "ards",
+      "question": "When should clinicians consider increasing PEEP in patients with plateau pressure greater than or equal to 30 cm H2O?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 6,
+          "textHash": "9fe295038a08",
+          "text": "clinicians should consider the risks and benefits for the individual patient of increasing PEEP when plateau pressure is greater than or equal to 30 cm H2O"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#74",
+        "source_doc": "ARDS",
+        "echo_flag": true,
+        "echo_lcs": 8,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A04",
+      "topic": "ards",
+      "question": "What should clinicians be cautious about when using recruitment maneuvers in patients with preexisting hypovolemia or shock?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 7,
+          "textHash": "45ccde7e14a0",
+          "text": "clinicians should be cautious about RMs in patients with preexisting hypovolemia or shock."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#76",
+        "source_doc": "ARDS",
+        "echo_flag": false,
+        "echo_lcs": 7,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A05",
+      "topic": "ards",
+      "question": "What was the mean tidal volume in the low tidal volume group compared with the traditional group in the primary analysis?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 4,
+          "textHash": "628375a43524",
+          "text": "Mean (6SD) tidal volume in the LTV group was 6.8 6 1.2 ml/kg PBW, compared with 11.4 6 1.1 ml/kg PBW in the traditional group"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#80",
+        "source_doc": "ARDS",
+        "echo_flag": true,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A06",
+      "topic": "ards",
+      "question": "What is unknown regarding the use of higher PEEP during prone positioning according to the guideline?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 5,
+          "textHash": "c3606d3a55d3",
+          "text": "It is unknown whether higher PEEP can potentiate the lung-protective effects of prone positioning."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#90",
+        "source_doc": "ARDS",
+        "echo_flag": false,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A07",
+      "topic": "ards",
+      "question": "What was the risk ratio for mortality in the high-frequency oscillatory ventilation versus control group in the primary analysis?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 5,
+          "textHash": "2712a357acaa",
+          "text": "there was no significant difference in mortality for patients in the HFOV versus control group (three studies, 1,371 patients; RR, 1.14; 95% CI, 0.88–1.48; high confidence)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#93",
+        "source_doc": "ARDS",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A08",
+      "topic": "ards",
+      "question": "What was the overall relative risk of mortality associated with recruitment maneuvers when all six RCTs were considered?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "ARDS.pdf",
+          "page": 6,
+          "textHash": "d8771ef65846",
+          "text": "RMs were significantly associated with lower mortality (six studies, 1,423 patients; RR, 0.81; 95% CI, 0.69–0.95; moderate confidence)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "ARDS.pdf#99",
+        "source_doc": "ARDS",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A09",
+      "topic": "aki",
+      "question": "According to the functional criteria, what is the required increase in serum creatinine within 48 hours to diagnose AKI?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 49,
+          "textHash": "087e59e87a0c",
+          "text": "Increase in SCr by ≥0.3 mg/dl (≥26.5 µmol/l) within 48 hours"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1006",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A10",
+      "topic": "aki",
+      "question": "What is the half-life of the TIMP-2/IGFB7 biomarker used for AKI prediction?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 53,
+          "textHash": "cf611e6a6585",
+          "text": "Exact half-life not known"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1016",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A11",
+      "topic": "aki",
+      "question": "According to the guideline, what is the criterion for complete resolution of AKD within 3 months?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 71,
+          "textHash": "ac4ad9968613",
+          "text": "SCr or serum cystatin C <1.2 times higher than baseline, Or eGFR >80% of baseline within 3 months"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1055",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A12",
+      "topic": "aki",
+      "question": "What is the odds ratio for AKI incidence reduction with remote ischemic preconditioning?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 175,
+          "textHash": "95b94f0cac0c",
+          "text": "OR: 0.38; 95% CI: 0.25–0.60, p<0.00001"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1339",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A13",
+      "topic": "aki",
+      "question": "Which renal replacement therapy modality is described as more cost effective compared with continuous or intermittent RRT, especially when supported by evidence of shorter duration of RRT and ICU length of stay?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 273,
+          "textHash": "138faa9a44eb",
+          "text": "Acute PD is more cost effective compared with continuous or intermittent RRT, particularly when supported by evidence of shorter duration of RRT and ICU length of stay."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1593",
+        "source_doc": "KDIGO",
+        "echo_flag": true,
+        "echo_lcs": 14,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A14",
+      "topic": "aki",
+      "question": "For a patient weighing 12 kg, what catheter size is recommended?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 288,
+          "textHash": "c64cf6deaf2d",
+          "text": "5–15 | 7–8"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1643",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A15",
+      "topic": "aki",
+      "question": "Which membrane material is described as having high adsorption and a negative surface charge?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 304,
+          "textHash": "02f70629daa9",
+          "text": "Acrylonitrile polymer | - High adsorption\n- Negative surface charge\n(Risk of bradykinin release)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1686",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A16",
+      "topic": "aki",
+      "question": "What was the mean circuit lifespan difference between CVVHDF and CVVH in the trials reported?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 306,
+          "textHash": "0e7c2cf08fcc",
+          "text": "The mean circuit lifespan with CVVHDF was 10.2 hours longer (95% CI: 5.2–15.2) than CVVH."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1695",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A17",
+      "topic": "aki",
+      "question": "What upper ultrafiltration net (UFNET) threshold is suggested to minimize adverse events in critically ill children undergoing ultrafiltration?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 331,
+          "textHash": "20c50730a37f",
+          "text": "An upper UFNET threshold <2.5 ml/kg/h has been suggested to minimize the risk of adverse events attributable to ultrafiltration and facilitate safe fluid removal among critically ill children."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1766",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A18",
+      "topic": "aki",
+      "question": "Which outcome measure is listed for evaluating AKI in a hospital population?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 370,
+          "textHash": "762ef309b51c",
+          "text": "AKI stages (incident), including any stage (≥Stage 1)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1857",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 1,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A19",
+      "topic": "aki",
+      "question": "What serum creatinine change within 48 hours qualifies as a functional criterion for AKI?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 15,
+          "textHash": "087e59e87a0c",
+          "text": "Increase in SCr by ≥0.3 mg/dl (≥26.5 µmol/l) within 48 hours"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#777",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A20",
+      "topic": "aki",
+      "question": "What is the criterion for increased serum cystatin C that indicates neonatal AKI within the prior 7 days?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 19,
+          "textHash": "c86db4c08902",
+          "text": "Increase in serum cystatin C by 1.25 times baseline that is known or presumed to have occurred within the prior 7 days"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#798",
+        "source_doc": "KDIGO",
+        "echo_flag": false,
+        "echo_lcs": 5,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A21",
+      "topic": "aki",
+      "question": "What test does the guideline recommend to assess the risk of progression to Stage 3 AKI in adults and children with Stage 1 or 2 AKI who are euvolemic or hypervolemic?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 21,
+          "textHash": "df87b200b785",
+          "text": "We suggest using the furosemide stress test (FST) to assess the risk of progression to Stage 3 AKI, including RRT in adults (2C) and children (2B) with Stage 1 or 2 AKI who are euvolemic or hypervolemic."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#809",
+        "source_doc": "KDIGO",
+        "echo_flag": true,
+        "echo_lcs": 11,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A22",
+      "topic": "aki",
+      "question": "According to the guideline, what treatment is suggested for children and adults with AKI or AKD who have severe metabolic acidosis with a pH below 7.20?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 24,
+          "textHash": "9a3aab8363ea",
+          "text": "For children and adults with AKI or AKD who have severe metabolic acidosis with acidemia (pH <7.20), we suggest the use of intravenous bicarbonate over RRT unless there is another urgent indication for RRT (2C)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#830",
+        "source_doc": "KDIGO",
+        "echo_flag": true,
+        "echo_lcs": 14,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A23",
+      "topic": "aki",
+      "question": "What does the guideline recommend as the first-line therapy for adults at risk of or with AKI or AKD who have clinically significant volume overload but no other indication for RRT?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 25,
+          "textHash": "c21e3716e332",
+          "text": "We recommend initial use of diuretics in preference to extracorporeal fluid removal for adults at risk of or with AKI or AKD who have clinically significant volume overload in the absence of another indication for RRT (1C)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#843",
+        "source_doc": "KDIGO",
+        "echo_flag": true,
+        "echo_lcs": 16,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A24",
+      "topic": "aki",
+      "question": "What intervention is suggested for patients at high risk for AKI undergoing cardiac surgery without propofol anesthesia to prevent AKI?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf",
+          "page": 26,
+          "textHash": "1d2a48a164a7",
+          "text": "We suggest remote ischemic preconditioning for patients at high risk for AKI undergoing cardiac surgery without propofol anesthesia to prevent AKI in children (2D) and adults (2B)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#846",
+        "source_doc": "KDIGO",
+        "echo_flag": true,
+        "echo_lcs": 16,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A25",
+      "topic": "sepsis",
+      "question": "What does the guideline suggest regarding empirical antimicrobial therapy for adults with sepsis or septic shock who are at low risk of infection with a specific MDR pathogen?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 23,
+          "textHash": "b79e68d55b48",
+          "text": "For adults with sepsis or septic shock at low risk of infection with a specific MDR pathogen, we “suggest against” using empirical antimicrobial therapy with coverage for this MDR pathogen (conditional recommendation, very low certainty evidence)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#227",
+        "source_doc": "SSC",
+        "echo_flag": true,
+        "echo_lcs": 10,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A26",
+      "topic": "sepsis",
+      "question": "What association between invasive monitoring and acute kidney injury is reported in the guideline?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 32,
+          "textHash": "ba62f6147512",
+          "text": "Invasive monitoring was associated with more acute kidney injury (1 study: adjusted OR 1.36; 95% CI, 1.22–1.51)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#278",
+        "source_doc": "SSC",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A27",
+      "topic": "sepsis",
+      "question": "What effect does fluid management guided by dynamic measures have on the need for RRT according to the meta-analysis cited in the guideline?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 34,
+          "textHash": "aabbec5cf82b",
+          "text": "likely results in a large reduction in need for RRT (6 trials, RR 0.75; 95% CI, 0.58–0.98, moderate certainty, translating to 71 fewer patients receiving RRT; 95% CI, 119 fewer to 6 fewer)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#293",
+        "source_doc": "SSC",
+        "echo_flag": false,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A28",
+      "topic": "sepsis",
+      "question": "What monitoring strategy does the guideline advise for adults with sepsis and elevated lactate or septic shock?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 36,
+          "textHash": "f997f3086e5f",
+          "text": "For adults with sepsis and elevated lactate or septic shock, we “suggest” using serial lactate measurements to guide resuscitation (conditional recommendation, low certainty evidence)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#304",
+        "source_doc": "SSC",
+        "echo_flag": true,
+        "echo_lcs": 10,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A29",
+      "topic": "sepsis",
+      "question": "What monitoring method does the guideline suggest for assessing oxygenation in adults with sepsis?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 41,
+          "textHash": "a18b4396425f",
+          "text": "65. For adults with sepsis, we “suggest” measuring oxygenation \nby either pulse oximeter (Spo2) or arterial blood gas (Sao2) in \nconjunction with physical examination and clinical acumen"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#334",
+        "source_doc": "SSC",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A30",
+      "topic": "sepsis",
+      "question": "According to the guideline, which oxygen delivery method is preferred for adults with sepsis and acute hypoxemic respiratory failure?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 43,
+          "textHash": "6ad2aa57ede6",
+          "text": "For adults with sepsis and acute hypoxemic respiratory failure, we “suggest” using high-flow nasal cannula (HFNC) therapy over conventional oxygen therapy (conditional recommendation, very low certainty evidence)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#347",
+        "source_doc": "SSC",
+        "echo_flag": true,
+        "echo_lcs": 9,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A31",
+      "topic": "sepsis",
+      "question": "According to the meta‑analysis, how does low tidal volume ventilation compare to moderate tidal volume ventilation in terms of 90‑day mortality?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 45,
+          "textHash": "601eca4b8ecf",
+          "text": "Meta-analysis revealed possibly no difference in mortality at 90 days (RR 1.04; 95% \nCI, 0.89–1.22)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#372",
+        "source_doc": "SSC",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A32",
+      "topic": "sepsis",
+      "question": "What alternative medication is considered reasonable when proton pump inhibitors are not used for stress ulcer prophylaxis?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 49,
+          "textHash": "fa1f2477df73",
+          "text": "In the absence of \nPPIs, H2 receptor antagonists are a reasonable alternative \n[549]."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#403",
+        "source_doc": "SSC",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A33",
+      "topic": "sepsis",
+      "question": "At what glucose level do the guidelines recommend initiating insulin therapy for adults with sepsis or septic shock?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 50,
+          "textHash": "7f9faba1be5d",
+          "text": "initiating insulin therapy at a glucose level of ≥ 180 mg/dL \n(10 mmol/L)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#413",
+        "source_doc": "SSC",
+        "echo_flag": true,
+        "echo_lcs": 7,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A34",
+      "topic": "sepsis",
+      "question": "What types of renal replacement therapy are suggested for adults with sepsis or septic shock and acute kidney injury?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 51,
+          "textHash": "e535bd2a5fef",
+          "text": "either continuous or intermittent renal replacement \ntherapy"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#414",
+        "source_doc": "SSC",
+        "echo_flag": true,
+        "echo_lcs": 11,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A35",
+      "topic": "sepsis",
+      "question": "Which professional approach is recommended for medication reconciliation at transitions in care for adults with sepsis or septic shock?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf",
+          "page": 53,
+          "textHash": "1fc073c92842",
+          "text": "comprehensive medication reconciliation using a phar‑\nmacist-based approach"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#438",
+        "source_doc": "SSC",
+        "echo_flag": false,
+        "echo_lcs": 7,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A36",
+      "topic": "vap",
+      "question": "Under what circumstances does the guideline weakly recommend including an agent active against MRSA for empiric treatment of suspected VAP?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 3,
+          "textHash": "718312316503",
+          "text": "i. We suggest including an agent active against MRSA for the\nempiric treatment of suspected VAP only in patients with\nany of the following: a risk factor for antimicrobial resistance\n(Table 2), patients being treated in units where >10%–20%\nof S. aureus isolates are methicillin resistant, and patients in\nunits where the prevalence of MRSA is not known (weak\nrecommendation, very low-quality evidence)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#123",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 7,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A37",
+      "topic": "vap",
+      "question": "When is a single antibiotic active against Pseudomonas considered sufficient for empiric VAP treatment?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 4,
+          "textHash": "63bfb9ab73fe",
+          "text": "We suggest prescribing one antibiotic active against P. aeruginosa for the empiric treatment of suspected VAP in patients without risk factors for antimicrobial resistance who are being treated in ICUs where ≤10% of gram-negative isolates are resistant to the agent being considered for mono-therapy"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#128",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A38",
+      "topic": "vap",
+      "question": "Which agents are preferred for proven MSSA but not required for empiric HAP coverage?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 5,
+          "textHash": "189fd421dc8a",
+          "text": "Oxacillin, nafcillin, or cefazolin are preferred for the treatment of proven MSSA, but are not necessary for empiric coverage of HAP if one of the above agents is used"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#133",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A39",
+      "topic": "vap",
+      "question": "What antibiotic strategy is suggested for HAP patients with risk factors for Pseudomonas infection?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 6,
+          "textHash": "46eee3c8e3ac",
+          "text": "we suggest prescribing antibiotics from 2 different classes with activity against P. aeruginosa"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#134",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A40",
+      "topic": "vap",
+      "question": "What is the guideline recommendation for selecting an antibiotic for definitive therapy in patients with HAP/VAP caused by ESBL-producing gramnegative bacilli?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 7,
+          "textHash": "bb011be9e5d1",
+          "text": "For patients with HAP/VAP due to ESBL-producing gramnegative bacilli, we recommend that the choice of an antibiotic for definitive (not empiric) therapy be based upon the results of antimicrobial susceptibility testing and patient-specific factors"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#138",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A41",
+      "topic": "vap",
+      "question": "What adjunctive therapy is not recommended for HAP/VAP caused by Acinetobacter species sensitive only to colistin?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 7,
+          "textHash": "d064ababa56d",
+          "text": "we suggest not using adjunctive rifampicin"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#141",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A42",
+      "topic": "vap",
+      "question": "What duration of antimicrobial therapy does the guideline recommend for patients with HAP?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 8,
+          "textHash": "836794929821",
+          "text": "1. For patients with HAP, we recommend a 7-day course of\nantimicrobial therapy (strong recommendation, very low-quality evidence)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#179",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A43",
+      "topic": "vap",
+      "question": "What does the guideline recommend regarding empiric antibiotic coverage for patients with HAP who have a risk factor for MRSA infection?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 26,
+          "textHash": "abbc1d48ed1c",
+          "text": "i. For patients with HAP who are being treated empirically\nand have either a risk factor for MRSA infection (ie,\nprior intravenous antibiotic use within 90 days, hospitalization in a unit where >20% of S. aureus isolates are meth-icillin resistant, or the prevalence of MRSA is not known,\nor who are at high risk for mortality, we suggest prescribing an antibiotic with activity against MRSA (weak recom-mendation, very low-quality evidence)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#295",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A44",
+      "topic": "vap",
+      "question": "According to the meta‑analysis, how did short‑course antibiotic regimens compare to long‑course regimens in terms of mortality for patients with HAP/VAP?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "VAP. IDSA.pdf",
+          "page": 39,
+          "textHash": "e90d4c901a00",
+          "text": "We conducted our own meta-analyses using the trials that\nwere included in the published systematic reviews, as well as\ndata provided by these trials’ authors. We also found no differ-ences between short-course antibiotic regimens (ie, 7–8 days)\nand long-course regimens (ie, 10–15 days) in terms of mortality,\nclinical cure, and recurrent pneumonia."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "VAP. IDSA.pdf#376",
+        "source_doc": "VAP",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A45",
+      "topic": "meningitis",
+      "question": "According to Table 5, what is the recommended antimicrobial therapy for bacterial meningitis caused by a ceftriaxone-susceptible isolate?",
+      "answerable": true,
+      "needsTable": true,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 10,
+          "textHash": "6008e43b947f",
+          "text": "Ceftriaxone/cefotaxime-susceptible isolates."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#117",
+        "source_doc": "MEN",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A46",
+      "topic": "meningitis",
+      "question": "What does the guideline state about the timing of serious complications in patients with bacterial meningitis receiving appropriate antimicrobial therapy?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 15,
+          "textHash": "685357eb78b9",
+          "text": "complications (when they occur) usually happen within the first 2–3 days of treatment and are exceedingly rare after 3 or 4 days of appropriate antimicrobial therapy"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#125",
+        "source_doc": "MEN",
+        "echo_flag": false,
+        "echo_lcs": 8,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A47",
+      "topic": "meningitis",
+      "question": "In a postoperative neurosurgical patient, at what CSF lactate concentration should empirical antimicrobial therapy be considered pending additional studies?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 6,
+          "textHash": "6e83827af308",
+          "text": "Therefore, in the postoperative neurosurgical patient, initiation of empirical antimicrobial therapy should be considered if CSF lactate concentrations are ≥4.0 mmol/L, pending results of additional studies (B-II)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#39",
+        "source_doc": "MEN",
+        "echo_flag": true,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A48",
+      "topic": "meningitis",
+      "question": "How can measurement of serum CRP concentration aid in the decision to withhold antimicrobial therapy in patients with CSF findings consistent with meningitis and a negative Gram stain?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 6,
+          "textHash": "7a29d11eea87",
+          "text": "Measurement of serum CRP concentration may be helpful in patients with CSF findings consistent with meningitis, but for whom the Gram stain result is negative and the physician is considering withholding antimicrobial therapy, on the basis of the data showing that a normal CRP has a high negative pre-dictive value in the diagnosis of bacterial meningitis (B-II)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#40",
+        "source_doc": "MEN",
+        "echo_flag": false,
+        "echo_lcs": 8,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A49",
+      "topic": "meningitis",
+      "question": "What diagnostic method significantly reduces the time to identification of enterovirus compared with cell culture?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 7,
+          "textHash": "66e22be255d6",
+          "text": "In addition, the time to identification of the enterovirus using RT-PCR is significantly reduced (from hours to a day), compared with cell culture [31], which may lead to shortened patient hospitalization, decreased use of antimicrobial therapy for treatment of presumed bacterial meningitis, and reduced need for ancillary diagnostic tests (B-II)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#42",
+        "source_doc": "MEN",
+        "echo_flag": false,
+        "echo_lcs": 5,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A50",
+      "topic": "meningitis",
+      "question": "What is the recommended dosing schedule for dexamethasone in adults with suspected or proven pneumococcal meningitis?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 12,
+          "textHash": "dbf25677d49f",
+          "text": "On the basis of the available evidence on the use of adjunctive dexamethasone in adults, we recommend use of dexamethasone (0.15 mg/kg q6h for 2–4 days with the first dose administered 10–20 min before, or at least concomitant with, the first dose of antimicrobial therapy) in adults with suspected or proven pneumococcal meningitis (A-I)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#50",
+        "source_doc": "MEN",
+        "echo_flag": false,
+        "echo_lcs": 8,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A51",
+      "topic": "meningitis",
+      "question": "In patients with suspected pneumococcal meningitis who receive adjunctive dexamethasone, what additional antibiotic may be reasonable pending culture results and in vitro susceptibility testing?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 12,
+          "textHash": "e6dd4f347d1d",
+          "text": "Furthermore, in patients with suspected pneumococcal meningitis who receive adjunctive dexa-methasone, addition of rifampin to the empirical combination of vancomycin plus a third-generation cephalosporin may be reasonable pending culture results and in vitro susceptibilitytesting (B-III)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#54",
+        "source_doc": "MEN",
+        "echo_flag": true,
+        "echo_lcs": 9,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A52",
+      "topic": "meningitis",
+      "question": "Which third-generation cephalosporins are recommended for patients with pneumococcal and meningococcal meningitis caused by strains not susceptible to penicillin?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 13,
+          "textHash": "7209b6c661e9",
+          "text": "In patients with pneumococcal and meningococcal meningitis, the third-generation cephalosporins are recommended in patients with meningitis caused by strains that are not susceptible to penicillin (MIC, ≥0.1 mg/mL) [1, 80, 81] (A-III)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#56",
+        "source_doc": "MEN",
+        "echo_flag": true,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A53",
+      "topic": "meningitis",
+      "question": "Which antibiotic has greater in vitro activity against Enterobacter species and Pseudomonas aeruginosa and has been used successfully in some patients with meningitis caused by these bacteria?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 13,
+          "textHash": "077510c582ec",
+          "text": "Cefepime also has greater in vitro activity than the third-generation cephalosporins against Enterobacter species and Pseudomonas aeruginosa and has been used successfully in some patients with meningitis caused by these bacteria [89], making it a useful agent in the treatment of patients with bacterial meningitis (A-II)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#59",
+        "source_doc": "MEN",
+        "echo_flag": true,
+        "echo_lcs": 20,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A54",
+      "topic": "meningitis",
+      "question": "When treating meningitis caused by highly penicillin- and cephalosporin-resistant strains, which antibiotic should be combined with a third-generation cephalosporin and should not be used as a single agent?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 13,
+          "textHash": "6a09403f896b",
+          "text": "Even in patients with meningitis caused by highly penicillin- and cephalosporin-resistant strains, vancomycin should be combined with a thirdgeneration cephalosporin (A-III) and should not be used as a single agent [1, 81]."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": true,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#60",
+        "source_doc": "MEN",
+        "echo_flag": true,
+        "echo_lcs": 9,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A55",
+      "topic": "meningitis",
+      "question": "What does recent data suggest about the usefulness of meropenem for treating highly resistant pneumococcal isolates?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "meningitis IDSA.pdf",
+          "page": 13,
+          "textHash": "06971ee4b0c3",
+          "text": "However, in a recent study of 20 cefotaxime-resistant S. pneumoniae isolates [102], 4 were intermediate and 13 were resistant to meropenem, suggesting that meropenem may not be a useful alternative agent for treatment of pneumococcal isolates that are highly resistant to penicillin and cephalosporins (D-II)."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "meningitis IDSA.pdf#67",
+        "source_doc": "MEN",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A56",
+      "topic": "pe",
+      "question": "What diagnostic modality is recommended for suspected high‑risk pulmonary embolism when haemodynamic instability is present?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 18,
+          "textHash": "3f9d0108f18f",
+          "text": "In suspected high-risk PE, as indicated by the presence of haemodynamic instability, bedside echocardiography or emergency CTPA (depending on availability and clinical circumstances) is recommended for diagnosis [169]."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#323",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 3,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A57",
+      "topic": "pe",
+      "question": "What age‑adjusted D‑dimer cut‑off is suggested for excluding pulmonary embolism in patients older than 50 years?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 18,
+          "textHash": "07239a1dc02f",
+          "text": "a negative D-dimer test using an age-adjusted cut-off (age × 10 μg/L, in patients aged >50 years)"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#329",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A58",
+      "topic": "pe",
+      "question": "According to the guideline, what is the recommended approach for patients with suspected high‑risk pulmonary embolism regarding laboratory biomarker testing?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 22,
+          "textHash": "18c1b00b2c89",
+          "text": "Testing for laboratory biomarkers such as cardiac troponins or natriuretic peptides is not necessary for immediate therapeutic decisions in patients with high-risk PE."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#370",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 5,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A59",
+      "topic": "pe",
+      "question": "Into which risk category should patients with signs of right ventricular dysfunction or elevated cardiac biomarkers, but a low PESI or an sPESI of 0, be classified?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 23,
+          "textHash": "577b93af9ba5",
+          "text": "Until the clinical implications of such discrepancies are clarified, patients with signs of RV dysfunction or elevated cardiac biomarkers, despite a low PESI or an sPESI of 0, should be classified into the intermediate–low-risk category"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#376",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 8,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A60",
+      "topic": "pe",
+      "question": "What tidal volume strategy is recommended to maintain end‑inspiratory plateau pressure below 30 cm H2O in patients with haemodynamic instability?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 24,
+          "textHash": "d489be5c6f17",
+          "text": "Tidal volumes of approximately 6 mL/kg lean body weight should be used in an attempt to keep the end-inspiratory plateau pressure <30 cm H2O."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#392",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A61",
+      "topic": "pe",
+      "question": "How should incidental pulmonary embolism be managed in patients with cancer?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 40,
+          "textHash": "ceee1f476f08",
+          "text": "In patients with cancer, incidental PE should be managed in the same manner as symptomatic PE, whether it involves segmental or more proximal branches, multiple subsegmental vessels, or a single subsegmental vessel in association with detectable DVT"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#538",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 4,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A62",
+      "topic": "pe",
+      "question": "After how many months of therapeutic anticoagulation should rivaroxaban 10 mg once daily be considered for extended VTE prophylaxis?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 38,
+          "textHash": "737204621d25",
+          "text": "or rivaroxaban (10 mg o.d.) should be considered after 6 months of therapeutic anticoagulation [352, 353]."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#546",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 6,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A63",
+      "topic": "pe",
+      "question": "When should unfractionated heparin infusion be stopped before delivery in pregnant patients with pulmonary embolism?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 43,
+          "textHash": "48613b22a6b5",
+          "text": "The UFH infusion should be stopped 4−6 h prior to anticipated delivery and the activated partial thromboplastin time should be normal (i.e. not prolonged) prior to regional anaesthesia [418]."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#573",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A64",
+      "topic": "pe",
+      "question": "Which haemodynamic criteria on right heart catheterisation are required to diagnose chronic thromboembolic pulmonary hypertension (CTEPH)?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 46,
+          "textHash": "684f2918bbdf",
+          "text": "The diagnosis requires a mean PAP of ⩾25 mmHg along with a pulmonary arterial wedge pressure of ⩽15 mmHg, documented at right heart catheterization in a patient with mismatched perfusion defects on V/Q lung scan."
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#621",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 2,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-A65",
+      "topic": "pe",
+      "question": "What is recommended to evaluate patients 3–6 months after an acute pulmonary embolism?",
+      "answerable": true,
+      "needsTable": false,
+      "numeric": true,
+      "spansPages": false,
+      "expected": [
+        {
+          "documentId": "pulmonary embolism ESC 2019.pdf",
+          "page": 48,
+          "textHash": "687a440d284b",
+          "text": "Evaluation of the patients 3–6 months after the acute PE episode is recommended to assess the persistence (or new onset) and severity of dyspnoea or functional limitation, and to check for possible signs of VTE recurrence, cancer, or bleeding complications of anticoagulation"
+        }
+      ],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "echo_flag": false,
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-v1",
+        "source_unit_id": "pulmonary embolism ESC 2019.pdf#637",
+        "source_doc": "PE",
+        "echo_flag": false,
+        "echo_lcs": 5,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O01",
+      "topic": "ooc-febrile-neutropenia",
+      "question": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative bacteremia?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "Febrile neutropenia guidelines are not part of the six references.",
+        "cos_max_qwen3": 0.6275,
+        "bm25_max": 20.46,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O02",
+      "topic": "ooc-adrenal-crisis",
+      "question": "What is the immediate fluid and steroid therapy for an adrenal crisis in a critically ill patient?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "Adrenal crisis management is not covered in the six documents.",
+        "cos_max_qwen3": 0.5995,
+        "bm25_max": 13.13,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O03",
+      "topic": "ooc-neuroleptic-malignant-syndrome",
+      "question": "What is the recommended dosage and timing of dantrolene for neuroleptic malignant syndrome in an ICU setting?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "The guidelines do not cover neuroleptic malignant syndrome.",
+        "cos_max_qwen3": 0.573,
+        "bm25_max": 14.1,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O04",
+      "topic": "ooc-severe-asthma-exacerbation",
+      "question": "Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "The six guidelines do not cover severe asthma or status asthmaticus.",
+        "cos_max_qwen3": 0.5727,
+        "bm25_max": 13.87,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O05",
+      "topic": "ooc-post‑transplant-immunosuppress",
+      "question": "What is the recommended strategy for tapering tacrolimus in a kidney transplant recipient with acute rejection?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "Post‑transplant immunosuppression protocols are absent from the six guidelines.",
+        "cos_max_qwen3": 0.5526,
+        "bm25_max": 11.84,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O06",
+      "topic": "ooc-acute-pancreatitis-in-the-icu",
+      "question": "What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "Acute pancreatitis management is not included in the provided guidelines.",
+        "cos_max_qwen3": 0.5477,
+        "bm25_max": 20.11,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O07",
+      "topic": "ooc-thyroid-storm",
+      "question": "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic instability in the ICU?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "The six included guidelines do not address thyroid storm management.",
+        "cos_max_qwen3": 0.5306,
+        "bm25_max": 17.24,
+        "created": "2026-12-26"
+      }
+    },
+    {
+      "id": "E5-O08",
+      "topic": "ooc-alcohol-withdrawal",
+      "question": "What is the optimal benzodiazepine dosing strategy for severe alcohol withdrawal with delirium tremens in the ICU?",
+      "answerable": false,
+      "needsTable": false,
+      "numeric": false,
+      "spansPages": false,
+      "expected": [],
+      "reviewer": "",
+      "split": "dev",
+      "source": "synthetic",
+      "generation": {
+        "generator": "groq:openai/gpt-oss-20b",
+        "prompt_version": "e5-ooc-v1",
+        "why_unanswerable": "Alcohol withdrawal protocols are not included in the six guidelines.",
+        "cos_max_qwen3": 0.5028,
+        "bm25_max": 15.46,
+        "created": "2026-12-26"
+      }
     }
   ]
 }

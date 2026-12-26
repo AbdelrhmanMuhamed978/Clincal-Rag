@@ -1,0 +1,244 @@
+{
+ "generated_at": "2026-12-26",
+ "gold_validation": {
+  "counts": {
+   "total": 187,
+   "answerable": 169,
+   "out_of_corpus": 18,
+   "needs_table": 36,
+   "numeric": 72,
+   "spans_pages": 13,
+   "reviewer_signed": 0,
+   "dev": 153,
+   "dev_answerable": 138,
+   "dev_out_of_corpus": 15,
+   "dev_needs_table": 29,
+   "dev_numeric": 64,
+   "dev_spans_pages": 9,
+   "test": 34,
+   "test_answerable": 31,
+   "test_out_of_corpus": 3,
+   "test_needs_table": 7,
+   "test_numeric": 8,
+   "test_spans_pages": 4,
+   "unassigned": 0
+  },
+  "errors": [],
+  "ok": true
+ },
+ "counts": {
+  "total": 187,
+  "answerable": 169,
+  "out_of_corpus": 18,
+  "needs_table": 36,
+  "numeric": 72,
+  "spans_pages": 13,
+  "dev": 153,
+  "dev_answerable": 138,
+  "dev_out_of_corpus": 15,
+  "dev_needs_table": 29,
+  "dev_numeric": 64,
+  "dev_spans_pages": 9,
+  "test": 34,
+  "test_answerable": 31,
+  "test_out_of_corpus": 3,
+  "test_needs_table": 7,
+  "test_numeric": 8,
+  "test_spans_pages": 4,
+  "unassigned": 0
+ },
+ "test_split_unchanged": true,
+ "existing_dev_unchanged": true,
+ "new_answerable": 65,
+ "new_ooc": 8,
+ "new_total": 73,
+ "answerable_by_doc": {
+  "ARDS": 8,
+  "KDIGO": 16,
+  "SSC": 11,
+  "VAP": 9,
+  "MEN": 11,
+  "PE": 10
+ },
+ "answerable_table_tag": 10,
+ "answerable_numeric_tag": 48,
+ "answerable_spans_tag": 0,
+ "echo_flagged_count": 18,
+ "echo_flagged": [
+  {
+   "id": "E5-A02",
+   "doc": "ARDS",
+   "echo_lcs": 7,
+   "question": "Which interventions for the treatment of ARDS are recommended as strong with moderate confidence in effect estimates?"
+  },
+  {
+   "id": "E5-A03",
+   "doc": "ARDS",
+   "echo_lcs": 8,
+   "question": "When should clinicians consider increasing PEEP in patients with plateau pressure greater than or equal to 30 cm H2O?"
+  },
+  {
+   "id": "E5-A05",
+   "doc": "ARDS",
+   "echo_lcs": 4,
+   "question": "What was the mean tidal volume in the low tidal volume group compared with the traditional group in the primary analysis?"
+  },
+  {
+   "id": "E5-A13",
+   "doc": "KDIGO",
+   "echo_lcs": 14,
+   "question": "Which renal replacement therapy modality is described as more cost effective compared with continuous or intermittent RRT, especially when supported by evidence of shorter duration of RRT and ICU length of stay?"
+  },
+  {
+   "id": "E5-A21",
+   "doc": "KDIGO",
+   "echo_lcs": 11,
+   "question": "What test does the guideline recommend to assess the risk of progression to Stage 3 AKI in adults and children with Stage 1 or 2 AKI who are euvolemic or hypervolemic?"
+  },
+  {
+   "id": "E5-A22",
+   "doc": "KDIGO",
+   "echo_lcs": 14,
+   "question": "According to the guideline, what treatment is suggested for children and adults with AKI or AKD who have severe metabolic acidosis with a pH below 7.20?"
+  },
+  {
+   "id": "E5-A23",
+   "doc": "KDIGO",
+   "echo_lcs": 16,
+   "question": "What does the guideline recommend as the first-line therapy for adults at risk of or with AKI or AKD who have clinically significant volume overload but no other indication for RRT?"
+  },
+  {
+   "id": "E5-A24",
+   "doc": "KDIGO",
+   "echo_lcs": 16,
+   "question": "What intervention is suggested for patients at high risk for AKI undergoing cardiac surgery without propofol anesthesia to prevent AKI?"
+  },
+  {
+   "id": "E5-A25",
+   "doc": "SSC",
+   "echo_lcs": 10,
+   "question": "What does the guideline suggest regarding empirical antimicrobial therapy for adults with sepsis or septic shock who are at low risk of infection with a specific MDR pathogen?"
+  },
+  {
+   "id": "E5-A28",
+   "doc": "SSC",
+   "echo_lcs": 10,
+   "question": "What monitoring strategy does the guideline advise for adults with sepsis and elevated lactate or septic shock?"
+  },
+  {
+   "id": "E5-A30",
+   "doc": "SSC",
+   "echo_lcs": 9,
+   "question": "According to the guideline, which oxygen delivery method is preferred for adults with sepsis and acute hypoxemic respiratory failure?"
+  },
+  {
+   "id": "E5-A33",
+   "doc": "SSC",
+   "echo_lcs": 7,
+   "question": "At what glucose level do the guidelines recommend initiating insulin therapy for adults with sepsis or septic shock?"
+  },
+  {
+   "id": "E5-A34",
+   "doc": "SSC",
+   "echo_lcs": 11,
+   "question": "What types of renal replacement therapy are suggested for adults with sepsis or septic shock and acute kidney injury?"
+  },
+  {
+   "id": "E5-A47",
+   "doc": "MEN",
+   "echo_lcs": 3,
+   "question": "In a postoperative neurosurgical patient, at what CSF lactate concentration should empirical antimicrobial therapy be considered pending additional studies?"
+  },
+  {
+   "id": "E5-A51",
+   "doc": "MEN",
+   "echo_lcs": 9,
+   "question": "In patients with suspected pneumococcal meningitis who receive adjunctive dexamethasone, what additional antibiotic may be reasonable pending culture results and in vitro susceptibility testing?"
+  },
+  {
+   "id": "E5-A52",
+   "doc": "MEN",
+   "echo_lcs": 6,
+   "question": "Which third-generation cephalosporins are recommended for patients with pneumococcal and meningococcal meningitis caused by strains not susceptible to penicillin?"
+  },
+  {
+   "id": "E5-A53",
+   "doc": "MEN",
+   "echo_lcs": 20,
+   "question": "Which antibiotic has greater in vitro activity against Enterobacter species and Pseudomonas aeruginosa and has been used successfully in some patients with meningitis caused by these bacteria?"
+  },
+  {
+   "id": "E5-A54",
+   "doc": "MEN",
+   "echo_lcs": 9,
+   "question": "When treating meningitis caused by highly penicillin- and cephalosporin-resistant strains, which antibiotic should be combined with a third-generation cephalosporin and should not be used as a single agent?"
+  }
+ ],
+ "ooc_items": [
+  {
+   "id": "E5-O01",
+   "question": "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram‑negative bacteremia?",
+   "topic": "ooc-febrile-neutropenia",
+   "cos_max_qwen3": 0.6275,
+   "bm25_max": 20.46,
+   "why_unanswerable": "Febrile neutropenia guidelines are not part of the six references."
+  },
+  {
+   "id": "E5-O02",
+   "question": "What is the immediate fluid and steroid therapy for an adrenal crisis in a critically ill patient?",
+   "topic": "ooc-adrenal-crisis",
+   "cos_max_qwen3": 0.5995,
+   "bm25_max": 13.13,
+   "why_unanswerable": "Adrenal crisis management is not covered in the six documents."
+  },
+  {
+   "id": "E5-O03",
+   "question": "What is the recommended dosage and timing of dantrolene for neuroleptic malignant syndrome in an ICU setting?",
+   "topic": "ooc-neuroleptic-malignant-syndrome",
+   "cos_max_qwen3": 0.573,
+   "bm25_max": 14.1,
+   "why_unanswerable": "The guidelines do not cover neuroleptic malignant syndrome."
+  },
+  {
+   "id": "E5-O04",
+   "question": "Which rescue therapy is recommended for a patient with status asthmaticus unresponsive to standard bronchodilators?",
+   "topic": "ooc-severe-asthma-exacerbation",
+   "cos_max_qwen3": 0.5727,
+   "bm25_max": 13.87,
+   "why_unanswerable": "The six guidelines do not cover severe asthma or status asthmaticus."
+  },
+  {
+   "id": "E5-O05",
+   "question": "What is the recommended strategy for tapering tacrolimus in a kidney transplant recipient with acute rejection?",
+   "topic": "ooc-post‑transplant-immunosuppress",
+   "cos_max_qwen3": 0.5526,
+   "bm25_max": 11.84,
+   "why_unanswerable": "Post‑transplant immunosuppression protocols are absent from the six guidelines."
+  },
+  {
+   "id": "E5-O06",
+   "question": "What is the evidence‑based nutritional approach for a patient with severe acute pancreatitis requiring ICU admission?",
+   "topic": "ooc-acute-pancreatitis-in-the-icu",
+   "cos_max_qwen3": 0.5477,
+   "bm25_max": 20.11,
+   "why_unanswerable": "Acute pancreatitis management is not included in the provided guidelines."
+  },
+  {
+   "id": "E5-O07",
+   "question": "What is the recommended initial pharmacologic therapy for a patient presenting with thyroid storm and hemodynamic instability in the ICU?",
+   "topic": "ooc-thyroid-storm",
+   "cos_max_qwen3": 0.5306,
+   "bm25_max": 17.24,
+   "why_unanswerable": "The six included guidelines do not address thyroid storm management."
+  },
+  {
+   "id": "E5-O08",
+   "question": "What is the optimal benzodiazepine dosing strategy for severe alcohol withdrawal with delirium tremens in the ICU?",
+   "topic": "ooc-alcohol-withdrawal",
+   "cos_max_qwen3": 0.5028,
+   "bm25_max": 15.46,
+   "why_unanswerable": "Alcohol withdrawal protocols are not included in the six guidelines."
+  }
+ ],
+ "grounding_bad": []
+}
