@@ -28,7 +28,17 @@ def main() -> None:
         query["documentId"] = args.document
     result = db.chunks.update_many(
         query,
-        {"$set": {"indexStatus": "not_indexed"}, "$unset": {"embedding": "", "indexedAt": ""}},
+        {
+            "$set": {"indexStatus": "not_indexed"},
+            "$unset": {
+                "embedding": "",
+                "embeddingModel": "",
+                "embeddingDim": "",
+                "embeddingProfile": "",
+                "embeddingHash": "",
+                "indexedAt": "",
+            },
+        },
     )
     document_query = {"workspaceId": args.workspace}
     if args.document:

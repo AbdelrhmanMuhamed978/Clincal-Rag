@@ -132,7 +132,8 @@ class Settings(BaseSettings):
     # Phase C3: parent context is attached to a hit as non-citable background
     # for the drafter/judge, shared within a per-problem token budget. The
     # child unit stays the only citation/highlight/verifier target.
-    parent_expansion: bool = True
+    # C4 decision: parent expansion is off for the chosen S2 configuration.
+    parent_expansion: bool = False
     parent_expansion_budget_tokens: int = 800
 
     # Chunking
@@ -152,10 +153,12 @@ class Settings(BaseSettings):
     # Font/numbering-aware heading stack carried across pages (Phase C1).
     # Off by default so the legacy text-heuristic chunker output is unchanged.
     chunk_structure_enabled: bool = False
-    # Structure-first units (Phase C2). "page_bounded_v2" keeps the current
+    # Structure-first units (Phase C2). "page_bounded_v2" keeps the legacy
     # chunker output; "structure_v3" emits rec/child/table/parent units
     # (chunkerVersion 3) sized with the real embedder tokenizer.
-    chunker_strategy: str = "page_bounded_v2"
+    # C4 decision (docs/chunking/DECISION.md): structure_v3, target 220,
+    # header basic (not embedded), max 500, parent expansion off.
+    chunker_strategy: str = "structure_v3"
     chunk_target_tokens: int = 220
     # Non-evidence units (front matter, TOC, references, acknowledgements,
     # abbreviations, index) are labelled at chunk time by the deterministic
@@ -166,6 +169,11 @@ class Settings(BaseSettings):
 
     # Evidence / safety
     verifier_locked: bool = True
+    # TEMPORARY — RAG research mode switch. When false, the deterministic
+    # verifier (pipeline._checked_entry), the semantic gate and the composer
+    # answer audit are bypassed so the raw LLM draft is returned unfiltered.
+    # Default true keeps the production safety path.
+    verifier_enabled: bool = True
     min_quote_match: float = 0.88
     # Off by default: an ellipsis quote can stitch disjoint statements into a
     # composite recommendation. When enabled, an ellipsis quote is admitted

@@ -112,7 +112,11 @@ def test_answer_prompt_documents_context_only_rule() -> None:
     assert "NOT citable evidence" in semantic_gate.GATE_PROMPT
 
 
-def test_drafter_receives_parent_context_but_citation_stays_child() -> None:
+def test_drafter_receives_parent_context_but_citation_stays_child(
+    monkeypatch: Any,
+) -> None:
+    # C4 default is parent expansion off; this test exercises the enabled path.
+    monkeypatch.setattr(pipeline, "_parent_expansion_settings", lambda: (True, 800))
     parent = "Surrounding section: vasopressors are first-line in septic shock."
     reply = (
         "SOURCE: S1\n"

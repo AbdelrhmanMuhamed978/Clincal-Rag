@@ -250,7 +250,7 @@ def retrieve_no_rerank(
     started = time.perf_counter()
     units = index.units
     variants = query_expansion.expand_query(query, max_variants=3)
-    query_vectors = backend.embed(variants)
+    query_vectors = backend.embed(variants, mode="query")
 
     rrf_scores: dict[str, float] = {}
     order: list[str] = []

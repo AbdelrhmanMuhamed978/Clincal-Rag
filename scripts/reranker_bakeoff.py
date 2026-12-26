@@ -96,7 +96,7 @@ def collect_rows(
         query = str(question.get("question") or "")
         started = time.perf_counter()
         variants = query_expansion.expand_query(query, max_variants=3)
-        query_vectors = backend.embed(variants)
+        query_vectors = backend.embed(variants, mode="query")
         units = index.units
         rrf_scores: dict[str, float] = {}
         order: list[str] = []

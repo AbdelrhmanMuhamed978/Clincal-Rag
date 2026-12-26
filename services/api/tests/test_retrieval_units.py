@@ -83,10 +83,14 @@ class _Inference:
         self.rerank_scores = rerank_scores or {}
         self.pairs: list[str] = []
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], mode: str = "document", embedder_id: str | None = None
+    ) -> list[list[float]]:
         return [[1.0, 0.0] for _ in texts]
 
-    async def rerank(self, query: str, pairs: list[str]) -> list[float]:
+    async def rerank(
+        self, query: str, pairs: list[str], reranker_id: str | None = None
+    ) -> list[float]:
         self.pairs = list(pairs)
         scores = []
         for pair in pairs:

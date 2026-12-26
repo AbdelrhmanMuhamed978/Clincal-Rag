@@ -413,7 +413,9 @@ def test_metrics_include_recall_at_20_and_50_before_rerank(tmp_path: Path):
     )
 
     class StubBackend(bo._BackendBase):
-        def embed(self, texts: list[str]) -> list[list[float]]:
+        def embed(
+            self, texts: list[str], mode: str = "document", embedder_id: str | None = None
+        ) -> list[list[float]]:
             # Query embedding [1, 0]; unit vectors ordered by chunk length so
             # the expected unit lands in the 11..20 window.
             vectors = []
@@ -421,13 +423,15 @@ def test_metrics_include_recall_at_20_and_50_before_rerank(tmp_path: Path):
                 vectors.append([float(len(text)), 1.0])
             return vectors
 
-        def rerank(self, query: str, pairs: list[str]) -> list[float]:
+        def rerank(
+            self, query: str, pairs: list[str], reranker_id: str | None = None
+        ) -> list[float]:
             raise AssertionError("rerank must not be called")
 
     vectors = [[float(len(chunk["text"])), 1.0] for chunk in chunks]
     backend = StubBackend(index.units, vectors, dim=2)
     # Query embedding is len(query)=11 -> tiny similarity; override embed.
-    backend.embed = lambda texts: [[1.0, 0.0] for _ in texts]  # type: ignore[method-assign]
+    backend.embed = lambda texts, mode="document", embedder_id=None: [[1.0, 0.0] for _ in texts]  # type: ignore[method-assign]
     metrics = eb.evaluate_config(
         index, gold, backend, config, counter, use_reranker=False, resamples=200, seed=7
     )
@@ -484,10 +488,14 @@ def test_evaluate_config_reranker_threshold_and_ooc(tmp_path: Path):
             super().__init__(index.units, vectors, dim=2)
             self.rerank_calls = 0
 
-        def embed(self, texts: list[str]) -> list[list[float]]:
+        def embed(
+            self, texts: list[str], mode: str = "document", embedder_id: str | None = None
+        ) -> list[list[float]]:
             return [[1.0, 0.0] for _ in texts]
 
-        def rerank(self, query: str, pairs: list[str]) -> list[float]:
+        def rerank(
+            self, query: str, pairs: list[str], reranker_id: str | None = None
+        ) -> list[float]:
             self.rerank_calls += 1
             if query != "needle fluid":
                 return [0.2 for _ in pairs]

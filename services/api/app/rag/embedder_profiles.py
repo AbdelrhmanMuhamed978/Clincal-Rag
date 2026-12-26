@@ -435,6 +435,19 @@ def get_embedder_profile(profile_id: str | None = None) -> EmbedderProfile:
         raise KeyError(f"Unknown embedder profile: {key}") from exc
 
 
+def embedding_identity(profile_id: str | None = None) -> str:
+    """Stable prefix for embedding hashes/caches: profile, model, revision, dim.
+
+    Changing any of these must invalidate stored vectors so the corpus is
+    re-embedded instead of reusing vectors from a different model.
+    """
+    profile = get_embedder_profile(profile_id)
+    return (
+        f"{profile.id}|{profile.document_model}"
+        f"|{profile.document_revision}|{profile.dimension}|"
+    )
+
+
 def get_reranker_profile(profile_id: str | None = None) -> RerankerProfile:
     key = profile_id or DEFAULT_RERANKER_ID
     try:

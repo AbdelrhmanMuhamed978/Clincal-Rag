@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.rag import chunker, embed_tokens, evidence_eligibility, rec_adapters
+from app.rag.embedder_profiles import embedding_identity
 from app.repositories import content
 from app.repositories.common import new_id, now
 from app.services import guidelines as guidelines_service
@@ -441,7 +442,8 @@ async def chunk_document(
                     doc,
                     settings.embedding_model,
                     chunker.content_hash(
-                        chunker.embedding_input(
+                        embedding_identity(getattr(settings, "embedding_profile", None))
+                        + chunker.embedding_input(
                             doc,
                             include_header=settings.embedding_include_header,
                             include_semantic=getattr(

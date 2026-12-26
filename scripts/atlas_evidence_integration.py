@@ -118,7 +118,7 @@ async def _run(args: argparse.Namespace) -> int:
     )
 
     try:
-        vectors = await inference.embed([QUERY])
+        vectors = await inference.embed([QUERY], mode="query")
         if not vectors:
             _fail("inference returned no embedding")
         embedding = vectors[0]

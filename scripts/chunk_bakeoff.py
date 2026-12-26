@@ -1061,7 +1061,7 @@ class OfflineBackend(_BackendBase):
         ]
         super().__init__(units, embeddings, dim=dim)
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], mode: str = "document") -> list[list[float]]:
         vectors: list[list[float]] = []
         for text in texts:
             vector = self._embed_cache.get(text)
@@ -1353,7 +1353,7 @@ class LiveBackend(_BackendBase):
         except (TypeError, ValueError):
             return
 
-    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
+    def _embed_batch(self, texts: list[str], mode: str = "document") -> list[list[float]]:
         if not texts:
             return []
         started = time.perf_counter()
@@ -1362,7 +1362,7 @@ class LiveBackend(_BackendBase):
             "/embed",
             {
                 "texts": texts,
-                "mode": "document",
+                "mode": mode,
                 "embedder_id": self.embedder_profile.id,
             },
         )
@@ -1383,34 +1383,37 @@ class LiveBackend(_BackendBase):
             raise RuntimeError("Embedding response contains inconsistent dimensions")
         return result
 
-    def _embed_key(self, text: str) -> str:
-        return embedding_cache_key(self.embedder_profile, "document", text)
+    def _embed_key(self, text: str, mode: str = "document") -> str:
+        return embedding_cache_key(self.embedder_profile, mode, text)
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], mode: str = "document") -> list[list[float]]:
         missing: list[str] = []
         for text in dict.fromkeys(texts):
-            if text in self._embed_cache:
+            if self._embed_key(text, mode) in self._embed_cache:
                 continue
             if self._disk_cache is not None:
-                cached = self._disk_cache.get_embedding(self._embed_key(text))
+                cached = self._disk_cache.get_embedding(self._embed_key(text, mode))
                 if cached is not None:
-                    self._embed_cache[text] = cached
+                    self._embed_cache[self._embed_key(text, mode)] = cached
                     continue
             missing.append(text)
         missing.sort(key=len)
         for start in range(0, len(missing), self.batch_size):
             batch = missing[start : start + self.batch_size]
-            vectors = self._embed_batch(batch)
+            vectors = self._embed_batch(batch, mode)
             for text, vector in zip(batch, vectors, strict=True):
-                self._embed_cache[text] = vector
+                self._embed_cache[self._embed_key(text, mode)] = vector
             if self._disk_cache is not None:
                 self._disk_cache.put_embeddings(
-                    [(self._embed_key(text), vector) for text, vector in zip(batch, vectors, strict=True)]
+                    [
+                        (self._embed_key(text, mode), vector)
+                        for text, vector in zip(batch, vectors, strict=True)
+                    ]
                 )
             if self._progress and len(missing) > self.batch_size:
                 done = min(start + len(batch), len(missing))
                 self._progress(f"embed {done}/{len(missing)}")
-        return [self._embed_cache[text] for text in texts]
+        return [self._embed_cache[self._embed_key(text, mode)] for text in texts]
 
     def rerank(self, query: str, pairs: list[str]) -> list[float]:
         if not pairs:
@@ -1538,7 +1541,7 @@ def retrieve_query(
     units = index.units
     by_id = index.by_id
     variants = query_expansion.expand_query(query, max_variants=3)
-    query_vectors = backend.embed(variants)
+    query_vectors = backend.embed(variants, mode="query")
 
     rrf_scores: dict[str, float] = {}
     order: list[str] = []

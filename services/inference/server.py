@@ -286,21 +286,34 @@ def _build_reranker(
 ) -> dict[str, Any]:
     torch_dtype = _torch_dtype(profile.dtype, device)
     if profile.loader == "cross_encoder":
+        import inspect
+
         import torch
         from sentence_transformers import CrossEncoder
 
-        model = CrossEncoder(
-            profile.model,
-            device=device,
-            revision=profile.revision,
-            max_length=profile.max_length,
-            trust_remote_code=profile.trust_remote_code,
-            activation_fn=torch.nn.Identity(),
-            automodel_args={
-                "torch_dtype": torch_dtype,
-                "use_safetensors": use_safetensors,
-            },
-        )
+        # sentence-transformers 4.x takes activation_fn + model_kwargs, while
+        # 3.x takes default_activation_function + automodel_args. Build the
+        # kwargs from the installed signature so either release loads the model.
+        params = inspect.signature(CrossEncoder.__init__).parameters
+        kwargs: dict[str, Any] = {
+            "device": device,
+            "revision": profile.revision,
+            "max_length": profile.max_length,
+            "trust_remote_code": profile.trust_remote_code,
+        }
+        if "activation_fn" in params:
+            kwargs["activation_fn"] = torch.nn.Identity()
+        elif "default_activation_function" in params:
+            kwargs["default_activation_function"] = torch.nn.Identity()
+        model_args = {
+            "torch_dtype": torch_dtype,
+            "use_safetensors": use_safetensors,
+        }
+        if "model_kwargs" in params:
+            kwargs["model_kwargs"] = model_args
+        elif "automodel_args" in params:
+            kwargs["automodel_args"] = model_args
+        model = CrossEncoder(profile.model, **kwargs)
         return {"model": model}
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 

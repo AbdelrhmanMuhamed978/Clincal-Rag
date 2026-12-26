@@ -189,6 +189,27 @@ async def _update_search_index(collection, name: str, definition: dict[str, Any]
     await _maybe_await(result)
 
 
+async def _drop_search_index(collection, name: str) -> None:
+    drop = getattr(collection, "drop_search_index", None)
+    if drop is None:
+        raise RuntimeError("pymongo does not support drop_search_index")
+    result = drop(name)
+    await _maybe_await(result)
+
+
+def _vector_num_dimensions(idx: dict[str, Any]) -> int | None:
+    fields = _index_definition(idx).get("fields")
+    if not isinstance(fields, list):
+        return None
+    for field in fields:
+        if isinstance(field, dict) and field.get("type") == "vector":
+            try:
+                return int(field.get("numDimensions"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def _index_definition(idx: dict[str, Any]) -> dict[str, Any]:
     for key in ("latestDefinition", "definition"):
         value = idx.get(key)
@@ -272,14 +293,60 @@ async def ensure_vector_index(db, *, wait_seconds: int | None = None) -> dict[st
     for idx in existing:
         if idx.get("name") == name:
             definition = _vector_definition(settings)
-            if not _vector_has_filters(idx):
+            current_dimensions = _vector_num_dimensions(idx)
+            dimensions_changed = (
+                current_dimensions is not None
+                and current_dimensions != settings.embedding_dim
+            )
+            if dimensions_changed or not _vector_has_filters(idx):
                 try:
                     await _update_search_index(collection, name, definition)
-                    log.info("vector_index_updated", index=name)
+                    log.info(
+                        "vector_index_updated",
+                        index=name,
+                        old_dimensions=current_dimensions,
+                        new_dimensions=settings.embedding_dim,
+                    )
                 except Exception as exc:
                     log.warning(
                         "vector_index_update_failed", index=name, error=str(exc)
                     )
+                    if dimensions_changed:
+                        # Changing numDimensions is not supported by every
+                        # mongot build: drop and recreate, then wait for the
+                        # rebuilt index (caller re-embeds the corpus).
+                        try:
+                            await _drop_search_index(collection, name)
+                            log.info(
+                                "vector_index_dropped_for_dimension_change",
+                                index=name,
+                                old_dimensions=current_dimensions,
+                                new_dimensions=settings.embedding_dim,
+                            )
+                        except Exception as drop_exc:
+                            log.warning(
+                                "vector_index_drop_failed",
+                                index=name,
+                                error=str(drop_exc),
+                            )
+                        else:
+                            model = SearchIndexModel(
+                                name=name, type="vectorSearch", definition=definition
+                            )
+                            try:
+                                await _create_search_index(collection, model)
+                                log.info(
+                                    "vector_index_recreated",
+                                    index=name,
+                                    dimensions=settings.embedding_dim,
+                                )
+                            except Exception as create_exc:
+                                log.warning(
+                                    "vector_index_create_failed",
+                                    index=name,
+                                    error=str(create_exc),
+                                )
+                            return await _wait_until_queryable(collection, name, wait)
                 else:
                     return await _wait_until_queryable(collection, name, wait)
             if idx.get("queryable") or idx.get("status") == "READY":

@@ -555,15 +555,19 @@ class AtlasRetriever:
             return []
 
     async def retrieve(self, query: str, min_score: float | None = None) -> dict[str, Any]:
+        settings = get_settings()
         variants = query_expansion.expand_query(query, max_variants=3)
         try:
-            all_vectors = await self.inference.embed(variants)
+            all_vectors = await self.inference.embed(
+                variants,
+                mode="query",
+                embedder_id=getattr(settings, "embedding_profile", None),
+            )
         except InferenceError as exc:
             raise pipeline.BackendError(str(exc)) from exc
         if not all_vectors:
             raise pipeline.BackendError("Embedding provider returned no vector")
 
-        settings = get_settings()
         policy = self._non_evidence_policy()
         trace: dict[str, Any] = {
             "query": query,
@@ -739,7 +743,9 @@ class AtlasRetriever:
             for doc in ordered
         ]
         try:
-            rerank_scores = await self.inference.rerank(query, pairs)
+            rerank_scores = await self.inference.rerank(
+                query, pairs, reranker_id=getattr(settings, "reranker_profile", None)
+            )
         except InferenceError as exc:
             # A reranker outage must not blank the whole corpus for the user;
             # rank by reciprocal-rank fusion until the reranker recovers.

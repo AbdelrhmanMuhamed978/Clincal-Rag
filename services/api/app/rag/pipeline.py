@@ -335,6 +335,65 @@ def _dedupe_answer(answer: dict) -> dict:
     return answer
 
 
+def _unfiltered_composer_answer(data: dict, meta: dict) -> dict:
+    """Composer JSON as composed (shape-normalised only) for verifier-off mode."""
+    def _list(value: object) -> list:
+        return value if isinstance(value, list) else []
+
+    def _text(value: object) -> str:
+        return "" if value is None else str(value).strip()
+
+    rationale: list[dict] = []
+    for item in _list(data.get("rationale")):
+        if isinstance(item, dict):
+            rationale.append(
+                {
+                    "text": _text(item.get("text")),
+                    "citations": [str(v) for v in _list(item.get("citations"))],
+                }
+            )
+        elif isinstance(item, str):
+            rationale.append({"text": item.strip(), "citations": []})
+    medications = [
+        {**item, "citations": [str(v) for v in _list(item.get("citations"))]}
+        for item in _list(data.get("medications"))
+        if isinstance(item, dict)
+    ]
+    empiric: list[dict] = []
+    for item in _list(data.get("empiricTherapy")):
+        if isinstance(item, dict):
+            empiric.append(
+                {**item, "citations": [str(v) for v in _list(item.get("citations"))]}
+            )
+        elif isinstance(item, str):
+            empiric.append({"text": item.strip(), "citations": []})
+    answer = {
+        "bottomLine": _text(data.get("bottomLine")),
+        "patientApplication": _text(data.get("patientApplication")),
+        "rationale": rationale,
+        "uncertainty": [_text(v) for v in _list(data.get("uncertainty")) if _text(v)],
+        "missingData": [_text(v) for v in _list(data.get("missingData")) if _text(v)],
+        "nextSteps": [_text(v) for v in _list(data.get("nextSteps")) if _text(v)],
+        "citations": [str(v) for v in _list(data.get("citations"))],
+        "medications": medications,
+        "empiricTherapy": empiric,
+        "source": "llm",
+        "meta": meta,
+        "checks": [
+            {
+                "name": "verifier-disabled",
+                "status": "skipped",
+                "checked": 0,
+                "detail": (
+                    "temporary research mode: composer audit disabled; "
+                    "answer returned as composed"
+                ),
+            }
+        ],
+    }
+    return _clean_answer(answer)
+
+
 def _clean_answer(answer: dict) -> dict:
     answer["bottomLine"] = _display_text(answer.get("bottomLine"))
     answer["patientApplication"] = _display_text(answer.get("patientApplication"))
@@ -714,6 +773,34 @@ def _checked_entry(
     context_only: str | None = None,
 ) -> tuple[dict, list[str]]:
     """Build an answer entry only after recording every deterministic check."""
+    if not get_settings().verifier_enabled:
+        # TEMPORARY — RAG research mode: verifier disabled. Every parsed item
+        # is admitted as drafted and checks are recorded as empty. The wording
+        # shown is the LLM's RECOMMENDATION line (not the quote).
+        checks: dict[str, list[str]] = {
+            "source": [],
+            "quote": [],
+            "numbers": [],
+            "support": [],
+            "strength": [],
+            "scope": [],
+            "topic": [],
+            "conditional": [],
+            "condition": [],
+        }
+        wording = recommendation if recommendation is not None else (
+            item.get("rec") or item.get("quote") or ""
+        )
+        entry: dict = {
+            "recommendation": wording,
+            "quote": item.get("quote", ""),
+            "checks": checks,
+        }
+        if context_only:
+            entry["contextOnly"] = context_only
+        if item["tag"] in sources:
+            entry["citation"] = _cite(sources[item["tag"]])
+        return entry, []
     item = repair_item(item, sources)
     checks = verify_item_checks(item, sources)
     src = sources.get(item["tag"])
@@ -2739,6 +2826,18 @@ async def compose_answer(
         )
         meta = getattr(backend, "last_generation_meta", {}) or {}
         data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+        if not get_settings().verifier_enabled:
+            # TEMPORARY — RAG research mode: composer audit disabled. The
+            # composed answer is returned unfiltered (shape-normalised only).
+            answer = _unfiltered_composer_answer(data, meta)
+            return {
+                "answer": answer,
+                "summary": answer["bottomLine"],
+                "summary_citations": list(answer["citations"]),
+                "summary_source": "llm",
+                "summary_meta": meta,
+                "degraded": False,
+            }
         bottom = str(data.get("bottomLine") or "").strip()
         if not bottom:
             raise ValueError("empty bottom line")
@@ -3349,17 +3448,28 @@ async def analyze(
     )
     reconcile(problems, fx)
     gate_total = SG.count_items(problems)
-    try:
-        gate_result = await SG.run_semantic_gate(problems, backend)
-    except Exception as exc:
-        log.warning("semantic_gate_failed", error=str(exc), unchecked=gate_total)
+    if get_settings().verifier_enabled:
+        try:
+            gate_result = await SG.run_semantic_gate(problems, backend)
+        except Exception as exc:
+            log.warning("semantic_gate_failed", error=str(exc), unchecked=gate_total)
+            gate_result = {
+                "enabled": True,
+                "checked": 0,
+                "rejected": 0,
+                "total": gate_total,
+                "skipped": gate_total,
+                "error": True,
+            }
+    else:
+        # TEMPORARY — RAG research mode: semantic gate disabled and not
+        # counted as skipped, so runs are not marked degraded.
         gate_result = {
-            "enabled": True,
+            "enabled": False,
             "checked": 0,
             "rejected": 0,
             "total": gate_total,
-            "skipped": gate_total,
-            "error": True,
+            "skipped": 0,
         }
     semantic_gate_degraded = bool(gate_result.get("skipped"))
     citations = assign_run_citations(problems)

@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.db.indexes import ensure_vector_index
 from app.rag import chunker, embed_tokens
+from app.rag.embedder_profiles import embedding_identity
 from app.repositories import content
 from app.repositories.common import now
 from app.services.inference import InferenceService
@@ -125,6 +126,7 @@ async def index_document(
                         "embedding": None,
                         "embeddingModel": None,
                         "embeddingDim": None,
+                        "embeddingProfile": None,
                         "indexStatus": "not_indexed",
                         "indexedAt": None,
                         "embeddingHash": None,
@@ -143,11 +145,17 @@ async def index_document(
     # though the verbatim text is unchanged. The LLM summary stays out of the
     # vector input; it feeds the reranker and answer prompt instead.
     def _embedding_hash(chunk: dict[str, Any]) -> str:
+        # The embedder identity (profile, model, revision, dimension) is part
+        # of the hash so switching embedder re-embeds instead of reusing
+        # vectors from another model.
         return hashlib.sha256(
-            chunker.embedding_input(
-                chunk,
-                include_header=settings.embedding_include_header,
-                include_semantic=include_semantic,
+            (
+                embedding_identity(getattr(settings, "embedding_profile", None))
+                + chunker.embedding_input(
+                    chunk,
+                    include_header=settings.embedding_include_header,
+                    include_semantic=include_semantic,
+                )
             ).encode("utf-8")
         ).hexdigest()
 
@@ -210,7 +218,11 @@ async def index_document(
                     max(10, int(start / total * 80)),
                     f"Embedding chunks {start + 1}-{start + len(batch)} of {total}",
                 )
-            vectors = await inference.embed(texts)
+            vectors = await inference.embed(
+                texts,
+                mode="document",
+                embedder_id=getattr(settings, "embedding_profile", None),
+            )
             for chunk, vector in zip(batch, vectors, strict=True):
                 await content.update_chunk_index(
                     db,
@@ -220,6 +232,7 @@ async def index_document(
                         "embedding": vector,
                         "embeddingModel": inference.embedding_model,
                         "embeddingDim": len(vector),
+                        "embeddingProfile": getattr(settings, "embedding_profile", None),
                         "indexStatus": "indexed",
                         "indexedAt": now(),
                         "contentHash": chunk.get("contentHash"),

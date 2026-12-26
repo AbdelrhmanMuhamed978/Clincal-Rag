@@ -241,11 +241,15 @@ class _FakeInference:
         self.embedding_model = "fake-embedder"
         self.embedded_texts: list[str] = []
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], mode: str = "document", embedder_id: str | None = None
+    ) -> list[list[float]]:
         self.embedded_texts.extend(texts)
         return [[0.1, 0.2] for _ in texts]
 
-    async def rerank(self, query: str, pairs: list[str]) -> list[float]:
+    async def rerank(
+        self, query: str, pairs: list[str], reranker_id: str | None = None
+    ) -> list[float]:
         return [0.9 for _ in pairs]
 
 
