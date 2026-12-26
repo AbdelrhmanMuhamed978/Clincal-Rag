@@ -45,6 +45,12 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       WEB_ORIGIN: http://localhost:5173
+      # On-prem model server: the host-native inference server (services/inference)
+      # on port 8100. COLAB_TOKEN must equal that server's INFERENCE_TOKEN.
+      COLAB_BASE_URL: ${COLAB_DOCKER_BASE_URL:-http://host.docker.internal:8100}
+      COLAB_TOKEN: ${LOCAL_INFERENCE_TOKEN:-change-me}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -69,6 +75,10 @@ services:
       REDIS_URL: redis://redis:6379/0
       UPLOAD_DIR: /data/uploads
       SMTP_HOST: mailpit
+      COLAB_BASE_URL: ${COLAB_DOCKER_BASE_URL:-http://host.docker.internal:8100}
+      COLAB_TOKEN: ${LOCAL_INFERENCE_TOKEN:-change-me}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - uploads:/data/uploads
     depends_on:
