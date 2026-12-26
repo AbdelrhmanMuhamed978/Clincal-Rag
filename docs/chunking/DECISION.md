@@ -479,3 +479,38 @@ Adopt a new reranker (or keep "no reranker") only if:
   (`qwen3_embedding_0_6b`, `bge_large_en_v1_5`), each with the structured
   header, against all rerankers (`bge_reranker_large`, `medcpt_cross_encoder`,
   `bge_reranker_v2_m3`, "no reranker (RRF order)").
+
+## E3 reranker outcome (2026-12-26, dev split, local GPU server)
+
+Status: E3 matrix complete (12 pairs, 3 embedders x 4 rerankers incl. "no reranker"),
+results in `docs/chunking/E3_RERANKER_RESULTS.md` (+ appendix, JSON, paired CIs). The
+E4 rule above was not changed; this section records its outcome. Dev split only.
+
+- **Reranker decision:** no new reranker adopted; `bge_reranker_large` stays the
+  reference. `bge_reranker_v2_m3` has R@10 0.9041 vs 0.8904 but MRR 0.642 vs 0.727 and
+  no >=30% latency fall -> rejected by rule 2. `medcpt_cross_encoder` has R@10 0.8630
+  and MRR ~0.55 -> rejected by rule 1 and 2. Calibrated threshold for
+  `bge_reranker_large` on dev is 0.41 (plateau 0.05-0.76; current 0.30 is inside it).
+- **Reranker is the bottleneck:** post-rerank R@10 is 0.8904 (v2_m3 0.9041, medcpt
+  0.8630) for every embedder, while pre-rerank RRF R@10 is 0.8630 (pubmedbert),
+  0.9178 (bge_large_en_v1_5), 0.9589 (qwen3_embedding_0_6b).
+- **No-reranker (RRF) comparison:** for bge_large/qwen3 RRF beats every reranker on
+  R@10 (0.9178 / 0.9589), but without a reranker there is no OOC threshold gate
+  (7/7 OOC questions get a false top-5 by construction). For pubmedbert the baseline
+  reranker adds +2.7 pp R@10 (0.8630 -> 0.8904) and +0.10 MRR over RRF.
+- **Embedder rule (pre-rerank R@10, paired bootstrap 10,000 resamples, seed 20261221):**
+  - `bge_large_en_v1_5`: +5.48 pp vs pubmedbert, CI [+1.37, +10.96] pp, half-width
+    4.79 pp, table R@10 0.7895 >= 0.632, OOC 0 with calibrated threshold -> passes
+    every check (as in E2). No post-rerank gain while bge_reranker_large stays.
+  - `qwen3_embedding_0_6b`: +9.59 pp, CI [+2.74, +17.81] pp, half-width 7.53 pp > 6 pp
+    -> not eligible yet; E5 synthetic screening required before deciding.
+- **MedCPT measurement correction:** the first MedCPT run (R@10 0.233, no feasible
+  threshold) was invalid: the inference server's seq_classification reranker path
+  dropped `token_type_ids` (PubMedBERT segment ids). Fixed in
+  `services/inference/server.py` (commit `b9a04e6`) and MedCPT was re-run; numbers
+  above are post-fix. `scripts/reranker_bakeoff.py` `--reranker-profile none` crash
+  fixed in commit `a9ea884`.
+- **Open decision for the owner:** keep the current config (pubmedbert + bge_reranker_large,
+  R@10 0.8904); or adopt bge_large_en_v1_5 (eligible, full re-embed, no post-rerank gain
+  yet); or evaluate RRF-order retrieval with a stronger embedder plus a replacement OOC
+  gate; or add reranker candidates outside the E3 matrix.

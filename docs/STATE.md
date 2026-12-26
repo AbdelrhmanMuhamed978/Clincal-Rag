@@ -1,6 +1,6 @@
 # STATE — Clinical RAG Platform
 
-_Last updated: 2026-12-26 (RAG focus phase). Update at the end of every phase._
+_Last updated: 2026-12-26 (RAG focus phase, E3 complete). Update at the end of every phase._
 
 ## Current phase
 
@@ -22,20 +22,23 @@ split only for choices; nothing deleted.
 | Env | Docker stack rebuilt from current code on a fresh DB; api/worker reach the host-native GPU inference server (`host.docker.internal:8100`, token = `LOCAL_INFERENCE_TOKEN`) | `infra/docker-compose.yml` (commit `f10f056`) |
 | Seed | 6 gold guidelines uploaded/parsed/chunked/indexed into workspace **ICU Guideline Corpus** (`b4978b4154054841a9393fd38e5feac8`): 690 pages, 4,113 chunks, 3,355 indexed | fresh `clinical_rag` DB |
 | W1 | Parsing audit on the 6 gold PDFs: 0 empty pages, 0 loss/duplication pages, 69 symbol + 964 ligature + 2,838 hyphen repairs, 188 tables; dev gold snippets 71/82 in repaired page text vs 57/82 raw | `docs/chunking/W1_PARSING_AUDIT.md` |
+| W4 / E3 | Reranker bake-off + calibration + E4 decision (dev, local GPU): 12 pairs complete. **No new reranker adopted**; `bge_reranker_large` stays (dev threshold 0.41, plateau 0.05–0.76). Post-rerank R@10 89.0 / MRR 0.727 for all embedders; pre-rerank RRF R@10: pubmedbert 86.3, bge_large 91.8, qwen3 95.9 (table 63.2 / 78.9 / 94.7). Paired CI: bge_large +5.48 pp (hw 4.79 → passes), qwen3 +9.59 pp (hw 7.53 > 6 → E5 required) | `docs/chunking/E3_RERANKER_RESULTS.md` (+ appendix, JSON, paired CIs); DECISION.md E3 outcome |
+| Fix | Inference server `seq_classification` reranker kept `token_type_ids` (MedCPT ranking was broken: R@10 23.3 → 86.3); notebook synced | commit `b9a04e6` |
+| Fix | `reranker_bakeoff.py --reranker-profile none` KeyError (RRF baseline) | commit `a9ea884` |
 
 ## In progress
 
 | Item | What | Where |
 |---|---|---|
-| W4 / E3 | Reranker bake-off + threshold calibration + E4 decision, dev split, local GPU server: 3 embedders (`pubmedbert_msmarco`, `bge_large_en_v1_5`, `qwen3_embedding_0_6b`) × 4 rerankers (`bge_reranker_large`, `medcpt_cross_encoder`, `bge_reranker_v2_m3`, `none`), structured header | outputs in Temp `crag-local-tests/e3-results/` until reviewed |
+| — | none running; waiting on owner decisions (see Next) | — |
 
 ## Next
 
-1. **W4/E3** — finish the 12-pair matrix, review calibration sweep + E4 decision, write `docs/chunking/E3_RERANKER_RESULTS.md` (+ JSON).
-2. **W3** — embedder decision with real query mode (pre-rerank numbers come from the E3 `none` rows): adopt `bge_large_en_v1_5` (1024-d → needs F3/F4 + full re-embed) or stay on PubMedBERT 768-d; E5 for qwen3 only if CI still too wide.
-3. **W2** — confirm chunking config on dev (S0 vs S2, header, parent expansion, semantic) if still needed after W3/W4.
+1. **Owner decision on retrieval config** (see `DECISION.md` E3 outcome): keep pubmedbert + bge_reranker_large (R@10 89.0); or adopt `bge_large_en_v1_5` (eligible; 1024-d re-embed, no post-rerank gain yet); or evaluate RRF-order retrieval with a stronger embedder + a replacement OOC gate; or add reranker candidates outside the E3 matrix.
+2. **W3** — E5 synthetic screening for `qwen3_embedding_0_6b` (CI half-width 7.53 pp > 6 pp) if qwen3 is to stay a candidate; decide `bge_large_en_v1_5` adoption (F3/F4 ready, needs full re-embed).
+3. **W2** — confirm chunking config on dev (S0 vs S2, header, parent expansion, semantic) — not started; C4 decision still stands.
 4. **W5** — fusion / context assembly tuning (hybrid vs vector, RRF k, caps, MMR, topK, min_rerank, parent expansion, query expansion).
-5. **W6** — end-to-end answer accuracy with verifier OFF (quick, optionally moderate) — needs the external LLM (owner will provide MedGemma endpoint/key; Groq free tier is rate-limited at 8k TPM).
+5. **W6** — end-to-end answer accuracy with verifier OFF (quick, optionally moderate) — needs the external LLM (owner will provide a MedGemma OpenAI-compatible endpoint/key; Groq free tier is rate-limited at 8k TPM).
 6. **W7** — efficiency report (per-stage timings, VRAM, context tokens, $/question).
 
 ## Decisions
