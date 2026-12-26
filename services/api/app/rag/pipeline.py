@@ -122,7 +122,7 @@ QUOTE: we recommend drug X for condition Y
 
 GRAY_ZONE_GUARD = """
 IMPORTANT — LOW-CONFIDENCE (GRAY-ZONE) RETRIEVAL:
-The retrieval gate placed this query in the borderline zone. Before answering, verify that the sources directly address the exact condition, intervention, population and setting in the problem. If the sources only match an adjacent topic, a different condition, or a different population (for example, a different infection or a non-matching patient group), or if they do not directly answer the question, output exactly: NOT_FOUND. Do not infer, extrapolate or use outside knowledge. Only if the sources directly answer the question, extract the recommendations as specified.
+The retrieval gate placed this query in the borderline zone. Before answering, identify the exact condition, population, intervention and setting in the problem, then check every source against them. If the sources are about a different condition or infection (for example, using ventilator-associated pneumonia or hospital-acquired pneumonia antibiotic recommendations to answer a question about febrile neutropenia), a different population, a different intervention, or a different setting, they do NOT directly answer the problem: output exactly NOT_FOUND. Do not combine, generalize or substitute recommendations from adjacent topics. Only if at least one source directly addresses the exact condition and question, extract the recommendations as specified.
 """
 
 SUMMARY_PROMPT = """Write a concise clinical answer using ONLY the verified recommendations below.
