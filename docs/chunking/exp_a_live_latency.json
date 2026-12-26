@@ -1,0 +1,3433 @@
+{
+ "generated_at": "2026-12-26T14:39:03Z",
+ "scope": "Experiment A finalists live latency benchmark (dev split)",
+ "server": {
+  "base_url": "http://127.0.0.1:8100",
+  "embedder_id": "qwen3_embedding_0_6b",
+  "reranker_id": "bge_reranker_large",
+  "warmup_embed_s": 0.281,
+  "warmup_rerank_s": 0.073,
+  "peak_vram_embed_mb": 2218.09,
+  "peak_vram_rerank_mb": 2214.36,
+  "health_after_warm": {
+   "loaded_models": [
+    {
+     "kind": "embedder",
+     "id": "qwen3_embedding_0_6b",
+     "mode": null,
+     "model": "Qwen/Qwen3-Embedding-0.6B",
+     "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+    },
+    {
+     "kind": "reranker",
+     "id": "bge_reranker_large",
+     "mode": null,
+     "model": "BAAI/bge-reranker-large",
+     "revision": "55611d7bca2a7133960a6d3b71e083071bbfc312"
+    }
+   ],
+   "vram_allocated_mb": 2214.12,
+   "peak_vram_mb": 2288.7,
+   "device": "cuda"
+  },
+  "health_end": {
+   "loaded_models": [
+    {
+     "kind": "embedder",
+     "id": "qwen3_embedding_0_6b",
+     "mode": null,
+     "model": "Qwen/Qwen3-Embedding-0.6B",
+     "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+    },
+    {
+     "kind": "reranker",
+     "id": "bge_reranker_large",
+     "mode": null,
+     "model": "BAAI/bge-reranker-large",
+     "revision": "55611d7bca2a7133960a6d3b71e083071bbfc312"
+    }
+   ],
+   "vram_allocated_mb": 2214.12,
+   "peak_vram_mb": 2306.19,
+   "device": "cuda"
+  }
+ },
+ "notes": [
+  "Timings are wall-clock on the running local inference server (HTTP /embed + /rerank) plus in-memory retrieval/post-processing mirroring the E3 harness.",
+  "No cached scores were used for timed embed/rerank calls; document embeddings are the precomputed corpus index (as in production).",
+  "MongoDB vector/text search latency is not included; the harness uses the same in-memory numpy vector search + BM25 + RRF candidate generation as E3.",
+  "Warmup/load and two warmup queries are excluded from per-query stats."
+ ],
+ "finalists": [
+  {
+   "name": "Qwen3 raw RRF + top-5 bge max-rerank gate",
+   "mode": "raw_rrf_top5_gate",
+   "gate_threshold": 0.15,
+   "n_queries": 80,
+   "ooc_false_top5": 0,
+   "answerable_false_reject": 0,
+   "answerable_false_reject_rate": 0.0,
+   "latency_total_ms": {
+    "mean": 607.22,
+    "p50": 620.32,
+    "p95": 678.43,
+    "min": 440.89,
+    "max": 705.72
+   },
+   "latency_embed_ms": {
+    "mean": 264.49,
+    "p50": 261.16,
+    "p95": 289.6,
+    "min": 222.85,
+    "max": 310.53
+   },
+   "latency_retrieval_ms": {
+    "mean": 10.74,
+    "p50": 11.59,
+    "p95": 19.85,
+    "min": 2.58,
+    "max": 22.16
+   },
+   "latency_rerank_ms": {
+    "mean": 278.95,
+    "p50": 289.32,
+    "p95": 345.52,
+    "min": 125.13,
+    "max": 368.28
+   },
+   "latency_postprocess_ms": {
+    "mean": 50.33,
+    "p50": 49.0,
+    "p95": 87.62,
+    "min": 0.0,
+    "max": 96.0
+   },
+   "peak_vram_mb": 2218.09,
+   "rows": [
+    {
+     "id": "SSC-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99957112,
+     "total_ms": 608.21,
+     "embed_ms": 256.56,
+     "retrieval_ms": 14.63,
+     "rerank_ms": 290.31,
+     "postprocess_ms": 42.97,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#167",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#172",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#169"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99976949,
+     "total_ms": 679.36,
+     "embed_ms": 258.35,
+     "retrieval_ms": 11.48,
+     "rerank_ms": 348.69,
+     "postprocess_ms": 57.65,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#308",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#312",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#311"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-04",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99982047,
+     "total_ms": 599.73,
+     "embed_ms": 249.61,
+     "retrieval_ms": 9.61,
+     "rerank_ms": 286.55,
+     "postprocess_ms": 50.68,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#282",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1235",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#285"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9997347,
+     "total_ms": 598.61,
+     "embed_ms": 258.45,
+     "retrieval_ms": 13.79,
+     "rerank_ms": 257.99,
+     "postprocess_ms": 65.18,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#367",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#366",
+      "ARDS.pdf#66"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99992278,
+     "total_ms": 473.7,
+     "embed_ms": 261.17,
+     "retrieval_ms": 11.36,
+     "rerank_ms": 155.75,
+     "postprocess_ms": 42.3,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#426",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#400",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#424"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-09",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99980589,
+     "total_ms": 558.3,
+     "embed_ms": 262.33,
+     "retrieval_ms": 11.95,
+     "rerank_ms": 214.49,
+     "postprocess_ms": 65.99,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#419",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1259",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#420"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99584992,
+     "total_ms": 605.65,
+     "embed_ms": 256.62,
+     "retrieval_ms": 11.83,
+     "rerank_ms": 297.86,
+     "postprocess_ms": 36.33,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#222",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#409",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#225"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99949863,
+     "total_ms": 621.01,
+     "embed_ms": 256.92,
+     "retrieval_ms": 14.07,
+     "rerank_ms": 299.06,
+     "postprocess_ms": 47.24,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#268",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#225",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#212"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99978176,
+     "total_ms": 554.97,
+     "embed_ms": 267.85,
+     "retrieval_ms": 17.01,
+     "rerank_ms": 204.94,
+     "postprocess_ms": 62.2,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#217",
+      "VAP. IDSA.pdf#150",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#269"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99975271,
+     "total_ms": 574.86,
+     "embed_ms": 253.73,
+     "retrieval_ms": 12.2,
+     "rerank_ms": 254.06,
+     "postprocess_ms": 52.14,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#300",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#291",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#303"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-15",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99411184,
+     "total_ms": 697.31,
+     "embed_ms": 247.75,
+     "retrieval_ms": 8.14,
+     "rerank_ms": 368.28,
+     "postprocess_ms": 69.66,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#313",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1280",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#311"
+     ],
+     "aic": false
+    },
+    {
+     "id": "SSC-17",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.24202643,
+     "total_ms": 645.54,
+     "embed_ms": 302.37,
+     "retrieval_ms": 5.36,
+     "rerank_ms": 289.98,
+     "postprocess_ms": 45.88,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#180",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#181",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#179"
+     ],
+     "aic": false
+    },
+    {
+     "id": "ARDS-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99706505,
+     "total_ms": 646.6,
+     "embed_ms": 266.01,
+     "retrieval_ms": 13.2,
+     "rerank_ms": 301.86,
+     "postprocess_ms": 61.76,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#66",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#362",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#367"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9991135,
+     "total_ms": 665.61,
+     "embed_ms": 276.64,
+     "retrieval_ms": 13.1,
+     "rerank_ms": 302.56,
+     "postprocess_ms": 70.42,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#69",
+      "ARDS.pdf#86",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#365"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-04",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9998428,
+     "total_ms": 599.7,
+     "embed_ms": 272.05,
+     "retrieval_ms": 14.78,
+     "rerank_ms": 260.9,
+     "postprocess_ms": 48.31,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#72",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#363",
+      "ARDS.pdf#98"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.92064711,
+     "total_ms": 623.76,
+     "embed_ms": 261.15,
+     "retrieval_ms": 11.82,
+     "rerank_ms": 257.25,
+     "postprocess_ms": 90.93,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#55",
+      "ARDS.pdf#104",
+      "ARDS.pdf#75"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99087436,
+     "total_ms": 690.33,
+     "embed_ms": 268.93,
+     "retrieval_ms": 13.54,
+     "rerank_ms": 332.21,
+     "postprocess_ms": 72.67,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#77",
+      "ARDS.pdf#111",
+      "ARDS.pdf#105"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99937854,
+     "total_ms": 574.6,
+     "embed_ms": 262.25,
+     "retrieval_ms": 11.27,
+     "rerank_ms": 239.84,
+     "postprocess_ms": 58.5,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#108",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#374",
+      "ARDS.pdf#106"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99320247,
+     "total_ms": 661.93,
+     "embed_ms": 266.52,
+     "retrieval_ms": 9.02,
+     "rerank_ms": 344.73,
+     "postprocess_ms": 38.57,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#115",
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#98"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99486039,
+     "total_ms": 705.72,
+     "embed_ms": 300.43,
+     "retrieval_ms": 11.85,
+     "rerank_ms": 346.35,
+     "postprocess_ms": 43.79,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#115",
+      "meningitis IDSA.pdf#93"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.65434274,
+     "total_ms": 663.41,
+     "embed_ms": 259.36,
+     "retrieval_ms": 13.12,
+     "rerank_ms": 331.43,
+     "postprocess_ms": 55.85,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#110",
+      "VAP. IDSA.pdf#217",
+      "meningitis IDSA.pdf#109"
+     ],
+     "aic": false
+    },
+    {
+     "id": "MEN-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.94920054,
+     "total_ms": 647.83,
+     "embed_ms": 252.84,
+     "retrieval_ms": 8.9,
+     "rerank_ms": 347.19,
+     "postprocess_ms": 35.76,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#116",
+      "meningitis IDSA.pdf#69",
+      "meningitis IDSA.pdf#99"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.8568123,
+     "total_ms": 649.49,
+     "embed_ms": 252.88,
+     "retrieval_ms": 8.7,
+     "rerank_ms": 344.15,
+     "postprocess_ms": 40.68,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#116",
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#115"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9794329,
+     "total_ms": 678.38,
+     "embed_ms": 275.28,
+     "retrieval_ms": 9.68,
+     "rerank_ms": 344.56,
+     "postprocess_ms": 45.26,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#120",
+      "meningitis IDSA.pdf#50",
+      "meningitis IDSA.pdf#52"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-09",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99010194,
+     "total_ms": 649.66,
+     "embed_ms": 263.45,
+     "retrieval_ms": 9.46,
+     "rerank_ms": 345.47,
+     "postprocess_ms": 28.01,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#106",
+      "meningitis IDSA.pdf#107",
+      "meningitis IDSA.pdf#75"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99964581,
+     "total_ms": 652.5,
+     "embed_ms": 259.86,
+     "retrieval_ms": 10.14,
+     "rerank_ms": 342.62,
+     "postprocess_ms": 36.82,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#28",
+      "meningitis IDSA.pdf#54",
+      "meningitis IDSA.pdf#109"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.83278133,
+     "total_ms": 658.32,
+     "embed_ms": 260.02,
+     "retrieval_ms": 14.49,
+     "rerank_ms": 338.83,
+     "postprocess_ms": 41.87,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#110",
+      "meningitis IDSA.pdf#109",
+      "meningitis IDSA.pdf#97"
+     ],
+     "aic": false
+    },
+    {
+     "id": "PE-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99976586,
+     "total_ms": 573.66,
+     "embed_ms": 260.57,
+     "retrieval_ms": 14.71,
+     "rerank_ms": 256.64,
+     "postprocess_ms": 37.91,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#226",
+      "pulmonary embolism ESC 2019.pdf#675",
+      "pulmonary embolism ESC 2019.pdf#443"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99962444,
+     "total_ms": 622.32,
+     "embed_ms": 260.43,
+     "retrieval_ms": 11.86,
+     "rerank_ms": 297.91,
+     "postprocess_ms": 49.4,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#246",
+      "pulmonary embolism ESC 2019.pdf#518",
+      "pulmonary embolism ESC 2019.pdf#545"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9875203,
+     "total_ms": 653.09,
+     "embed_ms": 261.3,
+     "retrieval_ms": 10.53,
+     "rerank_ms": 336.66,
+     "postprocess_ms": 41.76,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#228",
+      "pulmonary embolism ESC 2019.pdf#552",
+      "pulmonary embolism ESC 2019.pdf#247"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99885755,
+     "total_ms": 620.97,
+     "embed_ms": 257.85,
+     "retrieval_ms": 15.58,
+     "rerank_ms": 291.34,
+     "postprocess_ms": 52.64,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#433",
+      "pulmonary embolism ESC 2019.pdf#596",
+      "pulmonary embolism ESC 2019.pdf#428"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.87180265,
+     "total_ms": 577.81,
+     "embed_ms": 278.68,
+     "retrieval_ms": 5.33,
+     "rerank_ms": 258.92,
+     "postprocess_ms": 33.05,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#364",
+      "pulmonary embolism ESC 2019.pdf#373",
+      "pulmonary embolism ESC 2019.pdf#352"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98963184,
+     "total_ms": 638.71,
+     "embed_ms": 255.72,
+     "retrieval_ms": 15.04,
+     "rerank_ms": 315.02,
+     "postprocess_ms": 50.31,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#521",
+      "pulmonary embolism ESC 2019.pdf#550",
+      "pulmonary embolism ESC 2019.pdf#506"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.96697645,
+     "total_ms": 623.68,
+     "embed_ms": 231.77,
+     "retrieval_ms": 10.69,
+     "rerank_ms": 288.66,
+     "postprocess_ms": 89.89,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#382",
+      "pulmonary embolism ESC 2019.pdf#362",
+      "pulmonary embolism ESC 2019.pdf#359"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99813243,
+     "total_ms": 441.03,
+     "embed_ms": 251.72,
+     "retrieval_ms": 12.21,
+     "rerank_ms": 135.53,
+     "postprocess_ms": 39.03,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#243",
+      "pulmonary embolism ESC 2019.pdf#527",
+      "pulmonary embolism ESC 2019.pdf#244"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99823853,
+     "total_ms": 575.84,
+     "embed_ms": 276.97,
+     "retrieval_ms": 4.9,
+     "rerank_ms": 249.83,
+     "postprocess_ms": 42.33,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#526",
+      "pulmonary embolism ESC 2019.pdf#519",
+      "pulmonary embolism ESC 2019.pdf#242"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-14",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99401967,
+     "total_ms": 602.84,
+     "embed_ms": 252.7,
+     "retrieval_ms": 21.89,
+     "rerank_ms": 249.42,
+     "postprocess_ms": 75.26,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#364",
+      "pulmonary embolism ESC 2019.pdf#352",
+      "pulmonary embolism ESC 2019.pdf#374"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99586603,
+     "total_ms": 673.72,
+     "embed_ms": 289.28,
+     "retrieval_ms": 2.9,
+     "rerank_ms": 334.93,
+     "postprocess_ms": 44.73,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#154",
+      "VAP. IDSA.pdf#266",
+      "VAP. IDSA.pdf#261"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99841457,
+     "total_ms": 623.56,
+     "embed_ms": 277.21,
+     "retrieval_ms": 3.81,
+     "rerank_ms": 305.87,
+     "postprocess_ms": 34.53,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#266",
+      "VAP. IDSA.pdf#283",
+      "VAP. IDSA.pdf#296"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99115264,
+     "total_ms": 661.2,
+     "embed_ms": 287.41,
+     "retrieval_ms": 3.82,
+     "rerank_ms": 322.99,
+     "postprocess_ms": 45.27,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#380",
+      "VAP. IDSA.pdf#382",
+      "VAP. IDSA.pdf#374"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.8677098,
+     "total_ms": 656.52,
+     "embed_ms": 259.85,
+     "retrieval_ms": 6.39,
+     "rerank_ms": 335.51,
+     "postprocess_ms": 51.73,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#61",
+      "VAP. IDSA.pdf#154",
+      "VAP. IDSA.pdf#171"
+     ],
+     "aic": false
+    },
+    {
+     "id": "VAP-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99974084,
+     "total_ms": 664.85,
+     "embed_ms": 275.46,
+     "retrieval_ms": 3.73,
+     "rerank_ms": 339.67,
+     "postprocess_ms": 44.14,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#129",
+      "VAP. IDSA.pdf#287",
+      "VAP. IDSA.pdf#130"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99957446,
+     "total_ms": 644.57,
+     "embed_ms": 288.58,
+     "retrieval_ms": 3.17,
+     "rerank_ms": 317.95,
+     "postprocess_ms": 33.05,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#130",
+      "VAP. IDSA.pdf#372",
+      "VAP. IDSA.pdf#287"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9993333,
+     "total_ms": 660.98,
+     "embed_ms": 258.94,
+     "retrieval_ms": 5.88,
+     "rerank_ms": 337.15,
+     "postprocess_ms": 56.65,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#223",
+      "VAP. IDSA.pdf#141",
+      "VAP. IDSA.pdf#367"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99335889,
+     "total_ms": 637.03,
+     "embed_ms": 255.44,
+     "retrieval_ms": 5.67,
+     "rerank_ms": 313.53,
+     "postprocess_ms": 59.94,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#172",
+      "VAP. IDSA.pdf#305",
+      "VAP. IDSA.pdf#165"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99701897,
+     "total_ms": 667.72,
+     "embed_ms": 282.81,
+     "retrieval_ms": 7.1,
+     "rerank_ms": 330.81,
+     "postprocess_ms": 45.01,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#153",
+      "VAP. IDSA.pdf#256",
+      "VAP. IDSA.pdf#154"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99922971,
+     "total_ms": 491.91,
+     "embed_ms": 234.07,
+     "retrieval_ms": 11.13,
+     "rerank_ms": 167.61,
+     "postprocess_ms": 76.91,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#772",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1070",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1000"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99978346,
+     "total_ms": 571.66,
+     "embed_ms": 262.11,
+     "retrieval_ms": 20.86,
+     "rerank_ms": 205.19,
+     "postprocess_ms": 80.66,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#828",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1230",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1234"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99991715,
+     "total_ms": 649.54,
+     "embed_ms": 242.1,
+     "retrieval_ms": 22.16,
+     "rerank_ms": 288.61,
+     "postprocess_ms": 94.04,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#833",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1291",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1292"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99988226,
+     "total_ms": 648.05,
+     "embed_ms": 239.48,
+     "retrieval_ms": 19.85,
+     "rerank_ms": 302.67,
+     "postprocess_ms": 82.67,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#841",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1321",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#843"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99949073,
+     "total_ms": 556.06,
+     "embed_ms": 264.18,
+     "retrieval_ms": 17.2,
+     "rerank_ms": 192.47,
+     "postprocess_ms": 79.71,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#876",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#881",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#882"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99935631,
+     "total_ms": 650.65,
+     "embed_ms": 257.92,
+     "retrieval_ms": 14.68,
+     "rerank_ms": 290.99,
+     "postprocess_ms": 84.22,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#914",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1564",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1567"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99992574,
+     "total_ms": 624.01,
+     "embed_ms": 258.38,
+     "retrieval_ms": 16.0,
+     "rerank_ms": 286.97,
+     "postprocess_ms": 59.8,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#925",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1580",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#921"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-14",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99877443,
+     "total_ms": 586.02,
+     "embed_ms": 289.82,
+     "retrieval_ms": 4.71,
+     "rerank_ms": 254.63,
+     "postprocess_ms": 35.12,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#926",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1620",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1628"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-15",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99975463,
+     "total_ms": 557.71,
+     "embed_ms": 254.98,
+     "retrieval_ms": 19.89,
+     "rerank_ms": 218.64,
+     "postprocess_ms": 61.58,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#928",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#384",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1617"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-16",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99928197,
+     "total_ms": 561.88,
+     "embed_ms": 271.48,
+     "retrieval_ms": 3.21,
+     "rerank_ms": 252.14,
+     "postprocess_ms": 33.04,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#946",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1666",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#941"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-17",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99990901,
+     "total_ms": 566.14,
+     "embed_ms": 242.79,
+     "retrieval_ms": 18.25,
+     "rerank_ms": 253.78,
+     "postprocess_ms": 49.09,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#978",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#984",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#999"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-18",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99871067,
+     "total_ms": 597.16,
+     "embed_ms": 255.54,
+     "retrieval_ms": 12.22,
+     "rerank_ms": 250.58,
+     "postprocess_ms": 76.45,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1809",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#989",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1815"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-19",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99224446,
+     "total_ms": 594.46,
+     "embed_ms": 273.18,
+     "retrieval_ms": 12.9,
+     "rerank_ms": 256.99,
+     "postprocess_ms": 48.33,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#783",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#779",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1072"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-21",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99608518,
+     "total_ms": 654.71,
+     "embed_ms": 260.64,
+     "retrieval_ms": 13.33,
+     "rerank_ms": 290.89,
+     "postprocess_ms": 87.5,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1043",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1041",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#785"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-24",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98840264,
+     "total_ms": 583.16,
+     "embed_ms": 258.11,
+     "retrieval_ms": 10.57,
+     "rerank_ms": 250.8,
+     "postprocess_ms": 61.14,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#783",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1038",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#800"
+     ],
+     "aic": false
+    },
+    {
+     "id": "AKI-25",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.7890712,
+     "total_ms": 581.2,
+     "embed_ms": 256.85,
+     "retrieval_ms": 8.98,
+     "rerank_ms": 246.66,
+     "postprocess_ms": 66.32,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#779",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#783",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#800"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-26",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9606575,
+     "total_ms": 577.02,
+     "embed_ms": 282.28,
+     "retrieval_ms": 3.44,
+     "rerank_ms": 251.22,
+     "postprocess_ms": 38.17,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#790",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#787",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1054"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-27",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98403235,
+     "total_ms": 555.92,
+     "embed_ms": 279.35,
+     "retrieval_ms": 2.91,
+     "rerank_ms": 239.36,
+     "postprocess_ms": 32.4,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1058",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#791",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1054"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99501773,
+     "total_ms": 565.07,
+     "embed_ms": 222.85,
+     "retrieval_ms": 16.83,
+     "rerank_ms": 284.46,
+     "postprocess_ms": 38.15,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#175",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#282",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#178"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9962199,
+     "total_ms": 586.57,
+     "embed_ms": 236.05,
+     "retrieval_ms": 10.3,
+     "rerank_ms": 288.57,
+     "postprocess_ms": 48.91,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#282",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#173",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#178"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99608518,
+     "total_ms": 637.43,
+     "embed_ms": 263.91,
+     "retrieval_ms": 14.25,
+     "rerank_ms": 290.66,
+     "postprocess_ms": 65.64,
+     "n_reranked": 5,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#367",
+      "ARDS.pdf#66",
+      "ARDS.pdf#52"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-04",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.95846003,
+     "total_ms": 596.86,
+     "embed_ms": 275.57,
+     "retrieval_ms": 11.71,
+     "rerank_ms": 241.7,
+     "postprocess_ms": 64.38,
+     "n_reranked": 5,
+     "final_ids": [
+      "ARDS.pdf#72",
+      "ARDS.pdf#101",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#364"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9078038,
+     "total_ms": 505.78,
+     "embed_ms": 274.16,
+     "retrieval_ms": 13.05,
+     "rerank_ms": 171.2,
+     "postprocess_ms": 44.0,
+     "n_reranked": 5,
+     "final_ids": [
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#110",
+      "meningitis IDSA.pdf#53"
+     ],
+     "aic": false
+    },
+    {
+     "id": "SPAN-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.95806948,
+     "total_ms": 642.37,
+     "embed_ms": 271.38,
+     "retrieval_ms": 12.28,
+     "rerank_ms": 294.07,
+     "postprocess_ms": 61.2,
+     "n_reranked": 5,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#227",
+      "pulmonary embolism ESC 2019.pdf#419",
+      "pulmonary embolism ESC 2019.pdf#226"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.96615596,
+     "total_ms": 642.36,
+     "embed_ms": 237.42,
+     "retrieval_ms": 6.57,
+     "rerank_ms": 329.09,
+     "postprocess_ms": 66.99,
+     "n_reranked": 5,
+     "final_ids": [
+      "VAP. IDSA.pdf#172",
+      "VAP. IDSA.pdf#155",
+      "VAP. IDSA.pdf#305"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.93463421,
+     "total_ms": 585.54,
+     "embed_ms": 264.28,
+     "retrieval_ms": 13.38,
+     "rerank_ms": 208.99,
+     "postprocess_ms": 96.0,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#836",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1796",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1328"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98163036,
+     "total_ms": 542.42,
+     "embed_ms": 262.79,
+     "retrieval_ms": 12.63,
+     "rerank_ms": 204.92,
+     "postprocess_ms": 59.52,
+     "n_reranked": 5,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#790",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1036",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#787"
+     ],
+     "aic": true
+    },
+    {
+     "id": "OOC-01",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.00287835,
+     "total_ms": 521.16,
+     "embed_ms": 254.13,
+     "retrieval_ms": 13.53,
+     "rerank_ms": 250.84,
+     "postprocess_ms": 0.01,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-02",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 7.662e-05,
+     "total_ms": 440.89,
+     "embed_ms": 310.53,
+     "retrieval_ms": 3.62,
+     "rerank_ms": 125.13,
+     "postprocess_ms": 0.01,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-05",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 7.905e-05,
+     "total_ms": 553.98,
+     "embed_ms": 288.94,
+     "retrieval_ms": 2.6,
+     "rerank_ms": 260.87,
+     "postprocess_ms": 0.0,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-06",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.01048909,
+     "total_ms": 619.67,
+     "embed_ms": 289.2,
+     "retrieval_ms": 3.48,
+     "rerank_ms": 325.49,
+     "postprocess_ms": 0.01,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-08",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.00010805,
+     "total_ms": 558.27,
+     "embed_ms": 258.81,
+     "retrieval_ms": 6.93,
+     "rerank_ms": 290.09,
+     "postprocess_ms": 0.01,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-09",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.00077029,
+     "total_ms": 625.63,
+     "embed_ms": 284.23,
+     "retrieval_ms": 3.4,
+     "rerank_ms": 336.0,
+     "postprocess_ms": 0.0,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-10",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.0487671,
+     "total_ms": 541.51,
+     "embed_ms": 289.58,
+     "retrieval_ms": 2.58,
+     "rerank_ms": 247.81,
+     "postprocess_ms": 0.01,
+     "n_reranked": 5,
+     "final_ids": [],
+     "aic": false
+    }
+   ]
+  },
+  {
+   "name": "Qwen3 + bge weighted RRF w=0.6 k=20 K=20 + gate",
+   "mode": "weighted_rrf_k20",
+   "gate_threshold": 0.15,
+   "n_queries": 80,
+   "ooc_false_top5": 0,
+   "answerable_false_reject": 0,
+   "answerable_false_reject_rate": 0.0,
+   "latency_total_ms": {
+    "mean": 1291.65,
+    "p50": 1274.27,
+    "p95": 1451.56,
+    "min": 1013.51,
+    "max": 1486.96
+   },
+   "latency_embed_ms": {
+    "mean": 276.1,
+    "p50": 268.88,
+    "p95": 316.66,
+    "min": 244.56,
+    "max": 346.34
+   },
+   "latency_retrieval_ms": {
+    "mean": 11.24,
+    "p50": 11.76,
+    "p95": 20.56,
+    "min": 2.2,
+    "max": 29.03
+   },
+   "latency_rerank_ms": {
+    "mean": 995.42,
+    "p50": 981.43,
+    "p95": 1157.13,
+    "min": 718.0,
+    "max": 1200.74
+   },
+   "latency_postprocess_ms": {
+    "mean": 6.0,
+    "p50": 6.27,
+    "p95": 8.23,
+    "min": 0.0,
+    "max": 10.42
+   },
+   "peak_vram_mb": 2218.09,
+   "rows": [
+    {
+     "id": "SSC-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99956944,
+     "total_ms": 1273.25,
+     "embed_ms": 248.84,
+     "retrieval_ms": 13.55,
+     "rerank_ms": 1001.25,
+     "postprocess_ms": 6.26,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#167",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#204",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#171"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99976949,
+     "total_ms": 1446.71,
+     "embed_ms": 267.12,
+     "retrieval_ms": 12.83,
+     "rerank_ms": 1156.6,
+     "postprocess_ms": 7.47,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#308",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#312",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#311"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-04",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99982047,
+     "total_ms": 1304.69,
+     "embed_ms": 279.12,
+     "retrieval_ms": 11.87,
+     "rerank_ms": 1002.13,
+     "postprocess_ms": 7.79,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#282",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1235",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#283"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9997347,
+     "total_ms": 1274.89,
+     "embed_ms": 346.34,
+     "retrieval_ms": 12.3,
+     "rerank_ms": 907.77,
+     "postprocess_ms": 5.55,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#367",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#366",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#371"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99992278,
+     "total_ms": 1157.16,
+     "embed_ms": 268.64,
+     "retrieval_ms": 12.07,
+     "rerank_ms": 867.15,
+     "postprocess_ms": 5.44,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#426",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#425",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#424"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-09",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99980589,
+     "total_ms": 1187.18,
+     "embed_ms": 265.82,
+     "retrieval_ms": 13.03,
+     "rerank_ms": 897.59,
+     "postprocess_ms": 7.42,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#419",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#420",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1259"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99583374,
+     "total_ms": 1264.36,
+     "embed_ms": 265.19,
+     "retrieval_ms": 13.55,
+     "rerank_ms": 977.4,
+     "postprocess_ms": 4.72,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#222",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#225",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#409"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99950058,
+     "total_ms": 1381.83,
+     "embed_ms": 306.07,
+     "retrieval_ms": 14.63,
+     "rerank_ms": 1049.24,
+     "postprocess_ms": 8.06,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#268",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#225",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#212"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99978176,
+     "total_ms": 1444.27,
+     "embed_ms": 277.04,
+     "retrieval_ms": 18.9,
+     "rerank_ms": 1137.93,
+     "postprocess_ms": 7.22,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#217",
+      "VAP. IDSA.pdf#150",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#269"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99975271,
+     "total_ms": 1214.51,
+     "embed_ms": 268.34,
+     "retrieval_ms": 12.18,
+     "rerank_ms": 923.26,
+     "postprocess_ms": 6.89,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#300",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#303",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#291"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-15",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99411184,
+     "total_ms": 1426.93,
+     "embed_ms": 278.75,
+     "retrieval_ms": 7.1,
+     "rerank_ms": 1131.5,
+     "postprocess_ms": 6.46,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#311",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#318",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#312"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SSC-17",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.24202643,
+     "total_ms": 1377.01,
+     "embed_ms": 290.41,
+     "retrieval_ms": 4.71,
+     "rerank_ms": 1071.92,
+     "postprocess_ms": 7.46,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#180",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#179",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#182"
+     ],
+     "aic": false
+    },
+    {
+     "id": "ARDS-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99706505,
+     "total_ms": 1309.72,
+     "embed_ms": 267.22,
+     "retrieval_ms": 13.29,
+     "rerank_ms": 1018.0,
+     "postprocess_ms": 7.71,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#66",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#362",
+      "ARDS.pdf#52"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99911003,
+     "total_ms": 1238.05,
+     "embed_ms": 260.86,
+     "retrieval_ms": 12.84,
+     "rerank_ms": 956.87,
+     "postprocess_ms": 4.63,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#69",
+      "ARDS.pdf#86",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#365"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-04",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9998428,
+     "total_ms": 1183.68,
+     "embed_ms": 255.43,
+     "retrieval_ms": 15.32,
+     "rerank_ms": 905.19,
+     "postprocess_ms": 5.33,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#72",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#363",
+      "ARDS.pdf#71"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.92064711,
+     "total_ms": 1175.85,
+     "embed_ms": 261.62,
+     "retrieval_ms": 9.04,
+     "rerank_ms": 897.97,
+     "postprocess_ms": 4.37,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#55",
+      "ARDS.pdf#104",
+      "ARDS.pdf#75"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99083897,
+     "total_ms": 1269.99,
+     "embed_ms": 261.7,
+     "retrieval_ms": 15.81,
+     "rerank_ms": 982.58,
+     "postprocess_ms": 6.16,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#77",
+      "ARDS.pdf#105",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#374"
+     ],
+     "aic": true
+    },
+    {
+     "id": "ARDS-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99937854,
+     "total_ms": 1353.69,
+     "embed_ms": 261.22,
+     "retrieval_ms": 12.04,
+     "rerank_ms": 1072.96,
+     "postprocess_ms": 4.76,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#108",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#374",
+      "ARDS.pdf#77"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99320247,
+     "total_ms": 1372.62,
+     "embed_ms": 278.24,
+     "retrieval_ms": 10.48,
+     "rerank_ms": 1075.7,
+     "postprocess_ms": 4.38,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#115",
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#98"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99486039,
+     "total_ms": 1451.19,
+     "embed_ms": 272.12,
+     "retrieval_ms": 10.55,
+     "rerank_ms": 1160.21,
+     "postprocess_ms": 4.78,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#115",
+      "meningitis IDSA.pdf#53"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.65434274,
+     "total_ms": 1377.66,
+     "embed_ms": 264.28,
+     "retrieval_ms": 11.65,
+     "rerank_ms": 1092.22,
+     "postprocess_ms": 6.41,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#110",
+      "meningitis IDSA.pdf#109",
+      "meningitis IDSA.pdf#28"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.94920054,
+     "total_ms": 1443.18,
+     "embed_ms": 258.43,
+     "retrieval_ms": 9.39,
+     "rerank_ms": 1166.89,
+     "postprocess_ms": 5.47,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#116",
+      "meningitis IDSA.pdf#99",
+      "meningitis IDSA.pdf#69"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.8568123,
+     "total_ms": 1364.13,
+     "embed_ms": 267.69,
+     "retrieval_ms": 9.5,
+     "rerank_ms": 1079.28,
+     "postprocess_ms": 4.03,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#116",
+      "meningitis IDSA.pdf#115",
+      "meningitis IDSA.pdf#93"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9794329,
+     "total_ms": 1446.8,
+     "embed_ms": 278.36,
+     "retrieval_ms": 8.29,
+     "rerank_ms": 1152.57,
+     "postprocess_ms": 4.49,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#120",
+      "meningitis IDSA.pdf#50",
+      "meningitis IDSA.pdf#121"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-09",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99010194,
+     "total_ms": 1442.96,
+     "embed_ms": 267.54,
+     "retrieval_ms": 10.78,
+     "rerank_ms": 1156.97,
+     "postprocess_ms": 4.18,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#106",
+      "meningitis IDSA.pdf#107",
+      "meningitis IDSA.pdf#115"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99964581,
+     "total_ms": 1403.48,
+     "embed_ms": 263.86,
+     "retrieval_ms": 12.05,
+     "rerank_ms": 1118.9,
+     "postprocess_ms": 5.64,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#28",
+      "meningitis IDSA.pdf#54",
+      "meningitis IDSA.pdf#109"
+     ],
+     "aic": true
+    },
+    {
+     "id": "MEN-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.83278133,
+     "total_ms": 1409.89,
+     "embed_ms": 270.88,
+     "retrieval_ms": 16.97,
+     "rerank_ms": 1112.59,
+     "postprocess_ms": 6.62,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#110",
+      "meningitis IDSA.pdf#109",
+      "meningitis IDSA.pdf#28"
+     ],
+     "aic": false
+    },
+    {
+     "id": "PE-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99976586,
+     "total_ms": 1250.38,
+     "embed_ms": 271.52,
+     "retrieval_ms": 14.15,
+     "rerank_ms": 953.94,
+     "postprocess_ms": 7.38,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#226",
+      "pulmonary embolism ESC 2019.pdf#675",
+      "pulmonary embolism ESC 2019.pdf#443"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99962444,
+     "total_ms": 1251.28,
+     "embed_ms": 275.06,
+     "retrieval_ms": 11.35,
+     "rerank_ms": 956.53,
+     "postprocess_ms": 5.64,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#246",
+      "pulmonary embolism ESC 2019.pdf#227",
+      "pulmonary embolism ESC 2019.pdf#665"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98747207,
+     "total_ms": 1190.54,
+     "embed_ms": 269.12,
+     "retrieval_ms": 9.19,
+     "rerank_ms": 903.97,
+     "postprocess_ms": 6.0,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#228",
+      "pulmonary embolism ESC 2019.pdf#247",
+      "pulmonary embolism ESC 2019.pdf#558"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.998862,
+     "total_ms": 1235.33,
+     "embed_ms": 270.42,
+     "retrieval_ms": 17.47,
+     "rerank_ms": 938.04,
+     "postprocess_ms": 6.23,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#433",
+      "pulmonary embolism ESC 2019.pdf#596",
+      "pulmonary embolism ESC 2019.pdf#428"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9644556,
+     "total_ms": 1238.33,
+     "embed_ms": 292.38,
+     "retrieval_ms": 5.83,
+     "rerank_ms": 930.05,
+     "postprocess_ms": 8.23,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#364",
+      "pulmonary embolism ESC 2019.pdf#373",
+      "pulmonary embolism ESC 2019.pdf#352"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98963184,
+     "total_ms": 1339.98,
+     "embed_ms": 281.61,
+     "retrieval_ms": 12.72,
+     "rerank_ms": 1035.33,
+     "postprocess_ms": 7.51,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#521",
+      "pulmonary embolism ESC 2019.pdf#506",
+      "pulmonary embolism ESC 2019.pdf#507"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99767684,
+     "total_ms": 1275.37,
+     "embed_ms": 260.08,
+     "retrieval_ms": 12.83,
+     "rerank_ms": 988.69,
+     "postprocess_ms": 10.42,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#382",
+      "pulmonary embolism ESC 2019.pdf#361",
+      "pulmonary embolism ESC 2019.pdf#359"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99813243,
+     "total_ms": 1047.91,
+     "embed_ms": 265.55,
+     "retrieval_ms": 14.68,
+     "rerank_ms": 758.23,
+     "postprocess_ms": 6.08,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#243",
+      "pulmonary embolism ESC 2019.pdf#527",
+      "pulmonary embolism ESC 2019.pdf#244"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99823853,
+     "total_ms": 1272.53,
+     "embed_ms": 293.41,
+     "retrieval_ms": 4.58,
+     "rerank_ms": 965.11,
+     "postprocess_ms": 7.36,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#526",
+      "pulmonary embolism ESC 2019.pdf#242",
+      "pulmonary embolism ESC 2019.pdf#244"
+     ],
+     "aic": true
+    },
+    {
+     "id": "PE-14",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99401967,
+     "total_ms": 1240.62,
+     "embed_ms": 244.56,
+     "retrieval_ms": 22.65,
+     "rerank_ms": 962.64,
+     "postprocess_ms": 7.54,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#364",
+      "pulmonary embolism ESC 2019.pdf#374",
+      "pulmonary embolism ESC 2019.pdf#352"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99586603,
+     "total_ms": 1377.48,
+     "embed_ms": 312.06,
+     "retrieval_ms": 3.13,
+     "rerank_ms": 1053.9,
+     "postprocess_ms": 6.21,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#154",
+      "VAP. IDSA.pdf#261",
+      "VAP. IDSA.pdf#265"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99841457,
+     "total_ms": 1339.27,
+     "embed_ms": 295.34,
+     "retrieval_ms": 2.78,
+     "rerank_ms": 1032.26,
+     "postprocess_ms": 6.5,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#266",
+      "VAP. IDSA.pdf#283",
+      "VAP. IDSA.pdf#307"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99115264,
+     "total_ms": 1408.71,
+     "embed_ms": 293.78,
+     "retrieval_ms": 5.71,
+     "rerank_ms": 1101.63,
+     "postprocess_ms": 5.83,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#374",
+      "VAP. IDSA.pdf#380",
+      "VAP. IDSA.pdf#382"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.86726076,
+     "total_ms": 1345.62,
+     "embed_ms": 245.19,
+     "retrieval_ms": 8.92,
+     "rerank_ms": 1081.16,
+     "postprocess_ms": 7.97,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#307",
+      "meningitis IDSA.pdf#61",
+      "VAP. IDSA.pdf#154"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99974084,
+     "total_ms": 1483.84,
+     "embed_ms": 329.73,
+     "retrieval_ms": 3.43,
+     "rerank_ms": 1141.62,
+     "postprocess_ms": 6.91,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#129",
+      "VAP. IDSA.pdf#287",
+      "VAP. IDSA.pdf#130"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99957446,
+     "total_ms": 1458.54,
+     "embed_ms": 302.78,
+     "retrieval_ms": 3.42,
+     "rerank_ms": 1142.33,
+     "postprocess_ms": 7.84,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#130",
+      "VAP. IDSA.pdf#287",
+      "VAP. IDSA.pdf#372"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-08",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9993333,
+     "total_ms": 1367.26,
+     "embed_ms": 254.48,
+     "retrieval_ms": 5.99,
+     "rerank_ms": 1096.04,
+     "postprocess_ms": 8.12,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#223",
+      "VAP. IDSA.pdf#140",
+      "VAP. IDSA.pdf#141"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99764034,
+     "total_ms": 1273.65,
+     "embed_ms": 260.99,
+     "retrieval_ms": 5.26,
+     "rerank_ms": 998.21,
+     "postprocess_ms": 6.99,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#172",
+      "VAP. IDSA.pdf#165",
+      "VAP. IDSA.pdf#325"
+     ],
+     "aic": true
+    },
+    {
+     "id": "VAP-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99703055,
+     "total_ms": 1486.96,
+     "embed_ms": 299.09,
+     "retrieval_ms": 5.62,
+     "rerank_ms": 1172.84,
+     "postprocess_ms": 7.35,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#256",
+      "VAP. IDSA.pdf#153",
+      "VAP. IDSA.pdf#154"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99922971,
+     "total_ms": 1265.62,
+     "embed_ms": 289.51,
+     "retrieval_ms": 13.14,
+     "rerank_ms": 952.83,
+     "postprocess_ms": 7.59,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#772",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1070",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1000"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99978346,
+     "total_ms": 1217.5,
+     "embed_ms": 262.85,
+     "retrieval_ms": 23.47,
+     "rerank_ms": 920.03,
+     "postprocess_ms": 7.56,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#828",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1234",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#829"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-05",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9999178,
+     "total_ms": 1163.94,
+     "embed_ms": 262.78,
+     "retrieval_ms": 25.97,
+     "rerank_ms": 866.35,
+     "postprocess_ms": 5.77,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#833",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1291",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1292"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99988226,
+     "total_ms": 1255.55,
+     "embed_ms": 272.87,
+     "retrieval_ms": 29.03,
+     "rerank_ms": 942.57,
+     "postprocess_ms": 8.35,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#841",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#843",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1314"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99949272,
+     "total_ms": 1354.13,
+     "embed_ms": 265.13,
+     "retrieval_ms": 18.6,
+     "rerank_ms": 1060.28,
+     "postprocess_ms": 7.39,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#876",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#881",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#882"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-12",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99935631,
+     "total_ms": 1277.24,
+     "embed_ms": 261.5,
+     "retrieval_ms": 16.6,
+     "rerank_ms": 988.7,
+     "postprocess_ms": 7.24,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#914",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1567",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1564"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99992574,
+     "total_ms": 1325.97,
+     "embed_ms": 256.82,
+     "retrieval_ms": 18.63,
+     "rerank_ms": 1041.92,
+     "postprocess_ms": 5.78,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#925",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#921",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1580"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-14",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99877443,
+     "total_ms": 1234.4,
+     "embed_ms": 283.11,
+     "retrieval_ms": 5.05,
+     "rerank_ms": 937.9,
+     "postprocess_ms": 6.24,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#926",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#972",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1620"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-15",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99975463,
+     "total_ms": 1232.49,
+     "embed_ms": 282.38,
+     "retrieval_ms": 20.45,
+     "rerank_ms": 917.6,
+     "postprocess_ms": 7.96,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#928",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#384",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#930"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-16",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99928197,
+     "total_ms": 1305.13,
+     "embed_ms": 323.33,
+     "retrieval_ms": 2.51,
+     "rerank_ms": 970.62,
+     "postprocess_ms": 6.02,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#946",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#945",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1666"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-17",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99990901,
+     "total_ms": 1227.04,
+     "embed_ms": 261.19,
+     "retrieval_ms": 16.65,
+     "rerank_ms": 940.58,
+     "postprocess_ms": 5.81,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#978",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#999",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#984"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-18",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99871067,
+     "total_ms": 1303.5,
+     "embed_ms": 298.35,
+     "retrieval_ms": 14.34,
+     "rerank_ms": 980.28,
+     "postprocess_ms": 8.05,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#989",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1809",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1815"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-19",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99224446,
+     "total_ms": 1228.04,
+     "embed_ms": 278.88,
+     "retrieval_ms": 11.61,
+     "rerank_ms": 926.54,
+     "postprocess_ms": 8.63,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#783",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1072",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#801"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-21",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99608518,
+     "total_ms": 1363.44,
+     "embed_ms": 263.31,
+     "retrieval_ms": 12.58,
+     "rerank_ms": 1078.95,
+     "postprocess_ms": 5.22,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1043",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#780",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#786"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-24",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99206201,
+     "total_ms": 1205.15,
+     "embed_ms": 264.44,
+     "retrieval_ms": 10.36,
+     "rerank_ms": 921.55,
+     "postprocess_ms": 5.83,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1036",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#801",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1039"
+     ],
+     "aic": false
+    },
+    {
+     "id": "AKI-25",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.82275948,
+     "total_ms": 1146.73,
+     "embed_ms": 267.75,
+     "retrieval_ms": 13.6,
+     "rerank_ms": 855.31,
+     "postprocess_ms": 6.9,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#800",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#801",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1036"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-26",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9606575,
+     "total_ms": 1229.54,
+     "embed_ms": 287.74,
+     "retrieval_ms": 3.01,
+     "rerank_ms": 929.09,
+     "postprocess_ms": 7.72,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#790",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#787",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1050"
+     ],
+     "aic": true
+    },
+    {
+     "id": "AKI-27",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98403235,
+     "total_ms": 1147.4,
+     "embed_ms": 304.27,
+     "retrieval_ms": 2.32,
+     "rerank_ms": 832.29,
+     "postprocess_ms": 6.09,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#791",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1058",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#792"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-01",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99501773,
+     "total_ms": 1236.43,
+     "embed_ms": 249.63,
+     "retrieval_ms": 17.96,
+     "rerank_ms": 957.56,
+     "postprocess_ms": 8.15,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#175",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#282",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#283"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-02",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.9962199,
+     "total_ms": 1323.17,
+     "embed_ms": 272.99,
+     "retrieval_ms": 10.69,
+     "rerank_ms": 1027.53,
+     "postprocess_ms": 8.76,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#282",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#283",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#173"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-03",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.99608518,
+     "total_ms": 1312.45,
+     "embed_ms": 263.97,
+     "retrieval_ms": 13.13,
+     "rerank_ms": 1025.44,
+     "postprocess_ms": 6.39,
+     "n_reranked": 20,
+     "final_ids": [
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#367",
+      "ARDS.pdf#66",
+      "ARDS.pdf#52"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-04",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.95846003,
+     "total_ms": 1216.52,
+     "embed_ms": 276.08,
+     "retrieval_ms": 11.15,
+     "rerank_ms": 920.37,
+     "postprocess_ms": 4.74,
+     "n_reranked": 20,
+     "final_ids": [
+      "ARDS.pdf#72",
+      "ARDS.pdf#101",
+      "Surviving-Sepsis-Campaign_international-guidelines-for-management-of-sepsis-and-septic-shock-2026_Intensive-Care-Med.pdf#363"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-06",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.93045826,
+     "total_ms": 1486.73,
+     "embed_ms": 261.05,
+     "retrieval_ms": 14.9,
+     "rerank_ms": 1200.74,
+     "postprocess_ms": 5.71,
+     "n_reranked": 20,
+     "final_ids": [
+      "meningitis IDSA.pdf#56",
+      "meningitis IDSA.pdf#53",
+      "meningitis IDSA.pdf#54"
+     ],
+     "aic": false
+    },
+    {
+     "id": "SPAN-07",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98646785,
+     "total_ms": 1236.31,
+     "embed_ms": 261.35,
+     "retrieval_ms": 11.19,
+     "rerank_ms": 953.18,
+     "postprocess_ms": 6.8,
+     "n_reranked": 20,
+     "final_ids": [
+      "pulmonary embolism ESC 2019.pdf#227",
+      "pulmonary embolism ESC 2019.pdf#545",
+      "pulmonary embolism ESC 2019.pdf#246"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-10",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.96621977,
+     "total_ms": 1409.19,
+     "embed_ms": 266.91,
+     "retrieval_ms": 9.38,
+     "rerank_ms": 1124.94,
+     "postprocess_ms": 5.53,
+     "n_reranked": 20,
+     "final_ids": [
+      "VAP. IDSA.pdf#172",
+      "VAP. IDSA.pdf#325",
+      "VAP. IDSA.pdf#155"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-11",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.96967074,
+     "total_ms": 1113.5,
+     "embed_ms": 254.72,
+     "retrieval_ms": 13.47,
+     "rerank_ms": 834.56,
+     "postprocess_ms": 7.76,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#836",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1328",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1796"
+     ],
+     "aic": true
+    },
+    {
+     "id": "SPAN-13",
+     "answerable": true,
+     "accepted": true,
+     "gate_score": 0.98163036,
+     "total_ms": 1093.79,
+     "embed_ms": 267.32,
+     "retrieval_ms": 10.69,
+     "rerank_ms": 806.91,
+     "postprocess_ms": 6.28,
+     "n_reranked": 20,
+     "final_ids": [
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#790",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#787",
+      "KDIGO-2026-AKI-AKD-Guideline-Public-Review-Draft-March-2026.pdf#1036"
+     ],
+     "aic": true
+    },
+    {
+     "id": "OOC-01",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.00471837,
+     "total_ms": 1101.09,
+     "embed_ms": 262.62,
+     "retrieval_ms": 13.85,
+     "rerank_ms": 821.92,
+     "postprocess_ms": 0.01,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-02",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.00020663,
+     "total_ms": 1013.51,
+     "embed_ms": 290.01,
+     "retrieval_ms": 3.67,
+     "rerank_ms": 718.0,
+     "postprocess_ms": 0.01,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-05",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 9.17e-05,
+     "total_ms": 1235.23,
+     "embed_ms": 316.57,
+     "retrieval_ms": 2.62,
+     "rerank_ms": 914.32,
+     "postprocess_ms": 0.0,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-06",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.01048909,
+     "total_ms": 1342.33,
+     "embed_ms": 318.44,
+     "retrieval_ms": 3.16,
+     "rerank_ms": 1018.9,
+     "postprocess_ms": 0.01,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-08",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.01182339,
+     "total_ms": 1240.15,
+     "embed_ms": 271.8,
+     "retrieval_ms": 5.94,
+     "rerank_ms": 960.42,
+     "postprocess_ms": 0.01,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-09",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.00134062,
+     "total_ms": 1377.66,
+     "embed_ms": 291.0,
+     "retrieval_ms": 2.96,
+     "rerank_ms": 1081.9,
+     "postprocess_ms": 0.01,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    },
+    {
+     "id": "OOC-10",
+     "answerable": false,
+     "accepted": false,
+     "gate_score": 0.0487671,
+     "total_ms": 1231.9,
+     "embed_ms": 309.09,
+     "retrieval_ms": 2.2,
+     "rerank_ms": 918.5,
+     "postprocess_ms": 0.01,
+     "n_reranked": 20,
+     "final_ids": [],
+     "aic": false
+    }
+   ]
+  }
+ ],
+ "cached_margins": {
+  "bge_top5": {
+   "label": "bge max rerank top-5",
+   "threshold": 0.15,
+   "ooc_max": 0.0487671,
+   "ooc_max_id": "OOC-10",
+   "answerable_min": 0.24220563,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.19343853,
+   "threshold_minus_ooc_max": 0.1012329,
+   "answerable_min_minus_threshold": 0.09220563,
+   "threshold_position_in_gap": 0.5233,
+   "ooc_scores": [
+    {
+     "id": "OOC-10",
+     "score": 0.0487671
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.01048909
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.00287835
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.00077029
+    },
+    {
+     "id": "OOC-08",
+     "score": 0.00010805
+    },
+    {
+     "id": "OOC-05",
+     "score": 7.905e-05
+    },
+    {
+     "id": "OOC-02",
+     "score": 7.662e-05
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.24220563
+    },
+    {
+     "id": "MEN-03",
+     "score": 0.65434274
+    },
+    {
+     "id": "AKI-25",
+     "score": 0.7890712
+    },
+    {
+     "id": "MEN-13",
+     "score": 0.83278133
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.8568123
+    }
+   ]
+  },
+  "bge_top20": {
+   "label": "bge max rerank top-20",
+   "threshold": 0.15,
+   "ooc_max": 0.0487671,
+   "ooc_max_id": "OOC-10",
+   "answerable_min": 0.24220563,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.19343853,
+   "threshold_minus_ooc_max": 0.1012329,
+   "answerable_min_minus_threshold": 0.09220563,
+   "threshold_position_in_gap": 0.5233,
+   "ooc_scores": [
+    {
+     "id": "OOC-10",
+     "score": 0.0487671
+    },
+    {
+     "id": "OOC-08",
+     "score": 0.01177784
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.01048909
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.00471837
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.00134062
+    },
+    {
+     "id": "OOC-02",
+     "score": 0.00020663
+    },
+    {
+     "id": "OOC-05",
+     "score": 9.17e-05
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.24220563
+    },
+    {
+     "id": "MEN-03",
+     "score": 0.65434274
+    },
+    {
+     "id": "AKI-25",
+     "score": 0.82275948
+    },
+    {
+     "id": "MEN-13",
+     "score": 0.83278133
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.8568123
+    }
+   ]
+  },
+  "bge_top160": {
+   "label": "bge max rerank top-160",
+   "threshold": 0.15,
+   "ooc_max": 0.0487671,
+   "ooc_max_id": "OOC-10",
+   "answerable_min": 0.24220563,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.19343853,
+   "threshold_minus_ooc_max": 0.1012329,
+   "answerable_min_minus_threshold": 0.09220563,
+   "threshold_position_in_gap": 0.5233,
+   "ooc_scores": [
+    {
+     "id": "OOC-10",
+     "score": 0.0487671
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.02203226
+    },
+    {
+     "id": "OOC-08",
+     "score": 0.01177784
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.01048909
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.0047552
+    },
+    {
+     "id": "OOC-02",
+     "score": 0.00280093
+    },
+    {
+     "id": "OOC-05",
+     "score": 0.00019564
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.24220563
+    },
+    {
+     "id": "MEN-03",
+     "score": 0.65434274
+    },
+    {
+     "id": "AKI-25",
+     "score": 0.82275948
+    },
+    {
+     "id": "MEN-13",
+     "score": 0.83278133
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.8568123
+    }
+   ]
+  },
+  "cosine_floor": {
+   "label": "Qwen3 max cosine (variants x units)",
+   "threshold": 0.61,
+   "ooc_max": 0.5800634,
+   "ooc_max_id": "OOC-08",
+   "answerable_min": 0.62438512,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.04432172,
+   "threshold_minus_ooc_max": 0.0299366,
+   "answerable_min_minus_threshold": 0.01438512,
+   "threshold_position_in_gap": 0.6754,
+   "ooc_scores": [
+    {
+     "id": "OOC-08",
+     "score": 0.5800634
+    },
+    {
+     "id": "OOC-10",
+     "score": 0.54069996
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.5183056
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.50136983
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.45758724
+    },
+    {
+     "id": "OOC-05",
+     "score": 0.45597053
+    },
+    {
+     "id": "OOC-02",
+     "score": 0.40525657
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.62438512
+    },
+    {
+     "id": "ARDS-05",
+     "score": 0.67341214
+    },
+    {
+     "id": "MEN-05",
+     "score": 0.69424474
+    },
+    {
+     "id": "VAP-05",
+     "score": 0.70836633
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.71692038
+    }
+   ]
+  },
+  "cosine_primary_floor": {
+   "label": "Qwen3 max cosine (primary query x units)",
+   "threshold": 0.61,
+   "ooc_max": 0.5800634,
+   "ooc_max_id": "OOC-08",
+   "answerable_min": 0.62438512,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.04432172,
+   "threshold_minus_ooc_max": 0.0299366,
+   "answerable_min_minus_threshold": 0.01438512,
+   "threshold_position_in_gap": 0.6754,
+   "ooc_scores": [
+    {
+     "id": "OOC-08",
+     "score": 0.5800634
+    },
+    {
+     "id": "OOC-10",
+     "score": 0.54069996
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.50136983
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.47687167
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.45758724
+    },
+    {
+     "id": "OOC-05",
+     "score": 0.45597053
+    },
+    {
+     "id": "OOC-02",
+     "score": 0.40525657
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.62438512
+    },
+    {
+     "id": "ARDS-05",
+     "score": 0.67341214
+    },
+    {
+     "id": "MEN-05",
+     "score": 0.68480468
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.70451218
+    },
+    {
+     "id": "VAP-05",
+     "score": 0.70836633
+    }
+   ]
+  }
+ },
+ "live_margins": {
+  "bge_top5_live": {
+   "label": "live bge max rerank top-5",
+   "threshold": 0.15,
+   "ooc_max": 0.0487671,
+   "ooc_max_id": "OOC-10",
+   "answerable_min": 0.24202643,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.19325933,
+   "threshold_minus_ooc_max": 0.1012329,
+   "answerable_min_minus_threshold": 0.09202643,
+   "threshold_position_in_gap": 0.5238,
+   "ooc_scores": [
+    {
+     "id": "OOC-10",
+     "score": 0.0487671
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.01048909
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.00287835
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.00077029
+    },
+    {
+     "id": "OOC-08",
+     "score": 0.00010805
+    },
+    {
+     "id": "OOC-05",
+     "score": 7.905e-05
+    },
+    {
+     "id": "OOC-02",
+     "score": 7.662e-05
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.24202643
+    },
+    {
+     "id": "MEN-03",
+     "score": 0.65434274
+    },
+    {
+     "id": "AKI-25",
+     "score": 0.7890712
+    },
+    {
+     "id": "MEN-13",
+     "score": 0.83278133
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.8568123
+    }
+   ]
+  },
+  "bge_top20_live": {
+   "label": "live bge max rerank top-20",
+   "threshold": 0.15,
+   "ooc_max": 0.0487671,
+   "ooc_max_id": "OOC-10",
+   "answerable_min": 0.24202643,
+   "answerable_min_id": "SSC-17",
+   "gap": 0.19325933,
+   "threshold_minus_ooc_max": 0.1012329,
+   "answerable_min_minus_threshold": 0.09202643,
+   "threshold_position_in_gap": 0.5238,
+   "ooc_scores": [
+    {
+     "id": "OOC-10",
+     "score": 0.0487671
+    },
+    {
+     "id": "OOC-08",
+     "score": 0.01182339
+    },
+    {
+     "id": "OOC-06",
+     "score": 0.01048909
+    },
+    {
+     "id": "OOC-01",
+     "score": 0.00471837
+    },
+    {
+     "id": "OOC-09",
+     "score": 0.00134062
+    },
+    {
+     "id": "OOC-02",
+     "score": 0.00020663
+    },
+    {
+     "id": "OOC-05",
+     "score": 9.17e-05
+    }
+   ],
+   "lowest_answerable": [
+    {
+     "id": "SSC-17",
+     "score": 0.24202643
+    },
+    {
+     "id": "MEN-03",
+     "score": 0.65434274
+    },
+    {
+     "id": "AKI-25",
+     "score": 0.82275948
+    },
+    {
+     "id": "MEN-13",
+     "score": 0.83278133
+    },
+    {
+     "id": "MEN-06",
+     "score": 0.8568123
+    }
+   ]
+  }
+ }
+}

@@ -1,6 +1,6 @@
 # STATE — Clinical RAG Platform
 
-_Last updated: 2026-12-26 (Exp A/B docs committed; Exp B parked; live latency benchmark + E5 plan in progress). Update at the end of every phase._
+_Last updated: 2026-12-26 (Exp A/B docs committed; Exp B parked; live latency + gate margins measured; E5 plan drafted). Update at the end of every phase._
 
 ## Current phase
 
@@ -30,18 +30,19 @@ split only for choices; nothing deleted.
 | E5 prep | E5 rules + `data/real-eval` 40-PDF audit (40 docs, 3,369 pages, 12,936 chunks, 20 assistant-drafted silver cases, 7 overlap current 6-PDF corpus) + sample-size math: minimum +49 answerable dev questions for paired CI half-width <6 pp (current 7.53 pp); practical target +60–75 answerable + ~6–8 OOC; human-review needs ~10–19 h | `docs/chunking/E5_PREP_QUESTION_SET.md` |
 | Compare | Unified Experiment A+B config table (24 rows) with R@5/R@10/MRR/table/OOC/false-reject/AIC/p95/VRAM and caveats | `docs/chunking/EXP_A_B_CONFIG_COMPARISON.md`, `exp_ab_comparison_table.md` |
 | Owner decision | **Exp B parked** (no `server.py` integration): ~3.96 GB co-resident VRAM and ~8.6 s p95 on 4 GB RTX 3050 for a 1–2 question lead on 73 dev questions; keep as future bigger-GPU/quantized option; strong OOC margin (0.2673 vs 0.9917 at thr 0.63) noted. `DECISION.md` stays provisional until E5 finishes | `EXP_B_QWEN3_RERANKER.md`, `EXP_A_B_CONFIG_COMPARISON.md` |
+| Live latency | Exp A finalists benchmarked live on the running server (Qwen3 embedder + bge reranker loaded, HTTP /embed + /rerank, dev 80): finalist 1 (Qwen3 raw RRF + top-5 bge max-rerank gate 0.15) total p95 678 ms (embed 290, retrieval 20, rerank 346, post 88), 0/7 OOC, 0/73 false-reject; finalist 2 (weighted RRF w=0.6 k=20 K=20 + gate) total p95 1,452 ms (embed 317, retrieval 21, rerank 1,157, post 8), 0/7 OOC, 0/73 false-reject; live peak VRAM 2,218 MB. Gate margins: bge top-5 OOC max 0.0487671 (OOC-10) vs answerable min 0.24220563 (SSC-17), gap 0.1934, thr 0.15 mid-gap (robust); cosine floor OOC max 0.5800634 (OOC-08) vs answerable min 0.62438512 (SSC-17), gap 0.0443, thr 0.61 only 0.0144 below answerable min (brittle) | `docs/chunking/EXP_A_LIVE_LATENCY.md`, `exp_a_live_latency.json` |
+| E5 plan | Drafted `E5_PLAN.md`: add ~60 dev-only synthetic questions (52 answerable + 8 harder in-domain-sounding OOC) on existing 6 PDFs, tagged `source=synthetic`; skip 40-PDF `data/real-eval`; keep 34-question test split frozen; expected n=125 answerable (half-width ~5.9 pp), top-up rule if still >6 pp; validation + human spot-check + gate recalibration protocol | `docs/chunking/E5_PLAN.md` |
 
 ## In progress
 
 | Item | What | Where |
 |---|---|---|
-| Live latency benchmark | Benchmark live (not estimated) latency on the running inference server for the two Exp A finalists: (1) Qwen3 raw RRF + top-5 bge max-rerank gate (0.15), (2) Qwen3 + bge weighted RRF w=0.6 k=20 K=20 + gate (0.15); also record exact OOC-max vs answerable-min margins for bge gate 0.15 and Qwen3 cosine floor 0.61 | Temp `exp_a_live_latency.py` / `exp_a_live_latency.json` (results to summarize in `docs/chunking/`) |
-| E5 plan | Draft E5 plan: add ~60 dev-only questions (incl. ~8 harder in-domain-sounding OOC) on the existing 6 PDFs, tagged `source=synthetic`; skip 40-PDF `data/real-eval`; keep 34-question test split untouched; `DECISION.md` provisional until E5 finishes | `docs/chunking/E5_PLAN.md` (draft) |
+| Owner choice | Review live latency + gate margins and pick Exp A finalist (raw RRF + top-5 bge gate vs weighted RRF w=0.6 k=20 K=20 + gate; cosine floor is brittle). No production config/DB/DECISION change until E5 finishes | `EXP_A_LIVE_LATENCY.md`, `E5_PLAN.md` |
 
 ## Next
 
-1. **Owner review of live latency + gate margins**, then choose Exp A finalist: (a) Qwen3 raw RRF + top-5 bge max-rerank gate, (b) Qwen3 + bge weighted RRF w=0.6 k=20 K=20 + gate, (c) no-reranker Qwen3 cosine floor gate, or (d) keep current bge baseline. Exp B (`Qwen3-Reranker-0.6B`) is parked for a bigger GPU/quantized future; do not integrate into `server.py` now.
-2. **W3 / E5** — execute the E5 plan: generate/validate ~60 dev-only synthetic questions (incl. ~8 harder in-domain-sounding OOC) on the existing 6 PDFs, tagged `source=synthetic`, keep test split untouched; re-run paired bootstrap (target half-width <6 pp); keep `DECISION.md` provisional until E5 completes. Decide `bge_large_en_v1_5` adoption (F3/F4 ready, needs full re-embed).
+1. **Owner choice of Exp A finalist** using live numbers: finalist 1 (raw RRF + top-5 bge gate 0.15; p95 678 ms; R@10 95.9 / table 94.7 / AIC 90.41) vs finalist 2 (weighted RRF w=0.6 k=20 K=20 + gate; p95 1,452 ms; R@10 95.9 / table 89.5 / AIC 94.52) vs no-reranker cosine floor (brittle: gap 0.044, thr only 0.014 below answerable min) vs keep current bge baseline. Exp B (`Qwen3-Reranker-0.6B`) is parked for a bigger GPU/quantized future; do not integrate into `server.py` now.
+2. **W3 / E5** — execute `E5_PLAN.md`: add 52 answerable + 8 harder in-domain-sounding OOC dev-only questions on the existing 6 PDFs (`source=synthetic`), validate, human spot-check, re-run paired bootstrap (target half-width <6 pp; top-up if needed), recalibrate gates on 15 OOC, keep 34-question test split frozen; keep `DECISION.md` provisional until E5 completes. Decide `bge_large_en_v1_5` adoption (F3/F4 ready, needs full re-embed).
 3. **W2** — confirm chunking config on dev (S0 vs S2, header, parent expansion, semantic) — not started; C4 decision still stands.
 4. **W5** — fusion / context assembly tuning (hybrid vs vector, RRF k, caps, MMR, topK, min_rerank, parent expansion, query expansion).
 5. **W6** — end-to-end answer accuracy with verifier OFF (quick, optionally moderate) — needs the external LLM (owner will provide a MedGemma OpenAI-compatible endpoint/key; Groq free tier is rate-limited at 8k TPM).
@@ -50,7 +51,8 @@ split only for choices; nothing deleted.
 ## Decisions
 
 - `docs/chunking/DECISION.md` — C4 chunker choice, E4 pre-registered embedder/reranker adoption rules (written before E3). **No E5/Exp A/B outcome appended yet — waiting for owner review.**
-- `docs/chunking/EXP_A_QWEN3_ORDER.md`, `EXP_B_QWEN3_RERANKER.md`, `EXP_A_B_CONFIG_COMPARISON.md`, `E5_PREP_QUESTION_SET.md` — Experiment A/B results and E5 preparation (uncommitted, dev split only).
+- `docs/chunking/EXP_A_QWEN3_ORDER.md`, `EXP_B_QWEN3_RERANKER.md`, `EXP_A_B_CONFIG_COMPARISON.md`, `E5_PREP_QUESTION_SET.md` — Experiment A/B results and E5 preparation (committed `d3bc121`, dev split only).
+- `docs/chunking/EXP_A_LIVE_LATENCY.md`, `exp_a_live_latency.json`, `E5_PLAN.md` — live latency benchmark, exact gate margins, and E5 draft plan (follow-up docs; `DECISION.md` still provisional).
 - `RAG_FOCUS_PLAN.md` §4 — D1 (a): deterministic verifier + semantic gate off, composer audit off; D2 (a): show LLM `rec`; D3: F1–F5 approved; D4: LLM key later; D5: 6 gold PDFs + dev split; D6: dev split accepted as provisional (reviewer 0/114).
 
 ## Open risks / notes
@@ -59,7 +61,8 @@ split only for choices; nothing deleted.
 - Groq free tier (8k TPM): document profiling/LLM chunking plan can hit 429 — falls back, non-fatal. Not suitable for W6 volume.
 - KDIGO AKI 2026 is a public-review **draft** PDF but is uploaded as `guidelineStatus=final` in the test workspace so it is retrievable in dev evaluations (same corpus as the gold set).
 - The local GPU inference server runs as a host process on `127.0.0.1:8100` (not a compose service); the compose `gpu` profile (vLLM) is not viable on the 4 GB RTX 3050. Docker DNS had one transient failure resolving `api.groq.com`; retry worked. It was restarted after Experiment B; server models are lazy-loaded.
-- Experiment A/B thresholds are dev-calibrated on only 7 OOC questions with narrow margins (e.g., cosine floor 0.5801 vs 0.6244; Qwen3-Reranker 0.2673 vs 0.9917); do not deploy without E5 expansion and test-split confirmation (`--final` + owner approval). Latency for Exp A K<160/top-5 gate and Exp B K<160 is estimated from measured per-pair timings, not independently re-timed.
+- Experiment A/B thresholds are dev-calibrated on only 7 OOC questions with narrow margins; do not deploy without E5 expansion and test-split confirmation (`--final` + owner approval). Exact live margins: bge gate 0.15 gap 0.1934 (OOC max 0.0487671, answerable min 0.24220563 — robust-ish, thr mid-gap); Qwen3 cosine floor 0.61 gap 0.0443 (OOC max 0.5800634, answerable min 0.62438512 — brittle, thr only 0.0144 below answerable min). Exp A live p95: finalist 1 678 ms, finalist 2 1,452 ms (both within 12 s budget); live peak VRAM 2,218 MB with Qwen3 embedder + bge reranker loaded (lower than E3's reported 3,461 MB cumulative peak).
+- Temp server launcher note: do **not** monkeypatch `CrossEncoder.__init__` around server.py — the wrapper hides `activation_fn` from server.py's F1 `inspect.signature` check and causes double sigmoid (live OOC scores ~0.5, double latency). Launch server.py directly (or import without wrapper); live scores then match E3 cached scores.
 - Qwen3-Reranker-0.6B is **parked / not integrated** into `services/inference/server.py` (isolated `AutoModelForCausalLM` script in Temp; ST stays 4.1.0). Its measured peak 2,816 MB is with server models unloaded; co-residency with Qwen3 embedder (~1,146 MB) is ~3.96 GB and tight/not viable on the 4 GB RTX 3050 (fits 16 GB T4 budget). K=160 p95 40.6 s exceeds the 12 s budget; K=30 est. 8.59 s. Keep as future bigger-GPU/quantized option; strong OOC margin (0.2673 vs 0.9917 at thr 0.63) noted.
 - `docs/STATE.md` was missing before this update; `independent-reviewer` skill is still absent.
 
