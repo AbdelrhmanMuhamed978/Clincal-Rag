@@ -280,6 +280,7 @@ def embedding_text(chunk: dict[str, Any]) -> str:
     parts = [
         str(chunk.get("contextHeader") or "").strip(),
         str(chunk.get("semantic") or "").strip(),
+        str(chunk.get("tableContext") or "").strip(),
         text,
     ]
     return "\n".join(part for part in parts if part)
@@ -305,7 +306,8 @@ def embedding_input(
     semantic = (
         str(chunk.get("semantic") or "").strip() if include_semantic else ""
     )
-    return "\n".join(part for part in (header, semantic, text) if part)
+    table_context = str(chunk.get("tableContext") or "").strip()
+    return "\n".join(part for part in (header, semantic, table_context, text) if part)
 
 
 def is_verbatim(chunk_text: str, page_text: str) -> bool:

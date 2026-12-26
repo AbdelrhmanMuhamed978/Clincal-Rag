@@ -598,6 +598,7 @@ def build_units(
                 }
                 subsections.append(current)
                 sub_index = current["index"]
+            table_context = _table_context_for(page_layout, table, bbox)
             table_jobs.append(
                 {
                     "page": page_number,
@@ -605,6 +606,7 @@ def build_units(
                     "bbox": [float(value) for value in bbox[:4]],
                     "subsection": sub_index,
                     "anchor": anchor_offset,
+                    "tableContext": table_context,
                 }
             )
 
@@ -936,6 +938,7 @@ def build_units(
                 page_number=page_number,
                 table=job["table"],
                 bbox=bbox,
+                table_context=str(job.get("tableContext") or ""),
                 max_tokens=text_limit_for(section_leaf, page_number),
                 count=count,
                 section=section_leaf,
@@ -1076,6 +1079,81 @@ def _build_children(
     return units
 
 
+def _table_context_for(
+    page_layout: dict[str, Any],
+    table: dict[str, Any],
+    bbox: list[float],
+) -> str:
+    """Derive table title + column headers for a table fragment.
+
+    PyMuPDF often splits a clinical table into a header fragment and body-row
+    fragments, and puts the table caption in a separate page block.  The stored
+    table text stays verbatim, but embedding/rerank inputs prepend this derived
+    context so a bare row such as "70 (154) 2.1 2.1 2.1" carries its title and
+    column meaning (e.g. Table 4 weight/height -> litres).
+    """
+    from app.rag import chunker
+
+    blocks = page_layout.get("all_blocks") or []
+    tables = page_layout.get("tables") or []
+    table_bboxes = [
+        t.get("bbox") or []
+        for t in tables
+        if len(t.get("bbox") or []) >= 4
+    ]
+    caption = ""
+    caption_candidates: list[tuple[float, str]] = []
+    for block in blocks:
+        b = block.get("bbox") or []
+        if len(b) < 4 or chunker._inside_table(b, table_bboxes):
+            continue
+        text = " ".join(str(block.get("text") or "").split())
+        if not text:
+            continue
+        if re.match(r"^(?:table|box|appendix)\s+\d+", text, re.I) and float(b[3]) <= float(bbox[1]) + 8:
+            gap = max(0.0, float(bbox[1]) - float(b[3]))
+            caption_candidates.append((gap, text))
+    if caption_candidates:
+        caption = min(caption_candidates, key=lambda item: item[0])[1]
+
+    rows = [
+        [str(cell or "").strip() for cell in row]
+        for row in (table.get("rows") or [])
+    ]
+    header_lines: list[str] = []
+    if rows:
+        first_cell = rows[0][0] if rows[0] else ""
+        first_row_is_data = bool(re.search(r"\d", first_cell))
+        if first_row_is_data:
+            # Find the nearest table fragment above on the same page and reuse
+            # its header rows (PyMuPDF split header/body into separate tables).
+            previous: list[tuple[float, dict[str, Any]]] = []
+            for candidate in tables:
+                cb = candidate.get("bbox") or []
+                if len(cb) < 4 or candidate is table:
+                    continue
+                if float(cb[3]) <= float(bbox[1]) + 5:
+                    x_overlap = min(float(cb[2]), float(bbox[2])) - max(float(cb[0]), float(bbox[0]))
+                    if x_overlap > 0:
+                        previous.append((float(bbox[1]) - float(cb[3]), candidate))
+            if previous:
+                previous.sort(key=lambda item: item[0])
+                prev_rows = [
+                    [str(cell or "").strip() for cell in row]
+                    for row in (previous[0][1].get("rows") or [])
+                ]
+                for row in prev_rows[:3]:
+                    cells = [cell for cell in row if cell]
+                    if cells:
+                        header_lines.append(" | ".join(cells))
+    parts = []
+    if caption:
+        parts.append(caption)
+    if header_lines:
+        parts.append(" | ".join(header_lines))
+    return "\n".join(parts)
+
+
 def _table_parent_text(
     chunker: Any, job: dict[str, Any], count: Callable[[str], int], max_tokens: int
 ) -> str:
@@ -1101,6 +1179,7 @@ def _build_table_units(
     page_number: int,
     table: dict[str, Any],
     bbox: list[float],
+    table_context: str = "",
     max_tokens: int,
     count: Callable[[str], int],
     section: str | None,
@@ -1118,6 +1197,8 @@ def _build_table_units(
     header = rows[0]
     body = rows[1:]
     out: list[dict[str, Any]] = []
+    context_tokens = count(table_context) if table_context else 0
+    budget_tokens = max(60, max_tokens - context_tokens)
 
     def emit(text: str, *, table_unit: bool) -> None:
         unit = base_unit(
@@ -1142,13 +1223,16 @@ def _build_table_units(
         unit["verbatim"] = True
         unit["textSource"] = "table_cells"
         unit["flags"]["figureAdjacent"] = page_figure
-        unit["flags"]["overLimit"] = count(text) > max_tokens
+        unit["flags"]["overLimit"] = (
+            count(text) + context_tokens > max_tokens
+        )
         if table_unit:
             unit.update(
                 {
                     "table": True,
                     "tableBBox": bbox,
                     "tableRows": len(rows),
+                    "tableContext": table_context,
                 }
             )
         out.append(unit)
@@ -1157,20 +1241,20 @@ def _build_table_units(
         if group and chunker._informative_cells(group) == 0:
             return
         text = chunker._table_text(page_number, header, group)
-        if len(group) <= 1 and count(text) > max_tokens:
+        if len(group) <= 1 and count(text) > budget_tokens:
             row_text = " ".join(cell for cell in group[0] if cell) if group else ""
             if group and chunker._prose_row(group[0]):
                 for w_start, w_end in _word_windows(
-                    row_text, 0, len(row_text), max_tokens, count
+                    row_text, 0, len(row_text), budget_tokens, count
                 ):
                     emit(row_text[w_start:w_end], table_unit=False)
                 return
             base = f"Table (page {page_number}) (continued)\n"
             header_line = " | ".join(header)
             prefix = base
-            if header_line and count(base + header_line + "\n") <= max_tokens // 2:
+            if header_line and count(base + header_line + "\n") <= budget_tokens // 2:
                 prefix = base + header_line + "\n"
-            budget = max(20, max_tokens - count(prefix))
+            budget = max(20, budget_tokens - count(prefix))
             for w_start, w_end in _word_windows(
                 row_text, 0, len(row_text), budget, count
             ):
@@ -1183,13 +1267,13 @@ def _build_table_units(
         return out
     if chunker._prose_table(body):
         text = "\n".join(" ".join(cell for cell in row if cell) for row in body)
-        for w_start, w_end in _word_windows(text, 0, len(text), max_tokens, count):
+        for w_start, w_end in _word_windows(text, 0, len(text), budget_tokens, count):
             emit(text[w_start:w_end], table_unit=False)
         return out
     group: list[list[str]] = []
     for row in body:
         candidate = group + [row]
-        if group and count(chunker._table_text(page_number, header, candidate)) > max_tokens:
+        if group and count(chunker._table_text(page_number, header, candidate)) > budget_tokens:
             add(group)
             group = [row]
         else:

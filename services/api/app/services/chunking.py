@@ -377,6 +377,7 @@ async def chunk_document(
             "text": text,
             "contextHeader": chunk.get("contextHeader") or "",
             "semantic": chunk.get("semantic") or "",
+            "tableContext": chunk.get("tableContext") or "",
             "embeddingText": "" if is_parent else chunker.embedding_text(chunk),
             "boilerplateKeys": list(chunk.get("boilerplateKeys") or []),
             "chunkerVersion": chunker_version,
