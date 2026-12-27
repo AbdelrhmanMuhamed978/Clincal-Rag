@@ -42,7 +42,8 @@ MAX_SEMANTIC_WORDS = 30
 MAX_CHUNK_CHARS = 600
 MAX_CALL_ATTEMPTS = 4
 MAX_MISSING_RETRIES = 2
-MAX_BACKOFF_SECONDS = 30.0
+MAX_BACKOFF_SECONDS = 45.0
+RATE_LIMIT_BASE_SECONDS = 20.0
 INTER_BATCH_DELAY_SECONDS = 0.5
 
 _TRANSIENT_HINTS = (
@@ -59,7 +60,10 @@ _TRANSIENT_HINTS = (
     "connection",
     "temporar",
 )
-_RETRY_AFTER_RE = re.compile(r"retry[-_ ]?after[^0-9]{0,12}(\d+(?:\.\d+)?)", re.I)
+_RETRY_AFTER_RE = re.compile(
+    r"(?:retry[-_ ]?after[^0-9]{0,12}|try again in\s+)(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|m|min|minutes)?",
+    re.I,
+)
 
 
 def _clean_population(value: Any) -> str:
@@ -143,15 +147,36 @@ def _retry_after_seconds(message: str) -> float | None:
     if not match:
         return None
     try:
-        return max(0.0, float(match.group(1)))
+        value = max(0.0, float(match.group(1)))
     except ValueError:
         return None
+    unit = (match.group(2) or "s").lower()
+    if unit == "ms":
+        value /= 1000.0
+    elif unit in {"m", "min", "minutes"}:
+        value *= 60.0
+    return value
+
+
+def _is_rate_limit(message: str) -> bool:
+    lowered = (message or "").lower()
+    return "429" in lowered or "rate limit" in lowered or "too many requests" in lowered
 
 
 def _backoff_delay(attempt: int, message: str = "") -> float:
-    """Retry-after when present, else exponential; capped and jittered."""
+    """Retry-after when present, else exponential; capped and jittered.
+
+    Groq's free tier is tokens-per-minute limited, so rate limits start at a
+    longer delay (RATE_LIMIT_BASE_SECONDS) instead of a 1-2s retry that would
+    simply hit the same minute window again.
+    """
     hinted = _retry_after_seconds(message)
-    base = hinted if hinted is not None else 2.0**attempt
+    if hinted is not None:
+        base = hinted
+    elif _is_rate_limit(message):
+        base = RATE_LIMIT_BASE_SECONDS * (2**attempt)
+    else:
+        base = 2.0**attempt
     base = min(MAX_BACKOFF_SECONDS, max(0.0, base))
     jitter = random.uniform(0.0, min(1.0, 0.25 * max(base, 1.0)))
     return min(MAX_BACKOFF_SECONDS, base + jitter)

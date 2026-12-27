@@ -299,3 +299,15 @@ def test_maybe_enqueue_semantic_only_runs_inside_real_worker(monkeypatch):
     assert calls[0]["job_type"] == "semantic"
     assert calls[0]["function"] == "semantic_chunk_task"
     assert calls[0]["payload"] == {"documentId": "doc-1"}
+
+
+def test_backoff_honours_retry_after_and_caps_rate_limit():
+    assert chunk_semantics._retry_after_seconds("retry-after: 999") == 999.0
+    assert chunk_semantics._retry_after_seconds("Please try again in 2m") == 120.0
+    assert chunk_semantics._retry_after_seconds("Please try again in 750ms") == 0.75
+    first = chunk_semantics._backoff_delay(0, "Groq returned HTTP 429: rate limit")
+    assert chunk_semantics.RATE_LIMIT_BASE_SECONDS <= first <= chunk_semantics.MAX_BACKOFF_SECONDS
+    later = chunk_semantics._backoff_delay(3, "Groq returned HTTP 429: rate limit")
+    assert later <= chunk_semantics.MAX_BACKOFF_SECONDS
+    capped = chunk_semantics._backoff_delay(0, "retry-after: 999")
+    assert capped <= chunk_semantics.MAX_BACKOFF_SECONDS
