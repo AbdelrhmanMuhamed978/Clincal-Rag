@@ -1,0 +1,236 @@
+{
+ "checks": {
+  "settings": {
+   "provider": "external",
+   "model": "medgemma-2"
+  },
+  "septic_shock": {
+   "runId": "64871af4e7944344b72654efc4bbbe89",
+   "status": "done",
+   "error": null,
+   "answerSource": "fallback",
+   "bottomLine": "For adults with sepsis or septic shock, we “recommend” using crystalloids as first-line fluid for resuscitation (strong recommendation, moderate certainty evidence) [C1] For adults with sepsis-induced hypoperfusion or septic shock, we “suggest” administering at least 30 mL/kg of IV crystalloid in the first 3 h (conditional recommendation, low certainty evidence) [C7] For adults with sepsis or septic shock undergoing initial resuscitation, we “suggest” using balanced crystalloids over 0.9% saline (conditional recommendation, moderate certainty evidence)",
+   "notCovered": [],
+   "citations": [
+    {
+     "id": "C1",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "32",
+     "chunkId": "6b2fdcfc2912e10157832124"
+    },
+    {
+     "id": "C2",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "34",
+     "chunkId": "6b2fdcfc2912e1015783212e"
+    },
+    {
+     "id": "C3",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "32",
+     "chunkId": "6b2fdcfc2912e10157832123"
+    },
+    {
+     "id": "C4",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "50",
+     "chunkId": "6b2fdcfc2912e101578321d9"
+    },
+    {
+     "id": "C5",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e10157832089"
+    },
+    {
+     "id": "C6",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "34",
+     "chunkId": "6b2fdcfc2912e10157832135"
+    },
+    {
+     "id": "C7",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "16",
+     "chunkId": "6b2fdcfc2912e10157832083"
+    },
+    {
+     "id": "C8",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "33",
+     "chunkId": "6b2fdcfc2912e10157832126"
+    }
+   ],
+   "problemGate": "pass",
+   "problemGateScore": 0.998606,
+   "problemStatus": "ok",
+   "problemItems": [
+    "For adults with sepsis or septic shock, we “recommend” using crystalloids as first-line fluid for resuscitation (strong recommendation, moderate certainty evidence)",
+    "For adults with sepsis-induced hypoperfusion or septic shock, we “suggest” administering at least 30 mL/kg of IV crystalloid in the first 3 h (conditional recommendation, low certainty evidence)",
+    "For adults with sepsis or septic shock undergoing initial resuscitation, we “suggest” using balanced crystalloids over 0.9% saline (conditional recommendation, moderate certainty evidence)"
+   ],
+   "uiHasClinicalAnswer": true,
+   "uiHasNotCovered": false,
+   "uiHas30mL": true,
+   "uiHas21L": false,
+   "uiHasNOTFOUND": false
+  },
+  "citation_click": {
+   "clicked": "C7",
+   "modal_has_page": true,
+   "modal_snippet": "Citation C7\n\nSurviving Sepsis Campaign 2026 (FINAL) · Initial fluid resuscitation · p.16\n\nfinal\nindexed\nscore 0.040\n\n10. For adults with sepsis-induced hypoperfusion or septic shock, we “suggest” administering at least 30 mL/kg of IV crystalloid in the first 3 h (conditional recommendation, low cert",
+   "viewer_url": "http://localhost:5173/w/b4978b4154054841a9393fd38e5feac8/documents/03f5c391342b42e290eeb48f56b4a20f/view?page=16&chunk=6b2fdcfc2912e10157832083",
+   "highlight_rects": 4,
+   "page_input": "16"
+  },
+  "SSC-17": {
+   "runId": "91dbabdc0ef64d099cf34d9a0e96ffc0",
+   "status": "done",
+   "error": null,
+   "answerSource": "llm",
+   "bottomLine": "The volume listed for a 70 kg patient in the SSC table of 30 mL/kg fluid volumes is 2.1 litres [C8]. This value is explicitly provided in the table for the specified patient parameters [C8].",
+   "notCovered": [],
+   "citations": [
+    {
+     "id": "C1",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e1015783208c"
+    },
+    {
+     "id": "C2",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e1015783208e"
+    },
+    {
+     "id": "C3",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e10157832089"
+    },
+    {
+     "id": "C4",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e1015783208b"
+    },
+    {
+     "id": "C5",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e10157832090"
+    },
+    {
+     "id": "C6",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e1015783208d"
+    },
+    {
+     "id": "C7",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e1015783208f"
+    },
+    {
+     "id": "C8",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "17",
+     "chunkId": "6b2fdcfc2912e10157832091"
+    }
+   ],
+   "problemGate": "gray",
+   "problemGateScore": 0.944995,
+   "problemStatus": "ok",
+   "problemItems": [
+    "70 (154) 2.1 2.1 2.1"
+   ],
+   "uiHasClinicalAnswer": true,
+   "uiHasNotCovered": false,
+   "uiHas30mL": true,
+   "uiHas21L": true,
+   "uiHasNOTFOUND": false
+  },
+  "E5-O01": {
+   "runId": "c49b03a85b6545a2bd6296ade16a55b9",
+   "status": "done",
+   "error": null,
+   "answerSource": "deterministic",
+   "bottomLine": "No relevant guideline passage was retrieved for this question.",
+   "notCovered": [
+    "Which empiric antibiotic regimen is advised for a patient with febrile neutropenia and suspected gram-negative…"
+   ],
+   "citations": [
+    {
+     "id": "C1",
+     "label": "Infectious Diseases Society of America / American Thoracic Society 2016 (FINAL)",
+     "page": "4",
+     "chunkId": "6b2fdce22912e10157831e36"
+    },
+    {
+     "id": "C2",
+     "label": "Infectious Diseases Society of America / American Thoracic Society 2016 (FINAL)",
+     "page": "5",
+     "chunkId": "6b2fdce22912e10157831e41"
+    },
+    {
+     "id": "C3",
+     "label": "Infectious Diseases Society of America / American Thoracic Society 2016 (FINAL)",
+     "page": "27",
+     "chunkId": "6b2fdce22912e10157831f17"
+    },
+    {
+     "id": "C4",
+     "label": "Infectious Diseases Society of America / American Thoracic Society 2016 (FINAL)",
+     "page": "26",
+     "chunkId": "6b2fdce22912e10157831e95"
+    },
+    {
+     "id": "C5",
+     "label": "Infectious Diseases Society of America / American Thoracic Society 2016 (FINAL)",
+     "page": "28",
+     "chunkId": "6b2fdce22912e10157831f24"
+    },
+    {
+     "id": "C6",
+     "label": "Infectious Diseases Society of America (IDSA) 2004 (FINAL)",
+     "page": "9",
+     "chunkId": "6b2fdca92912e10157831dc9"
+    },
+    {
+     "id": "C7",
+     "label": "Infectious Diseases Society of America (IDSA) 2004 (FINAL)",
+     "page": "15",
+     "chunkId": "6b2fdca92912e10157831ddc"
+    },
+    {
+     "id": "C8",
+     "label": "Surviving Sepsis Campaign 2026 (FINAL)",
+     "page": "25",
+     "chunkId": "6b2fdcfc2912e101578320dc"
+    }
+   ],
+   "problemGate": "gray",
+   "problemGateScore": 0.389953,
+   "problemStatus": "unverified",
+   "problemItems": [],
+   "uiHasClinicalAnswer": true,
+   "uiHasNotCovered": true,
+   "uiHas30mL": true,
+   "uiHas21L": false,
+   "uiHasNOTFOUND": false
+  }
+ },
+ "screenshots": [
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\10_ask_ready.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\11_ask_septic_shock.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\14_citation_modal.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\15_citation_pdf_highlight.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\12_ask_ssc17.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\13_ask_e5o01.png"
+ ],
+ "console_errors": [],
+ "page_errors": [],
+ "failed_requests": []
+}

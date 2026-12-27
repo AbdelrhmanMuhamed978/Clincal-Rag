@@ -71,3 +71,27 @@ Remaining known issues:
 2. E5-O01 gray-zone deterministic scope guard (from prior phase) is still pending; retrieval gate is gray, LLM abstention untested.
 3. Stale `layout`/`hasTables` in the six backfilled profiles until a live LLM re-profile runs.
 4. Pre-existing intentional test invariant (`test_split_assignment_is_deterministic_and_matches_committed_gold`: dev ratio 0.818 vs 0.65–0.75) and `ASSISTANT_ENABLED=true` in live `.env` (makes `test_assistant_and_web_search_are_off_by_default` fail without env override) are unchanged.
+
+
+## Addendum (2026-12-27): MedGemma provider wired + Ask verification completed
+
+- Provider: External OpenAI-compatible endpoint (`EXTERNAL_LLM_BASE_URL` updated to the new tunnel, key stored only in `.env`); `GET /v1/models` returns **`medgemma-2`**; workspace **ICU Guideline Corpus** saved as `provider=external`, `model=medgemma-2` (persisted in `workspace_settings`); provider health **online · medgemma-2**; Groq still not configured.
+- MedGemma is a reasoning model (returns `reasoning_content`), which made answer calls exceed Cloudflare's ~100 s tunnel limit (HTTP 524) and the original 120 s timeout. Added `EXTERNAL_LLM_DISABLE_THINKING=true` → sends `chat_template_kwargs.enable_thinking=false` (`8297cd7`); also raised `EXTERNAL_LLM_TIMEOUT_SECONDS=420` and set `EXTERNAL_LLM_MAX_TOKENS=4096`. Simple calls dropped from ~30–36 s to ~3 s.
+- Found and fixed two pipeline bugs while testing:
+  1. Gray-zone `NOT_FOUND` abstention was overridden by the deterministic "empiric" fallback extraction. Now `NOT_FOUND` is honored **only for gray-gate problems** (`cacbca3`), so E5-O01 abstains honestly while the verifier-enabled fallback tests still pass.
+  2. Table/numeric lookup items (e.g. `70 (154) 2.1 2.1 2.1`) were dropped from `_verified_payload` because they have no 4-letter words; lookup deterministic answers now show the item instead of "No relevant guideline passage…" (`8297cd7`).
+
+### Ask results (browser, default moderate speed, live MedGemma)
+
+| Query | Gate | Answer | Citations / PDF |
+| --- | --- | --- | --- |
+| Septic shock initial fluids | **pass** 0.9986 (facet scores 0.993/0.994/0.922/0.999) | Clinical answer includes crystalloids first-line and **at least 30 mL/kg IV crystalloid within the first 3 h** (API moderate run `answer.source=llm`; browser run `answer.source=fallback` with the same 6 verified items and 30 mL/kg text) | Clicked **C7** → modal p16 *"10. For adults with sepsis-induced hypoperfusion or septic shock, we 'suggest' administering at least 30 mL/kg of IV crystalloid in the first 3 h"* → **Open PDF page** → page 16, **4 highlight rects** visible (`14_citation_modal.png`, `15_citation_pdf_highlight.png`) |
+| SSC-17 (70 kg / 1.7 m) | **gray** max 0.944995 (facets 0.860/0.895/0.719/0.945; one facet below 0.80 → aggregated gray) | **2.1 litres [C8]**; item `70 (154) 2.1 2.1 2.1`; `answer.source=llm` | 8 citations on SSC p17 (C8 = table row chunk) |
+| E5-O01 (febrile neutropenia) | **gray** 0.389953 (facets 0.390/0.096/0.001/0.038) | Model returned `NOT_FOUND`; abstention honored → **0 items**, question in **Not covered**, deterministic bottom line "No relevant guideline passage was retrieved for this question."; low-confidence gray-zone warning shown | 10 VAP/HAP source cards shown for inspection; no answer asserted (`13_ask_e5o01.png`) |
+
+Browser Ask sweep: **console errors 0, page errors 0, failed network requests 0**; screenshots `10_ask_ready.png`, `11_ask_septic_shock.png`, `12_ask_ssc17.png`, `13_ask_e5o01.png`, `14_citation_modal.png`, `15_citation_pdf_highlight.png`; raw results `docs/chunking/browser_ask_results.json`, `ask_medgemma_moderate.json`.
+
+### Remaining note
+
+- Live LLM **document re-profiling** still fails through this tunnel with HTTP 524 (the profile prompt is too large/slow for the ~100 s Cloudflare cap even after trimming to 6 pages / 4000-char title block / 900-char other pages / 1800 output tokens). The meningitis profile was restored to its curated `manual` state after this test; all six curated metadata/scope profiles remain in place. Re-profiling can be retried when the provider is reachable without the short tunnel timeout.
+- `docs/STATE.md` updated; backend suite passes except the pre-existing intentional E5 dev-ratio invariant (with `ASSISTANT_ENABLED=false` override for the live `.env` setting).

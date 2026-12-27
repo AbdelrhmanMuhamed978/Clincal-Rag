@@ -1,6 +1,6 @@
 # STATE — Clinical RAG Platform
 
-_Last updated: 2026-12-27 (UI/profiling/highlighting/model-discovery fixes verified in real browser; 0 console/network errors; Ask LLM runs blocked by no working provider). Update at the end of every phase._
+_Last updated: 2026-12-27 (MedGemma external provider wired; Ask septic shock / SSC-17 / E5-O01 verified in browser with 0 console/network errors; gray-zone abstention fixed). Update at the end of every phase._
 
 ## Current phase
 
@@ -47,13 +47,14 @@ split only for choices; nothing deleted.
 | PDF highlighting | Backend returns PDF user-space rects (CropBox/rotation aware) with normalized word-sequence matching (ligatures, hyphen joins, line breaks, multi-column), sentence/prefix and stored-bbox fallbacks; frontend uses PDF.js `convertToViewportPoint` and auto-scrolls PDF container. Verified: OBJECTIVES 17 rects p1 visible, table 1 rect p9, late chunk 13 rects p12 | commit `2192a26` |
 | Model discovery | Removed `gpt-4.1-mini` and all static model fallbacks from config/.env.example/README; live `GET /v1/models` for External/Groq/Colab with 5-min cache; `Refresh models` UI; workspace-persisted selection; provider health reflects active model + catalog error; honest unconfigured states. Live: only `colab` discovered; External /v1/models DNS fails (offline, no model); Groq not configured; workspace model None | commit `a854c0e` |
 | Browser sweep | Playwright + Chrome live walkthrough: docs/profile/chunks/viewer/settings/ask; 10 screenshots; console errors 0, page errors 0, failed requests 0 after `7ece980` fixes (auth refresh 401, chunk-QA 404, favicon 404, viewer title). RAG health: chunks_vector READY 1024-d, Finalist 2 w=.6 k=20 K=20 top-5 gate .15/.80, verifier false, structure_v3. Retrieval gates: septic shock pass .9992 (SSC p32/p16 ≥30 mL/kg), SSC-17 pass .9930 (table p17 70 (154) 2.1), E5-O01 gray .4774 (VAP/HAP top; LLM abstention untested) | `docs/chunking/UI_VERIFICATION.md`, `browser_verification.json` |
+| MedGemma Ask verification | External endpoint configured (key only in `.env`); `GET /v1/models` → `medgemma-2`; workspace saved provider `external`, model `medgemma-2`; health online · medgemma-2. Added `EXTERNAL_LLM_DISABLE_THINKING=true` (`chat_template_kwargs.enable_thinking=false`) to avoid Cloudflare 524 from reasoning latency; timeout 420, max tokens 4096. Fixed gray-zone `NOT_FOUND` being overridden by empiric fallback (honored only for gray gate) and numeric table items dropped from `_verified_payload`. Browser (moderate): septic shock pass .9986 → crystalloids + ≥30 mL/kg, C7→p16 4 highlight rects; SSC-17 gray .945 → 2.1 litres [C8] / item `70 (154) 2.1 2.1 2.1`; E5-O01 gray .390 → NOT_FOUND honored, 0 items, not_covered. Console 0 / page 0 / failed requests 0 | commits `8297cd7`, `cacbca3`; `docs/chunking/UI_VERIFICATION.md` addendum, `browser_ask_results.json`, `ask_medgemma_moderate.json` |
 
 ## In progress
 
 | Item | What | Where |
 |---|---|---|
-| Ask end-to-end LLM runs | Live `.env` has no working generation provider (External base URL expired tunnel → DNS failure; `GROQ_API_KEY` commented/absent). Ask page honestly shows no-model/unconfigured state and disables Analyze; answer runs for septic shock, SSC-17 and E5-O01 need a working provider key/endpoint selected in Settings | `docs/chunking/UI_VERIFICATION.md` |
-| W6 gray-zone guard | E5-O01 retrieval gate is gray (0.4774) with VAP/HAP top sources; deterministic gray-zone scope/population-exclusion guard still pending; LLM abstention untested until a provider is available | `MIGRATION_W6_RESULTS.md`, `UI_VERIFICATION.md` |
+| Live LLM re-profiling | Profile prompt still hits Cloudflare 524 through the current MedGemma tunnel (trimmed to 6 pages/4000-char title block/900-char others/1800 output tokens). Curated manual profiles retained (meningitis restored after test); retry when provider has no short tunnel timeout | `UI_VERIFICATION.md` addendum |
+| W6 gray-zone guard | Gray-zone `NOT_FOUND` abstention now honored for gray gate (E5-O01: 0 items, not_covered). Deterministic scope/population-exclusion guard remains optional hardening; LLM abstention verified with MedGemma-2 | `UI_VERIFICATION.md`, `MIGRATION_W6_RESULTS.md` |
 
 ## Next
 
@@ -73,7 +74,7 @@ split only for choices; nothing deleted.
 - `docs/chunking/E5_RESULTS.md`, `e5_results.json`, `e5_validation.json` + expanded `docs/chunking/bakeoff_gold.json` — E5 execution results (73 synthetic dev questions; test split unchanged; committed `55625b4`; `DECISION.md` still provisional).
 - `docs/chunking/E5_VERIFICATION_AND_RECOMMENDATION.md`, `exp_b_margin_results.json` — echo-free CI, E5-O01 spot-check, isolated Qwen3-Reranker 19-query margin check, recommendation draft (Finalist 2 + top-5 gate 0.80, 3-zone gray zone, SSC-17 table-header fix); owner approved and DECISION locked (`e47a9ea`).
 - `docs/chunking/MIGRATION_W6_RESULTS.md`, `w6_gray_results.json`, `w6_rerun_results.json` — F2-F5/table-fix/wiring commits, live 1024-d migration + smoke test, table regression check, W6 gray-zone test (E5-O01 failure).
-- `docs/chunking/UI_VERIFICATION.md`, `browser_verification.json` — real-browser verification, DB chunk breakdown, metadata audit, model-discovery state, RAG health and screenshots (commits `8f1d88c`, `38ad993`, `245e9b1`, `2192a26`, `a854c0e`, `7ece980`).\n- `docs/chunking/INGESTION_LLM_SCOPE.md` — ingestion LLM slimmed to metadata/scope/exclusions; deterministic `structure_v3` chunking; separate batched non-blocking semantic enrichment job (`SEMANTIC_BATCH_SIZE=12`, keyed by `chunkId`, per-chunk `semanticStatus`, 429 backoff) with live smoke evidence (`f2992cb`, `6f740e1`, `faef900`).
+- `docs/chunking/UI_VERIFICATION.md`, `browser_verification.json`, `browser_ask_results.json`, `ask_medgemma_moderate.json` — real-browser verification, DB chunk breakdown, metadata audit, model-discovery state, RAG health and screenshots (commits `8f1d88c`, `38ad993`, `245e9b1`, `2192a26`, `a854c0e`, `7ece980`).\n- `docs/chunking/INGESTION_LLM_SCOPE.md` — ingestion LLM slimmed to metadata/scope/exclusions; deterministic `structure_v3` chunking; separate batched non-blocking semantic enrichment job (`SEMANTIC_BATCH_SIZE=12`, keyed by `chunkId`, per-chunk `semanticStatus`, 429 backoff) with live smoke evidence (`f2992cb`, `6f740e1`, `faef900`).
 - `RAG_FOCUS_PLAN.md` §4 — D1 (a): deterministic verifier + semantic gate off, composer audit off; D2 (a): show LLM `rec`; D3: F1–F5 approved; D4: LLM key later; D5: 6 gold PDFs + dev split; D6: dev split accepted as provisional (reviewer 0/114).
 
 ## Open risks / notes
