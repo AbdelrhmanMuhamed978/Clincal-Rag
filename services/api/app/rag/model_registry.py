@@ -247,6 +247,15 @@ def colab_profile(
 def _parse_provider_model(item: dict[str, Any]) -> ModelProfile | None:
     if item.get("type", "chat") != "chat":
         return None
+    if item.get("active") is False:
+        return None
+    outputs = item.get("output_modalities") or ["text"]
+    inputs = item.get("input_modalities") or ["text"]
+    if "text" not in outputs or "text" not in inputs:
+        return None
+    raw_context = int(item.get("context_window") or item.get("context_length") or 0)
+    if raw_context and raw_context < 2048:
+        return None
     capabilities = item.get("capabilities") or {}
     reasoning = capabilities.get("reasoning") or {}
     tools = capabilities.get("tools") or {}
@@ -263,7 +272,7 @@ def _parse_provider_model(item: dict[str, Any]) -> ModelProfile | None:
     return ModelProfile(
         id=model_id,
         name=str(item.get("name") or model_id),
-        contextWindow=int(limits.get("context") or 1_000_000),
+        contextWindow=int(limits.get("context") or raw_context or 1_000_000),
         maxOutput=int(limits.get("output") or 16_000),
         reasoningEfforts=[str(value) for value in reasoning.get("effort") or []],
         supportsTools=bool(tools.get("supported")),
@@ -281,7 +290,8 @@ def _parse_provider_model(item: dict[str, Any]) -> ModelProfile | None:
 
 
 _NON_CHAT_MODEL_RE = re.compile(
-    r"(embed|whisper|tts|dall-e|moderation|audio|image|rerank|transcribe)", re.I
+    r"(embed|whisper|tts|dall-e|moderation|audio|image|rerank|transcribe|prompt-guard|safeguard|orpheus)",
+    re.I,
 )
 
 
