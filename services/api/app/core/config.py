@@ -83,10 +83,8 @@ class Settings(BaseSettings):
 
     external_llm_base_url: str = "https://api.openai.com/v1"
     external_llm_api_key: str = ""
-    external_llm_model: str = "gpt-4.1-mini"
-    # Comma-separated preferred order. Empty means: keep the provider's
-    # advertised order; the static fallback is external_llm_model.
-    external_llm_models: str = "gpt-4.1-mini,gpt-4.1,gpt-4o-mini"
+    # Models are discovered live from the provider's /v1/models endpoint and
+    # the selection is persisted per workspace; there is no hardcoded fallback.
     external_model_profiles: str = ""
     external_llm_timeout_seconds: float = 90.0
     external_llm_session: str = ""
@@ -96,8 +94,6 @@ class Settings(BaseSettings):
     # Groq (OpenAI-compatible chat completions, generation only).
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_api_key: str = ""
-    groq_model: str = "openai/gpt-oss-120b"
-    groq_models: str = "openai/gpt-oss-120b,openai/gpt-oss-20b,llama-3.3-70b-versatile"
     groq_timeout_seconds: float = 90.0
     groq_max_tokens: int = 16000
 
@@ -245,16 +241,8 @@ class Settings(BaseSettings):
         return self.env.lower() in {"dev", "development", "local", "test"}
 
     @property
-    def external_models(self) -> list[str]:
-        return [m.strip() for m in self.external_llm_models.split(",") if m.strip()]
-
-    @property
     def external_configured(self) -> bool:
         return bool(self.external_llm_api_key and self.external_llm_base_url)
-
-    @property
-    def groq_models_list(self) -> list[str]:
-        return [m.strip() for m in self.groq_models.split(",") if m.strip()]
 
     @property
     def groq_configured(self) -> bool:

@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, Save, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { Check, RefreshCw, Save, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { del, get, patch, post } from "@/lib/api";
 import type {
   InferenceHealth,
   InferenceSettings,
   Member,
+  ModelCatalog,
   ProviderName,
   Role,
   Workspace,
@@ -55,16 +56,22 @@ export function SettingsPage() {
   useEffect(() => {
     if (!settingsQuery.data) return;
     const saved = settingsQuery.data;
-    const models =
-      (saved.provider === "groq" ? saved.groqModels : saved.externalModels) || [];
     setProvider(saved.provider);
-    setModel(
-      saved.model && models.includes(saved.model) ? saved.model : models[0] || "",
-    );
+    // Persisted workspace selection only; never auto-pick a fallback model.
+    setModel(saved.model || "");
   }, [settingsQuery.data]);
 
   const modelsFor = (name: ProviderName) =>
-    (name === "groq" ? settingsQuery.data?.groqModels : settingsQuery.data?.externalModels) || [];
+    name === "colab"
+      ? []
+      : (name === "groq" ? settingsQuery.data?.groqModels : settingsQuery.data?.externalModels) || [];
+
+  const modelsError =
+    provider === "groq"
+      ? settingsQuery.data?.groqModelsError
+      : provider === "external"
+        ? settingsQuery.data?.externalModelsError
+        : null;
 
   const canEdit = workspaceQuery.data?.role === "owner" || workspaceQuery.data?.role === "editor";
   const isOwner = workspaceQuery.data?.role === "owner";
@@ -79,8 +86,23 @@ export function SettingsPage() {
       setError("");
       toast.success("Inference settings saved");
       queryClient.invalidateQueries({ queryKey: ["inference-settings", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["inference-health", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["models", workspaceId] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Could not save settings"),
+  });
+
+  const refreshModels = useMutation({
+    mutationFn: () =>
+      get<ModelCatalog>(`/workspaces/${workspaceId}/models?refresh=true`),
+    onSuccess: (catalog) => {
+      queryClient.invalidateQueries({ queryKey: ["models", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["inference-settings", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["inference-health", workspaceId] });
+      const count = catalog.models.filter((m) => m.provider !== "colab").length;
+      toast.success(`Refreshed models (${count} discovered)`);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Could not refresh models"),
   });
 
   const addMember = useMutation({
@@ -136,13 +158,15 @@ export function SettingsPage() {
                     const next = event.target.value as ProviderName;
                     setProvider(next);
                     setError("");
-                    if (next !== "colab") {
-                      setModel(modelsFor(next)[0] || "");
-                    }
+                    setModel(
+                      settingsQuery.data?.provider === next
+                        ? settingsQuery.data?.model || ""
+                        : "",
+                    );
                   }}
                   disabled={!canEdit}
                 >
-                  <option value="colab">Colab (default)</option>
+                  <option value="colab">Colab (local inference server)</option>
                   <option value="external" disabled={!settingsQuery.data?.externalConfigured}>
                     External LLM {settingsQuery.data?.externalConfigured ? "" : "(not configured)"}
                   </option>
@@ -152,28 +176,71 @@ export function SettingsPage() {
                 </select>
               </div>
               {provider !== "colab" && (
-                <div>
-                  <Label>Model</Label>
-                  <select
-                    className="input"
-                    value={model}
-                    onChange={(event) => setModel(event.target.value)}
-                    disabled={!canEdit}
-                  >
-                    {modelsFor(provider).map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="space-y-2">
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Label>Model (live from GET /v1/models)</Label>
+                      <select
+                        className="input"
+                        value={model}
+                        onChange={(event) => setModel(event.target.value)}
+                        disabled={!canEdit || modelsFor(provider).length === 0}
+                      >
+                        <option value="">
+                          {modelsFor(provider).length === 0
+                            ? "No models discovered"
+                            : "Select a discovered model…"}
+                        </option>
+                        {model && !modelsFor(provider).includes(model) && (
+                          <option value={model}>{model} (not in current /v1/models)</option>
+                        )}
+                        {modelsFor(provider).map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => refreshModels.mutate()}
+                      disabled={refreshModels.isPending}
+                    >
+                      {refreshModels.isPending ? <Spinner /> : <RefreshCw className="h-3.5 w-3.5" />}
+                      Refresh models
+                    </Button>
+                  </div>
+                  {modelsFor(provider).length === 0 && (
+                    <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+                      No models discovered for {provider}.{" "}
+                      {modelsError ||
+                        "Check the provider key/base URL on the server, then press Refresh models."}
+                    </p>
+                  )}
+                  {settingsQuery.data?.model && !settingsQuery.data.modelAvailable && (
+                    <p className="text-xs text-amber-700">
+                      Saved model {settingsQuery.data.model} is not available from the provider's
+                      current /v1/models list. Refresh models and choose another.
+                    </p>
+                  )}
                 </div>
               )}
               <div className="flex items-center gap-2">
-                <Button onClick={() => saveSettings.mutate()} disabled={!canEdit || saveSettings.isPending}>
+                <Button
+                  onClick={() => saveSettings.mutate()}
+                  disabled={
+                    !canEdit ||
+                    saveSettings.isPending ||
+                    (provider !== "colab" &&
+                      (!model || !modelsFor(provider).includes(model)))
+                  }
+                >
                   {saveSettings.isPending ? <Spinner /> : <Save className="h-4 w-4" />} Save
                 </Button>
                 <span className="text-xs text-slate-500">
-                  API keys stay on the server. Embeddings and rerank always use Colab.
+                  API keys stay on the server. Model selection is stored per workspace. Embeddings
+                  and rerank always use the local inference server.
                 </span>
               </div>
             </CardContent>
@@ -186,16 +253,25 @@ export function SettingsPage() {
             <CardContent className="grid gap-3 sm:grid-cols-2">
               {(["colab", "external", "groq"] as const).map((name) => {
                 const health = healthQuery.data?.[name];
+                const active = name === provider;
                 return (
-                  <div key={name} className="rounded-lg border border-slate-200 p-3">
+                  <div
+                    key={name}
+                    className={`rounded-lg border p-3 ${
+                      active ? "border-teal-300 bg-teal-50/40" : "border-slate-200"
+                    }`}
+                  >
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold capitalize">{name}</span>
-                      <Badge tone={health?.ok ? "success" : "danger"}>
+                      <span className="text-sm font-semibold capitalize">
+                        {name}
+                        {active && <span className="ml-1 text-[10px] text-teal-700">(active)</span>}
+                      </span>
+                      <Badge tone={health?.ok ? "success" : health?.configured ? "danger" : "neutral"}>
                         {health?.ok ? "online" : health?.configured ? "offline" : "not configured"}
                       </Badge>
                     </div>
-                    <div className="mt-2 text-xs text-slate-500">
-                      {health?.model || "No model reported"}
+                    <div className="mt-2 break-words text-xs text-slate-500">
+                      {health?.model || (active ? "No model selected" : "No model selected")}
                     </div>
                     {health?.detail && (
                       <div className="mt-1 break-words text-[11px] text-slate-400">{health.detail}</div>

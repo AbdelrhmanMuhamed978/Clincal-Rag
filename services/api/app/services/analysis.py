@@ -1216,21 +1216,28 @@ async def resolve_inference_choice(
                     "Groq is not configured on the server. Configure GROQ_API_KEY or use Colab."
                 )
             candidates = await models.get_models_for(settings, "groq")
-            fallback_model = settings.groq_model
+            error = models.catalog_error("groq")
         else:
             if not settings.external_configured:
                 raise AppError(
                     "External LLM is not configured on the server. Configure EXTERNAL_LLM_API_KEY or use Colab."
                 )
             candidates = await models.get_models(settings)
-            fallback_model = settings.external_llm_model
-        selected_model = selected_model or fallback_model
+            error = models.catalog_error("external")
+        if not candidates:
+            raise AppError(
+                error
+                or f"No models discovered for {selected_provider} from GET /v1/models. Refresh models in Settings."
+            )
+        if not selected_model:
+            raise AppError(
+                f"No model is selected for {selected_provider}. Choose a discovered model in Settings."
+            )
         available_ids = {profile.id for profile in candidates}
         if selected_model not in available_ids:
-            if candidates:
-                selected_model = candidates[0].id
-            else:
-                raise AppError("Model list is unavailable from the provider")
+            raise AppError(
+                f"Selected model {selected_model!r} is not available from {selected_provider}. Refresh models in Settings."
+            )
     else:
         selected_model = None
     return selected_provider, selected_model
@@ -1329,12 +1336,11 @@ async def run_analysis(
         model_profile = await models.get_model(
             get_settings(), model, provider=provider
         )
-    except ValueError:
-        model_profile = (
-            models.colab_profile(get_settings())
-            if provider == "colab"
-            else (await models.get_models_for(get_settings(), provider))[0]
-        )
+    except ValueError as exc:
+        if provider == "colab":
+            model_profile = models.colab_profile(get_settings())
+        else:
+            raise AppError(str(exc)) from exc
     reasoning_effort = models.normalize_reasoning(
         model_profile, run.get("reasoningEffort"), speed
     )

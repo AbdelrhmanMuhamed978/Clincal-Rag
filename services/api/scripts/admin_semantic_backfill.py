@@ -1,7 +1,7 @@
 """Backfill LLM semantics and population for evidence chunks.
 
 Run inside the api container. Uses the workspace provider by default; pass
-``--provider groq --model openai/gpt-oss-120b`` to force one (useful while
+``--provider groq --model <discovered-model-id>`` to force one (useful while
 Colab is offline):
 
     python /app/scripts_admin_semantic_backfill.py [--provider P] [--model M] <document-id> [...]

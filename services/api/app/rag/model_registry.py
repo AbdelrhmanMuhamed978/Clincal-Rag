@@ -7,6 +7,7 @@ static profile is only a fallback when the provider is unreachable.
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -111,35 +112,12 @@ def speed_profile(value: str | None) -> SpeedProfile:
     return SPEED_PROFILES.get((value or "moderate").lower(), SPEED_PROFILES["moderate"])
 
 
-def _default_profile(model_id: str, settings: Settings | None = None) -> ModelProfile:
-    overrides: dict[str, Any] = {}
-    raw = getattr(settings, "external_model_profiles", "") if settings else ""
-    if raw.strip():
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict) and isinstance(parsed.get(model_id), dict):
-                overrides = parsed[model_id]
-        except json.JSONDecodeError:
-            overrides = {}
-    data = {
-        "id": model_id,
-        "name": model_id,
-        "contextWindow": 1_000_000,
-        "maxOutput": 16_000,
-        "reasoningEfforts": ["low", "high", "max"],
-        "supportsTools": True,
-        "supportsStreaming": True,
-        "source": "fallback",
-    }
-    data.update(overrides)
-    data["id"] = model_id
-    return ModelProfile.model_validate(data)
+_CATALOG_ERRORS: dict[str, str | None] = {"external": None, "groq": None}
 
 
-def configured_models(settings: Settings) -> list[ModelProfile]:
-    """Synchronous fallback only; use get_models() for live provider data."""
-    ids = settings.external_models or [settings.external_llm_model]
-    return [_default_profile(model_id, settings) for model_id in ids]
+def catalog_error(provider: str) -> str | None:
+    """Last live /v1/models discovery error for a provider (None when ok)."""
+    return _CATALOG_ERRORS.get(provider)
 
 
 GROQ_CONTEXT_WINDOW = 131_072
@@ -197,16 +175,12 @@ def _is_groq_chat_model(item: dict[str, Any]) -> bool:
     return context >= 2048
 
 
-def groq_models(settings: Settings) -> list[ModelProfile]:
-    """Static fallback; use fetch_groq_models() for live provider data."""
-    ids = settings.groq_models_list or [settings.groq_model]
-    return [_groq_profile(model_id, settings) for model_id in ids]
-
-
 async def fetch_groq_models(
     settings: Settings, *, refresh: bool = False
 ) -> list[ModelProfile]:
+    """Live discovery from Groq's OpenAI-compatible GET /models endpoint."""
     if not settings.groq_configured:
+        _CATALOG_ERRORS["groq"] = "Groq is not configured on the server (GROQ_API_KEY missing)."
         return []
     key = f"{settings.groq_base_url}|{settings.groq_api_key}"
     cached = _GROQ_CACHE.get(key)
@@ -228,18 +202,14 @@ async def fetch_groq_models(
         }
         if not items:
             raise ValueError("Groq returned no chat models")
-        preferred = [
-            model_id
-            for model_id in (settings.groq_models_list or [])
-            if model_id in items
-        ]
-        ordered = preferred + sorted(model_id for model_id in items if model_id not in preferred)
-        profiles = [_groq_profile(model_id, settings, items[model_id]) for model_id in ordered]
+        profiles = [_groq_profile(model_id, settings, items[model_id]) for model_id in items]
         _GROQ_CACHE[key] = (time.monotonic(), profiles)
+        _CATALOG_ERRORS["groq"] = None
         return profiles
     except Exception as exc:
         log.warning("groq_model_catalog_failed", error=str(exc))
-        return groq_models(settings)
+        _CATALOG_ERRORS["groq"] = f"GET /v1/models failed: {str(exc)[:240]}"
+        return []
 
 
 COLAB_MODEL_ID = "colab"
@@ -288,6 +258,8 @@ def _parse_provider_model(item: dict[str, Any]) -> ModelProfile | None:
     model_id = str(item.get("id") or "").strip()
     if not model_id:
         return None
+    if item.get("type") is None and _NON_CHAT_MODEL_RE.search(model_id):
+        return None
     return ModelProfile(
         id=model_id,
         name=str(item.get("name") or model_id),
@@ -308,11 +280,20 @@ def _parse_provider_model(item: dict[str, Any]) -> ModelProfile | None:
     )
 
 
+_NON_CHAT_MODEL_RE = re.compile(
+    r"(embed|whisper|tts|dall-e|moderation|audio|image|rerank|transcribe)", re.I
+)
+
+
 async def fetch_provider_models(
     settings: Settings, *, refresh: bool = False
 ) -> list[ModelProfile]:
+    """Live discovery from the external provider's GET /models endpoint."""
     if not settings.external_configured:
-        return configured_models(settings)
+        _CATALOG_ERRORS["external"] = (
+            "External LLM is not configured on the server (EXTERNAL_LLM_API_KEY missing)."
+        )
+        return []
     key = f"{settings.external_llm_base_url}|{settings.external_llm_api_key}|{settings.external_llm_session}"
     cached = _CACHE.get(key)
     if not refresh and cached and time.monotonic() - cached[0] < CACHE_TTL_SECONDS:
@@ -338,20 +319,15 @@ async def fetch_provider_models(
             )
             if profile
         ]
-        allowed = [model.strip() for model in settings.external_models if model.strip()]
-        if allowed:
-            by_id = {profile.id: profile for profile in profiles}
-            ordered = [by_id[model_id] for model_id in allowed if model_id in by_id]
-            preferred = set(allowed)
-            ordered += [profile for profile in profiles if profile.id not in preferred]
-            profiles = ordered
-        if profiles:
-            _CACHE[key] = (time.monotonic(), profiles)
-            return profiles
-        raise ValueError("Provider returned no chat models")
+        if not profiles:
+            raise ValueError("Provider returned no chat models")
+        _CACHE[key] = (time.monotonic(), profiles)
+        _CATALOG_ERRORS["external"] = None
+        return profiles
     except Exception as exc:
         log.warning("provider_model_catalog_failed", error=str(exc))
-        return configured_models(settings)
+        _CATALOG_ERRORS["external"] = f"GET /v1/models failed: {str(exc)[:240]}"
+        return []
 
 
 async def get_models(settings: Settings, *, refresh: bool = False) -> list[ModelProfile]:
@@ -376,22 +352,32 @@ async def get_model(
     if provider == "groq":
         profiles = await fetch_groq_models(settings)
         if not profiles:
-            raise ValueError("No Groq models are configured")
+            raise ValueError(
+                catalog_error("groq")
+                or "No Groq models discovered from GET /v1/models"
+            )
         if not model_id:
-            return profiles[0]
+            raise ValueError("No Groq model is selected for this workspace")
         for profile in profiles:
             if profile.id == model_id:
                 return profile
-        raise ValueError("Model is not available from the configured provider")
+        raise ValueError(
+            "Selected Groq model is not available from the provider; refresh models in Settings"
+        )
     models = await get_models(settings)
     if not models:
-        return _default_profile(settings.external_llm_model, settings)
+        raise ValueError(
+            catalog_error("external")
+            or "No external models discovered from GET /v1/models"
+        )
     if not model_id:
-        return models[0]
+        raise ValueError("No external model is selected for this workspace")
     for profile in models:
         if profile.id == model_id and profile.enabled:
             return profile
-    raise ValueError("Model is not available from the configured provider")
+    raise ValueError(
+        "Selected external model is not available from the provider; refresh models in Settings"
+    )
 
 
 def normalize_reasoning(

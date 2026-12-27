@@ -161,14 +161,18 @@ export function AskPage() {
   const selectedProvider = (provider || settingsQuery.data?.provider || "colab") as ProviderName;
   const externalModels = settingsQuery.data?.externalModels || [];
   const groqModels = settingsQuery.data?.groqModels || [];
-  const providerModels = selectedProvider === "groq" ? groqModels : externalModels;
+  const providerModels =
+    selectedProvider === "colab" ? [] : selectedProvider === "groq" ? groqModels : externalModels;
   const catalog = catalogQuery.data;
-  const selectedModel =
-    model ||
-    (providerModels.length ? providerModels[0] : "") ||
-    catalog?.defaultModel ||
-    settingsQuery.data?.model ||
-    "";
+  // Persisted workspace selection only; no auto-picked hardcoded fallback model.
+  const selectedModel = model || settingsQuery.data?.model || "";
+  const catalogError =
+    selectedProvider === "groq"
+      ? settingsQuery.data?.groqModelsError
+      : settingsQuery.data?.externalModelsError;
+  const modelReady =
+    selectedProvider === "colab" ||
+    (providerModels.length > 0 && Boolean(selectedModel) && providerModels.includes(selectedModel));
   const activeModel = catalog?.models.find((item) => item.id === selectedModel);
   const reasoningOptions = activeModel?.reasoningEfforts?.length
     ? activeModel.reasoningEfforts
@@ -304,8 +308,13 @@ export function AskPage() {
                 className="input"
                 value={selectedProvider}
                 onChange={(event) => {
-                  setProvider(event.target.value as ProviderName);
-                  setModel("");
+                  const next = event.target.value as ProviderName;
+                  setProvider(next);
+                  setModel(
+                    settingsQuery.data?.provider === next
+                      ? settingsQuery.data?.model || ""
+                      : "",
+                  );
                   setReasoningEffort("");
                 }}
               >
@@ -319,7 +328,7 @@ export function AskPage() {
               </select>
             </div>
             {selectedProvider !== "colab" && (
-              <div className="min-w-48">
+              <div className="min-w-56">
                 <Label htmlFor="model">{selectedProvider === "groq" ? "Groq model" : "External model"}</Label>
                 <select
                   id="model"
@@ -329,7 +338,14 @@ export function AskPage() {
                     setModel(event.target.value);
                     setReasoningEffort("");
                   }}
+                  disabled={providerModels.length === 0}
                 >
+                  <option value="">
+                    {providerModels.length === 0 ? "No models discovered" : "Select a model…"}
+                  </option>
+                  {selectedModel && !providerModels.includes(selectedModel) && (
+                    <option value={selectedModel}>{selectedModel} (not available)</option>
+                  )}
                   {providerModels.map((name) => (
                     <option key={name} value={name}>
                       {name}
@@ -381,11 +397,11 @@ export function AskPage() {
               </Button>
               {snapshot ? (
                 <>
-                  <Button variant="outline" onClick={() => extract.mutate()} disabled={extract.isPending}>
+                  <Button variant="outline" onClick={() => extract.mutate()} disabled={extract.isPending || !modelReady}>
                     {extract.isPending ? <Spinner /> : <Stethoscope className="h-4 w-4" />}
                     Re-extract
                   </Button>
-                  <Button onClick={confirmSnapshot} disabled={start.isPending || colabDown}>
+                  <Button onClick={confirmSnapshot} disabled={start.isPending || colabDown || !modelReady}>
                     {start.isPending ? <Spinner /> : <Brain className="h-4 w-4" />}
                     Confirm &amp; analyze
                   </Button>
@@ -393,7 +409,7 @@ export function AskPage() {
               ) : (
                 <Button
                   onClick={handleAnalyze}
-                  disabled={!message.trim() || start.isPending || extract.isPending || colabDown}
+                  disabled={!message.trim() || start.isPending || extract.isPending || colabDown || !modelReady}
                 >
                   {start.isPending || extract.isPending ? (
                     <Spinner />
@@ -405,6 +421,18 @@ export function AskPage() {
               )}
             </div>
           </div>
+          {!modelReady && (
+            <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                {providerModels.length === 0
+                  ? `No models discovered for ${selectedProvider} from GET /v1/models. ${
+                      catalogError || "Configure the provider and refresh models in Settings."
+                    }`
+                  : `No model is selected for ${selectedProvider}. Choose a discovered model or set the default in Settings.`}
+              </span>
+            </div>
+          )}
           <div className="mt-3">
             <ErrorText>{error}</ErrorText>
           </div>

@@ -123,19 +123,22 @@ async def test_generate_rejects_groq_when_on_prem(monkeypatch):
         await service.generate(provider="groq", prompt="hi", max_tokens=10)
 
 
-def test_groq_model_catalog_uses_provider_names():
+def test_groq_profile_uses_provider_names_and_reasoning_support():
     from app.rag import model_registry
 
     settings = SimpleNamespace(
-        groq_models_list=["openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
-        groq_model="openai/gpt-oss-120b",
         groq_base_url="https://api.groq.com/openai/v1",
     )
-    profiles = model_registry.groq_models(settings)
-    assert [profile.id for profile in profiles] == [
+    top = model_registry._groq_profile(
         "openai/gpt-oss-120b",
-        "llama-3.3-70b-versatile",
-    ]
-    assert {profile.provider for profile in profiles} == {"groq"}
-    assert profiles[0].reasoningEfforts == ["low", "medium", "high"]
-    assert profiles[1].reasoningEfforts == []
+        settings,
+        {"id": "openai/gpt-oss-120b", "name": "GPT OSS 120B", "supported_features": ["reasoning"]},
+    )
+    other = model_registry._groq_profile(
+        "llama-3.3-70b-versatile", settings, {"id": "llama-3.3-70b-versatile"}
+    )
+    assert top.id == "openai/gpt-oss-120b"
+    assert top.provider == "groq"
+    assert top.name == "GPT OSS 120B"
+    assert top.reasoningEfforts == ["low", "medium", "high"]
+    assert other.reasoningEfforts == []

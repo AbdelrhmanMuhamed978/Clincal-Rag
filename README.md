@@ -201,8 +201,6 @@ Set on the server:
 ```env
 EXTERNAL_LLM_BASE_URL=https://api.openai.com/v1
 EXTERNAL_LLM_API_KEY=sk-...
-EXTERNAL_LLM_MODEL=gpt-4.1-mini
-EXTERNAL_LLM_MODELS=gpt-4.1-mini,gpt-4.1,gpt-4o-mini
 ```
 
 Restart `api` and `worker`, then choose **External LLM** in workspace **Settings** or on the **Ask** screen. The provider and model are recorded on every run. API keys never reach the browser. If Colab is offline, external generation alone cannot retrieve sources.
@@ -218,8 +216,6 @@ Set on the server:
 ```env
 GROQ_BASE_URL=https://api.groq.com/openai/v1
 GROQ_API_KEY=gsk_...
-GROQ_MODEL=openai/gpt-oss-120b
-GROQ_MODELS=openai/gpt-oss-120b,openai/gpt-oss-20b,llama-3.3-70b-versatile
 ```
 
 Restart `api` and `worker`, then choose **Groq** in workspace **Settings**, the **Ask** screen, or the assistant. The model list is read live from the provider's `GET /models` (cached five minutes); `GROQ_MODELS` only pins the preferred order and is the fallback when the provider is unreachable. `INFERENCE_MODE=on_prem` blocks Groq the same way it blocks the external LLM.

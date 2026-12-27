@@ -98,7 +98,7 @@ export function AssistantPage() {
     : ["low", "default", "high", "max"];
 
   useEffect(() => {
-    if (catalog && !model) setModel(catalog.defaultModel);
+    if (catalog && !model) setModel(catalog.defaultModel || "");
   }, [catalog, model]);
 
   const approve = useMutation({

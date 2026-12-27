@@ -229,7 +229,7 @@ def test_duplicate_keys_are_reported() -> None:
         parse_env_text("TOP_K=1\nTOP_K=2\n")
 
 
-def test_external_llm_models_example_matches_default() -> None:
-    entry = _load()["EXTERNAL_LLM_MODELS"]
-    default = Settings.model_fields["external_llm_models"].default
-    assert entry.value == str(default)
+def test_env_example_has_no_hardcoded_model_fallback_keys() -> None:
+    entries = _load()
+    for key in ("EXTERNAL_LLM_MODEL", "EXTERNAL_LLM_MODELS", "GROQ_MODEL", "GROQ_MODELS"):
+        assert key not in entries

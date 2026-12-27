@@ -467,6 +467,9 @@ class InferenceSettingsOut(APIModel):
     colabConfigured: bool
     externalModels: list[str]
     groqModels: list[str] = Field(default_factory=list)
+    externalModelsError: str | None = None
+    groqModelsError: str | None = None
+    modelAvailable: bool = True
 
 
 class ProviderHealthOut(APIModel):

@@ -287,7 +287,8 @@ class ExternalLLMProvider:
         settings = get_settings()
         self.base_url = (base_url or settings.external_llm_base_url).rstrip("/")
         self.api_key = api_key if api_key is not None else settings.external_llm_api_key
-        self.default_model = default_model or settings.external_llm_model
+        # No hardcoded fallback model: the workspace selection is passed in.
+        self.default_model = default_model or ""
         self.timeout = timeout or settings.external_llm_timeout_seconds
         self.max_tokens = max_tokens or settings.external_llm_max_tokens
         self.missing_key_hint = missing_key_hint
@@ -308,7 +309,7 @@ class ExternalLLMProvider:
         return {
             "configured": self.configured,
             "ok": self.configured,
-            "model": self.default_model,
+            "model": self.default_model or None,
             "detail": None if self.configured else self.missing_key_hint,
         }
 
@@ -324,6 +325,11 @@ class ExternalLLMProvider:
         if not self.configured:
             raise ServiceUnavailable(self.missing_key_hint)
         selected_model = model or self.default_model
+        if not selected_model:
+            raise InferenceError(
+                f"No model selected for {self.label}. Discover models from the provider's "
+                "/v1/models endpoint and select one in Settings."
+            )
         # The external model can use a very large context, but output tokens are
         # the latency/cost driver. Keep a generous per-call ceiling so a
         # reasoning model cannot spend the full global cap on every step.
@@ -466,7 +472,7 @@ class GroqProvider(ExternalLLMProvider):
         super().__init__(
             base_url=settings.groq_base_url,
             api_key=settings.groq_api_key,
-            default_model=settings.groq_model,
+            default_model="",
             timeout=settings.groq_timeout_seconds,
             max_tokens=settings.groq_max_tokens,
             session="",
@@ -606,10 +612,9 @@ async def resolve_aux_provider(
         prefs = {}
     llm = (prefs or {}).get("llm") or {}
     provider = inference.auxiliary_provider(llm.get("provider"))
-    if provider == "external":
-        model = llm.get("model") or settings.external_llm_model
-    elif provider == "groq":
-        model = llm.get("model") or settings.groq_model
+    if provider in {"external", "groq"}:
+        # Persisted per-workspace selection only; no hardcoded fallback model.
+        model = llm.get("model") or None
     else:
         model = None
     return provider, model

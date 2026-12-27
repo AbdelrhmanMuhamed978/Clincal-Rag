@@ -61,12 +61,15 @@ def test_lab_normalization_handles_platelets_and_hemoglobin_units():
 
 
 def test_speed_profiles_and_reasoning_fallback():
-    settings = Settings(external_llm_models="deepseek-v4.1-flash")
     quick = model_registry.speed_profile("quick")
     thinker = model_registry.speed_profile("thinker")
     assert quick.maxChunks < thinker.maxChunks
     assert quick.composeAnswer is False
-    profile = model_registry._default_profile("deepseek-v4.1-flash", settings)
+    profile = model_registry.ModelProfile(
+        id="discovered-model",
+        name="Discovered Model",
+        reasoningEfforts=["low", "high", "max"],
+    )
     reasoning = model_registry.normalize_reasoning(profile, None, quick)
     assert reasoning == "low"
 

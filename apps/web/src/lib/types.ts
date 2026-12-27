@@ -238,6 +238,9 @@ export interface InferenceSettings {
   colabConfigured: boolean;
   externalModels: string[];
   groqModels?: string[];
+  externalModelsError?: string | null;
+  groqModelsError?: string | null;
+  modelAvailable?: boolean;
 }
 
 export interface ProviderHealth {
@@ -493,10 +496,13 @@ export interface SpeedProfile {
 export interface ModelCatalog {
   models: ModelProfile[];
   speeds: SpeedProfile[];
-  defaultModel: string;
+  defaultModel: string | null;
+  selectedModel?: string | null;
   provider?: string;
   externalConfigured: boolean;
   groqConfigured?: boolean;
+  externalModelsError?: string | null;
+  groqModelsError?: string | null;
 }
 
 export interface UsageSummary {

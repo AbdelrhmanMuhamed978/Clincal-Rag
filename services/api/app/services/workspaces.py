@@ -89,15 +89,28 @@ async def get_inference_settings(
     doc = await workspaces.get_settings(db, workspace_id)
     llm = (doc or {}).get("llm", {})
     provider = llm.get("provider") or settings.llm_provider
-    external_models = await model_registry.get_models(settings)
-    groq = await model_registry.get_models_for(settings, "groq")
+    external_models = (
+        await model_registry.get_models(settings)
+        if settings.external_configured
+        else []
+    )
+    groq = (
+        await model_registry.get_models_for(settings, "groq")
+        if settings.groq_configured
+        else []
+    )
     if provider == "external":
         available = external_models
     elif provider == "groq":
         available = groq
     else:
         available = []
-    model = llm.get("model") or (available[0].id if available else None)
+    # Persisted workspace selection only; never auto-pick a hardcoded model.
+    model = llm.get("model") or None
+    available_ids = {profile.id for profile in available}
+    model_available = (
+        True if provider == "colab" else bool(model and model in available_ids)
+    )
     return {
         "provider": provider,
         "model": model,
@@ -107,6 +120,9 @@ async def get_inference_settings(
         "colabConfigured": bool(settings.colab_base_url),
         "externalModels": [profile.id for profile in external_models],
         "groqModels": [profile.id for profile in groq],
+        "externalModelsError": model_registry.catalog_error("external"),
+        "groqModelsError": model_registry.catalog_error("groq"),
+        "modelAvailable": model_available,
     }
 
 
@@ -127,22 +143,40 @@ async def update_inference_settings(
                 "External LLM is not configured on the server. Set EXTERNAL_LLM_API_KEY first."
             )
         available = await model_registry.get_models(settings)
+        if not available:
+            raise AppError(
+                model_registry.catalog_error("external")
+                or "No models discovered from the external provider's GET /v1/models endpoint."
+            )
         available_ids = {profile.id for profile in available}
-        if model and model not in available_ids:
-            raise AppError("Model is not available from the configured provider")
-        model = model or (available[0].id if available else settings.external_llm_model)
+        if not model:
+            raise AppError("Select a discovered model for the external provider.")
+        if model not in available_ids:
+            raise AppError(
+                "Model is not available from the configured provider; refresh models."
+            )
     if provider == "groq":
         if not settings.groq_configured:
             raise AppError(
                 "Groq is not configured on the server. Set GROQ_API_KEY first."
             )
         groq_models = await model_registry.get_models_for(settings, "groq")
+        if not groq_models:
+            raise AppError(
+                model_registry.catalog_error("groq")
+                or "No models discovered from Groq's GET /v1/models endpoint."
+            )
         available_ids = {profile.id for profile in groq_models}
-        if model and model not in available_ids:
-            raise AppError("Model is not available from the configured provider")
-        model = model or (groq_models[0].id if groq_models else settings.groq_model)
-    if provider == "colab" and not settings.colab_base_url:
-        raise AppError("Colab inference URL is not configured")
+        if not model:
+            raise AppError("Select a discovered model for Groq.")
+        if model not in available_ids:
+            raise AppError(
+                "Model is not available from the configured provider; refresh models."
+            )
+    if provider == "colab":
+        if not settings.colab_base_url:
+            raise AppError("Colab inference URL is not configured")
+        model = None
     await workspaces.upsert_llm_settings(
         db,
         workspace_id=workspace_id,
