@@ -26,8 +26,10 @@ ENV_EXAMPLE = REPO_ROOT / ".env.example"
 
 # Consumed by infra/docker-compose.yml or services/inference, not by Settings.
 INFRA_ONLY_KEYS = {
+    "COLAB_DOCKER_BASE_URL",
     "GPU_MEMORY_UTILIZATION",
     "INFERENCE_TOKEN",
+    "LOCAL_INFERENCE_TOKEN",
     "MAX_LOADED_MODELS",
     "MAX_MODEL_LEN",
     "MONGO_ROOT_PASSWORD",
