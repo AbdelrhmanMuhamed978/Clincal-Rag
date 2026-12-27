@@ -114,3 +114,50 @@ def test_profile_prompt_never_offers_chunk_splitting_parameters():
 def test_prose_reply_is_rejected():
     with pytest.raises(_ProfileParseError):
         _parse_profile("Here is the plan you asked for.", 10)
+
+
+def test_flat_profile_shape_extracts_metadata_scope_and_exclusions():
+    raw = """{
+      "suggestedMetadata": {
+        "title": "Practice Guidelines for the Management of Bacterial Meningitis",
+        "society": "Infectious Diseases Society of America (IDSA)",
+        "year": 2004,
+        "gradeSystem": "IDSA"
+      },
+      "documentScope": "Adults with community-acquired bacterial meningitis; not intended for neonatal or nosocomial meningitis",
+      "excludePages": [1, 2, 18],
+      "hasTables": true,
+      "risks": ["2004 guideline"],
+      "confidence": 0.9
+    }"""
+    parsed = _parse_profile(raw, 18)
+    assert parsed.plan.chunkerStrategy == "structure_v3"
+    assert parsed.plan.excludePages == [1, 2, 18]
+    assert parsed.plan.gradeSystem == "idsa"
+    assert parsed.suggested["title"].startswith("Practice Guidelines")
+    assert parsed.suggested["year"] == 2004
+    assert parsed.scope.startswith("Adults with community-acquired")
+    assert parsed.has_tables is True
+    assert parsed.risks == ["2004 guideline"]
+
+
+def test_placeholder_and_filename_titles_are_rejected():
+    parsed = _parse_profile(
+        '{"suggestedMetadata": {"title": "Topic"}, "excludePages": []}', 5
+    )
+    assert "title" not in parsed.suggested
+    parsed = _parse_profile(
+        '{"suggestedMetadata": {"title": "meningitis IDSA.pdf"}}', 5
+    )
+    assert "title" not in parsed.suggested
+
+
+def test_strict_json_rejects_trailing_prose_and_bad_types():
+    with pytest.raises(_ProfileParseError):
+        _parse_profile(
+            '{"suggestedMetadata": {"title": "X"}} Here is the plan.', 5
+        )
+    with pytest.raises(_ProfileParseError):
+        _parse_profile('{"suggestedMetadata": "not-an-object"}', 5)
+    with pytest.raises(_ProfileParseError):
+        _parse_profile('{"excludePages": "1,2"}', 5)

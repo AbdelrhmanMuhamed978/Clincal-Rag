@@ -19,6 +19,7 @@ from app.models.schemas import (
     ChunkStatsOut,
     DocumentOut,
     DocumentProfileOut,
+    DocumentProfileUpdate,
     DocumentUpdate,
     JobRefOut,
     MessageOut,
@@ -59,6 +60,11 @@ async def _document_payloads(
         payload["hasPlan"] = bool(document.get("chunkingPlan"))
         payload["planSource"] = document.get("planSource")
         profile = document.get("documentProfile") or {}
+        profile_metadata = profile.get("metadata") or {}
+        profile_suggested = profile_metadata.get("suggested") or {}
+        payload["title"] = document.get("title") or ""
+        payload["profileTitle"] = profile_suggested.get("title") or ""
+        payload["documentScope"] = profile.get("documentScope") or ""
         fallback_error = next(
             (
                 str(risk).removeprefix("LLM profiler fallback: ").strip()
@@ -228,6 +234,7 @@ async def update_document(
         db,
         workspace_id,
         document_id,
+        title=body.title,
         society=body.society,
         year=body.year,
         guideline_status=body.guidelineStatus,
@@ -253,6 +260,7 @@ async def update_document(
             "fields": [
                 name
                 for name in (
+                    "title",
                     "society",
                     "year",
                     "guidelineStatus",
@@ -370,6 +378,88 @@ async def profile_document(
     )
 
 
+@router.patch("/{document_id}/profile", response_model=DocumentProfileOut)
+async def update_document_profile(
+    workspace_id: str,
+    document_id: str,
+    body: DocumentProfileUpdate,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> DocumentProfileOut:
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    document = await content.get_document(db, workspace_id, document_id)
+    if not document:
+        raise NotFound("Document not found")
+    from app.services import document_profile
+
+    profile = dict(document.get("documentProfile") or {})
+    existing_plan = dict(profile.get("plan") or document.get("chunkingPlan") or {})
+    exclude_pages = (
+        body.excludePages
+        if body.excludePages is not None
+        else list(existing_plan.get("excludePages") or [])
+    )
+    grade_system = (
+        body.gradeSystem
+        if body.gradeSystem is not None
+        else str(existing_plan.get("gradeSystem") or "")
+    )
+    notes = body.notes if body.notes is not None else str(existing_plan.get("notes") or "")
+    plan = document_profile._coerce_plan(
+        {"excludePages": exclude_pages, "gradeSystem": grade_system, "notes": notes},
+        int(document.get("pageCount") or 0) or 10_000,
+    )
+    profile["documentId"] = document_id
+    profile.setdefault("metadata", {})
+    profile.setdefault("samplePages", [])
+    profile["plan"] = plan.model_dump()
+    profile["planSource"] = "manual"
+    profile["planError"] = None
+    profile["documentScope"] = (
+        body.documentScope
+        if body.documentScope is not None
+        else str(profile.get("documentScope") or "")
+    )
+    profile["risks"] = list(profile.get("risks") or [])
+    profile["llmMeta"] = dict(profile.get("llmMeta") or {})
+    if not profile.get("createdAt"):
+        profile["createdAt"] = datetime.now(UTC)
+    if body.title is not None or body.society is not None or body.year is not None:
+        await content.update_document_metadata(
+            db,
+            workspace_id,
+            document_id,
+            title=body.title,
+            society=body.society,
+            year=body.year,
+        )
+    await content.set_document_profile(
+        db,
+        workspace_id=workspace_id,
+        document_id=document_id,
+        profile=profile,
+        plan=plan.model_dump(),
+        source="manual",
+    )
+    await audit.log_event(
+        db,
+        workspace_id=workspace_id,
+        user_id=str(user["_id"]),
+        action="document.profile_updated",
+        entity="document",
+        entity_id=document_id,
+        details={
+            "excludePages": plan.excludePages,
+            "gradeSystem": plan.gradeSystem,
+            "scope": bool(profile["documentScope"]),
+        },
+    )
+    return DocumentProfileOut(**profile)
+
+
 @router.patch("/{document_id}/chunking-plan", response_model=DocumentProfileOut)
 async def update_chunking_plan(
     workspace_id: str,
@@ -397,14 +487,27 @@ async def update_chunking_plan(
         "llmMeta": {},
         "createdAt": datetime.now(UTC),
     }
-    profile["plan"] = body.model_dump()
+    plan_payload = body.model_dump()
+    # Chunking is deterministic structure_v3; ignore any boundary overrides.
+    from app.services import document_profile
+
+    deterministic = document_profile._coerce_plan(
+        {
+            "excludePages": body.excludePages,
+            "gradeSystem": body.gradeSystem,
+            "notes": body.notes,
+        },
+        int(document.get("pageCount") or 0) or 10_000,
+    ).model_dump()
+    plan_payload.update(deterministic)
+    profile["plan"] = plan_payload
     profile["planSource"] = "manual"
     await content.set_document_profile(
         db,
         workspace_id=workspace_id,
         document_id=document_id,
         profile=profile,
-        plan=body.model_dump(),
+        plan=plan_payload,
         source="manual",
     )
     await audit.log_event(

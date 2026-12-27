@@ -206,6 +206,9 @@ class DocumentOut(APIModel):
     id: str
     workspaceId: str
     fileName: str
+    title: str | None = None
+    profileTitle: str | None = ""
+    documentScope: str | None = ""
     mimeType: str | None = None
     size: int | None = None
     status: str
@@ -233,6 +236,7 @@ class DocumentOut(APIModel):
 
 
 class DocumentUpdate(APIModel):
+    title: str | None = Field(default=None, max_length=500)
     society: str | None = None
     year: int | None = Field(default=None, ge=1900, le=2200)
     guidelineStatus: GuidelineStatus | None = None
@@ -240,6 +244,18 @@ class DocumentUpdate(APIModel):
     version: str | None = Field(default=None, max_length=60)
     publicationDate: datetime | None = None
     supersedes: str | None = None
+
+
+class DocumentProfileUpdate(APIModel):
+    """Manual edit of the document profile (metadata + exclusions + scope)."""
+
+    title: str | None = Field(default=None, max_length=500)
+    society: str | None = None
+    year: int | None = Field(default=None, ge=1900, le=2200)
+    documentScope: str | None = Field(default=None, max_length=500)
+    excludePages: list[int] | None = None
+    gradeSystem: str | None = None
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class PageOut(APIModel):

@@ -32,10 +32,10 @@ CHUNK_MAX_TOKENS = 500
 EMBEDDING_HEADER_CONTENT = "basic"
 PARENT_EXPANSION = False
 
-PROFILE_PROMPT = """You are a document ingestion metadata planner for a clinical guideline RAG system.
-Analyse the metadata, table of contents and sampled pages. Return ONLY JSON.
-Chunking is deterministic and fixed: do NOT propose chunk strategies, sizes,
-boundaries, overlap, heading detection or table splitting rules.
+PROFILE_PROMPT = """You are a document metadata planner for a clinical guideline RAG system.
+Analyse the metadata, table of contents and sampled pages (pages 1-2 include the
+title block in full). Return ONLY JSON. Chunking is deterministic and fixed:
+never propose chunk strategies, sizes, boundaries or overlap.
 
 Metadata:
 {metadata}
@@ -48,32 +48,35 @@ Sampled pages:
 
 Return exactly this shape:
 {{
-  "suggestedMetadata": {{"title": "", "society": "", "year": 2025}},
+  "suggestedMetadata": {{
+    "title": "exact guideline title from the title page",
+    "society": "publisher/society",
+    "year": 2025,
+    "gradeSystem": "idsa|kdigo|ssc|esc|generic|unknown"
+  }},
   "documentScope": "short scope and explicitly excluded populations",
-  "layout": "single-column|two-column|mixed",
+  "excludePages": [],
   "hasTables": true,
   "risks": ["short risk"],
-  "chunkingPlan": {{
-    "excludePages": [],
-    "gradeSystem": "idsa|kdigo|ssc|esc|generic|unknown",
-    "notes": "short note"
-  }},
   "confidence": 0.0
 }}
 
 Rules:
-- Never rewrite source text; you are not choosing chunk boundaries.
+- Extract the exact guideline title from page 1-2 title block. Never use the
+  filename, the PDF metadata if it is empty or generic, or a placeholder such
+  as "Topic" or "Untitled".
+- year is the publication year printed on the title page/citation line.
 - documentScope is one short sentence stating the target population/setting and
   any explicitly excluded populations, e.g. "Adults with HAP/VAP; not intended
   for immunosuppressed patients".
-- Exclude front matter pages only if they contain no clinical recommendations.
-- Use page numbers from the supplied sample.
+- excludePages lists only non-clinical pages (front matter, TOC, references)
+  that contain no clinical recommendations; use page numbers from the sample.
 - gradeSystem is only a suggestion for the recommendation grading style
   (idsa: "(A-II)"; kdigo: "(1A)" / "Not Graded"; ssc: "strong/weak
   recommendation, ... certainty evidence"; esc: "Class I, Level A";
   generic: ungraded wording; unknown if unsure). It is verified against the
   document text before use.
-- Return JSON only, no markdown.
+- Never rewrite source text. Return JSON only, no markdown fences or prose.
 """
 
 
@@ -93,16 +96,17 @@ class ParsedProfile:
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
+    """Strictly parse one JSON object (optionally wrapped in a single code fence)."""
     text = (raw or "").strip()
     if text.startswith("```"):
-        text = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
+        match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I)
+        if not match:
+            raise _ProfileParseError("LLM reply had an unterminated code fence")
+        text = match.group(1).strip()
+    if not text.startswith("{"):
         raise _ProfileParseError("LLM reply did not contain a JSON object")
     try:
-        data = json.loads(text[start : end + 1])
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise _ProfileParseError(f"LLM reply was not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
@@ -115,6 +119,18 @@ def _clean_scope(value: Any) -> str:
     return text[:400]
 
 
+_PLACEHOLDER_TITLES = {"", "topic", "untitled", "document", "pdf", "unknown", "none"}
+
+
+def _clean_title(value: Any) -> str:
+    text = " ".join(str(value or "").split())
+    if text.lower() in _PLACEHOLDER_TITLES:
+        return ""
+    if text.lower().endswith(".pdf"):
+        return ""
+    return text[:500]
+
+
 def _clean_suggestions(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
@@ -122,6 +138,11 @@ def _clean_suggestions(value: Any) -> dict[str, Any]:
     for key in ("title", "society", "year"):
         item = value.get(key)
         if item in (None, ""):
+            continue
+        if key == "title":
+            title = _clean_title(item)
+            if title:
+                cleaned["title"] = title
             continue
         if key == "year":
             if not isinstance(item, (int, float, str)):
@@ -179,18 +200,38 @@ def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan:
 
 def _parse_profile(raw: str, page_count: int) -> ParsedProfile:
     data = _extract_json(raw)
+    suggested_raw = data.get("suggestedMetadata")
+    if suggested_raw is not None and not isinstance(suggested_raw, dict):
+        raise _ProfileParseError("suggestedMetadata must be a JSON object")
+    suggested_data = dict(suggested_raw or {})
     plan_data = data.get("chunkingPlan")
-    if not isinstance(plan_data, dict):
-        plan_data = {
-            key: data[key]
-            for key in ("excludePages", "gradeSystem", "notes")
-            if key in data
-        }
-    plan = _coerce_plan(plan_data, page_count)
-    suggested = _clean_suggestions(data.get("suggestedMetadata"))
+    if plan_data is not None and not isinstance(plan_data, dict):
+        raise _ProfileParseError("chunkingPlan must be a JSON object")
+    plan_data = dict(plan_data or {})
+    # Accept the flat profile shape (preferred) and legacy nested chunkingPlan.
+    exclude_raw = data.get("excludePages", plan_data.get("excludePages", []))
+    if exclude_raw is not None and not isinstance(exclude_raw, list):
+        raise _ProfileParseError("excludePages must be a JSON list")
+    grade_raw = (
+        suggested_data.get("gradeSystem")
+        or data.get("gradeSystem")
+        or plan_data.get("gradeSystem")
+    )
+    notes = str(data.get("notes") or plan_data.get("notes") or "")[:300]
+    plan = _coerce_plan(
+        {
+            "excludePages": exclude_raw or [],
+            "gradeSystem": grade_raw,
+            "notes": notes,
+        },
+        page_count,
+    )
+    suggested = _clean_suggestions(suggested_data)
     raw_risks = data.get("risks")
+    if raw_risks is not None and not isinstance(raw_risks, list):
+        raise _ProfileParseError("risks must be a JSON list")
     risks = (
-        [str(risk)[:300] for risk in raw_risks[:12]]
+        [str(risk)[:300] for risk in (raw_risks or [])[:12]]
         if isinstance(raw_risks, list)
         else []
     )
@@ -227,15 +268,21 @@ def _sample_pages(
             candidates.add(page)
     for fraction in (0.25, 0.5, 0.75):
         candidates.add(max(1, min(page_count, int(page_count * fraction))))
-    pages = sorted({page for page in candidates if 1 <= page <= page_count})[:10]
+    ordered = sorted({page for page in candidates if 1 <= page <= page_count})
+    # Always keep pages 1-2 (title block) first; cap the rest to keep the
+    # request comfortably under small providers' tokens-per-minute limits.
+    pages = list(dict.fromkeys([1, 2, *ordered]))[:8]
+    pages = [page for page in pages if 1 <= page <= page_count]
     sampled: list[dict[str, Any]] = []
     for page_number in pages:
         page = pdf.load_page(page_number - 1)
         text = (page.get_text("text") or "").strip()
+        title_block = page_number <= 2
         sampled.append(
             {
                 "page": page_number,
-                "text": text[:1600],
+                "titleBlock": title_block,
+                "text": text[:5000 if title_block else 1400],
                 "empty": not bool(text),
             }
         )
@@ -348,10 +395,16 @@ async def profile_document(
     error: str | None = None
 
     if provider:
+        metadata_for_prompt = {
+            key: value for key, value in metadata.items() if key != "toc"
+        }
         prompt = PROFILE_PROMPT.format(
-            metadata=json.dumps(metadata, ensure_ascii=False),
+            metadata=json.dumps(metadata_for_prompt, ensure_ascii=False),
             toc=json.dumps(metadata["toc"], ensure_ascii=False),
             sample=json.dumps(sample, ensure_ascii=False),
+        )
+        max_profile_tokens = (
+            1800 if provider == "groq" else 2400 if provider == "colab" else 5000
         )
         for attempt in range(2):
             try:
@@ -364,7 +417,7 @@ async def profile_document(
                         + "\n\nYour previous reply could not be parsed. "
                         "Return only the JSON object, with no markdown fences or prose."
                     ),
-                    max_tokens=2400 if provider == "colab" else 10000,
+                    max_tokens=max_profile_tokens,
                     temperature=0.0,
                     model=model if provider in {"external", "groq"} else None,
                     meta=llm_meta,
@@ -434,11 +487,8 @@ async def profile_document(
                 break
 
     if not suggested:
-        suggested = {
-            key: metadata[key]
-            for key in ("title",)
-            if metadata.get(key)
-        }
+        fallback_title = _clean_title(metadata.get("title"))
+        suggested = {"title": fallback_title} if fallback_title else {}
     if metadata["emptyPages"]:
         risks.append(
             "Some pages have no extractable text; OCR may be required: "

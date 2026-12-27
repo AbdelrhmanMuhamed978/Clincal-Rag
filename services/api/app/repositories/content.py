@@ -96,6 +96,7 @@ async def update_document_metadata(
     workspace_id: str,
     document_id: str,
     *,
+    title: str | None = None,
     society: str | None = None,
     year: int | None = None,
     guideline_status: str | None = None,
@@ -104,6 +105,8 @@ async def update_document_metadata(
     publication_date: Any | None = None,
 ) -> None:
     fields: dict[str, Any] = {"updatedAt": now()}
+    if title is not None:
+        fields["title"] = title
     if society is not None:
         fields["society"] = society
     if year is not None:

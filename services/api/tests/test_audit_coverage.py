@@ -23,6 +23,7 @@ AUDITED_MUTATIONS: dict[tuple[str, str], str] = {
     ("app/api/v1/documents.py", "update_document"): "document.updated",
     ("app/api/v1/documents.py", "delete_document"): "document.deleted",
     ("app/api/v1/documents.py", "update_chunking_plan"): "document.plan_updated",
+    ("app/api/v1/documents.py", "update_document_profile"): "document.profile_updated",
     ("app/api/v1/documents.py", "fix_chunk_qa_issue"): "chunk_qa.fix_applied",
     ("app/api/v1/chunks.py", "review_chunk"): "chunk.updated",
     ("app/api/v1/chunks.py", "delete_chunk"): "chunk.archived",
