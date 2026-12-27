@@ -104,7 +104,11 @@ def test_outage_without_prior_llm_plan_writes_fallback(monkeypatch):
     result = _run(_document(with_prior=False), monkeypatch, stale_calls, profile_calls)
 
     assert result["planSource"] == "fallback"
-    assert result["plan"]["strategy"] == "page_bounded"
+    assert result["plan"]["chunkerStrategy"] == "structure_v3"
+    assert result["plan"]["targetTokens"] == 220
+    assert result["plan"]["maxTokens"] == 500
+    assert result["plan"]["embeddingHeaderContent"] == "basic"
+    assert result["plan"]["parentExpansion"] is False
     assert result["profileStale"] is False
     assert stale_calls == []
     assert len(profile_calls) == 1

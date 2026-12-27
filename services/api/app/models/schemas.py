@@ -135,10 +135,12 @@ class ChunkStatsOut(APIModel):
 
 
 class ChunkingPlan(APIModel):
+    # Legacy boundary fields remain for API/UI compatibility, but ingestion is
+    # always deterministic structure_v3; the LLM never controls chunking.
     strategy: Literal["page_bounded", "section_aware", "table_aware"] = "page_bounded"
     maxTokens: int = Field(default=500, ge=100, le=500)
     minTokens: int = Field(default=80, ge=0, le=300)
-    overlapTokens: int = Field(default=50, ge=0, le=300)
+    overlapTokens: int = Field(default=0, ge=0, le=300)
     preserveTables: bool = True
     excludePages: list[int] = Field(default_factory=list)
     detectHeadings: bool = True
@@ -146,6 +148,12 @@ class ChunkingPlan(APIModel):
     # Optional LLM suggestion for the recommendation grade system. It is only
     # a hint: chunk_units accepts it when the adapter finds >= 3 matches.
     gradeSystem: str = ""
+    # Adopted C4 defaults: structure_v3, target 220, max 500, basic header,
+    # parent expansion off. Deterministic; not LLM-controlled.
+    chunkerStrategy: Literal["page_bounded_v2", "structure_v3"] = "structure_v3"
+    targetTokens: int = Field(default=220, ge=50, le=500)
+    embeddingHeaderContent: Literal["basic", "structured"] = "basic"
+    parentExpansion: bool = False
 
 
 class DocumentProfileOut(APIModel):
@@ -158,6 +166,9 @@ class DocumentProfileOut(APIModel):
     model: str | None = None
     confidence: float | None = None
     risks: list[str] = Field(default_factory=list)
+    documentScope: str = ""
+    layout: str = ""
+    hasTables: bool | None = None
     llmMeta: dict[str, Any] = Field(default_factory=dict)
     profileStale: bool = False
     profileError: str | None = None
@@ -265,6 +276,8 @@ class ChunkOut(APIModel):
     text: str
     contextHeader: str | None = ""
     semantic: str | None = ""
+    semanticStatus: str | None = None
+    semanticError: str | None = None
     chunkerVersion: str | None = None
     chunkIndex: int
     status: str

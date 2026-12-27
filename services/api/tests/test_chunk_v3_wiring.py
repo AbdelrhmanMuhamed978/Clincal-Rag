@@ -571,17 +571,18 @@ def test_document_profile_coerces_grade_system_suggestion() -> None:
         '{"chunkingPlan": {"strategy": "section_aware", "gradeSystem": "KDIGO"}, '
         '"confidence": 0.8}'
     )
-    plan, _, _, _ = document_profile._parse_profile(raw, 10)
-    assert plan.gradeSystem == "kdigo"
+    parsed = document_profile._parse_profile(raw, 10)
+    assert parsed.plan.gradeSystem == "kdigo"
     raw_unknown = (
         '{"chunkingPlan": {"strategy": "section_aware", "gradeSystem": "made-up"}}'
     )
-    plan, _, _, _ = document_profile._parse_profile(raw_unknown, 10)
-    assert plan.gradeSystem == ""
-    plan, _, _, _ = document_profile._parse_profile(
+    parsed = document_profile._parse_profile(raw_unknown, 10)
+    assert parsed.plan.gradeSystem == ""
+    parsed = document_profile._parse_profile(
         '{"chunkingPlan": {"strategy": "page_bounded"}}', 10
     )
-    assert plan.gradeSystem == ""
+    assert parsed.plan.gradeSystem == ""
+    assert parsed.plan.chunkerStrategy == "structure_v3"
     assert "gradeSystem" in document_profile.PROFILE_PROMPT
 
 

@@ -145,15 +145,17 @@ class Settings(BaseSettings):
     parent_expansion: bool = False
     parent_expansion_budget_tokens: int = 800
 
-    # Chunking
+    # Chunking is 100% deterministic (structure_v3); there is no LLM chunking
+    # switch. The LLM only proposes metadata/excluded pages/scope and optional
+    # batched semantic summaries (separate non-blocking ARQ job).
     chunk_max_tokens: int = 500
-    chunker_llm_enabled: bool = False
     # Prepends document/section/page context to the embedded text (stored
     # verbatim text is never changed). LLM semantics are optional and
     # best-effort; when disabled only the deterministic header is embedded.
     chunk_context_headers: bool = True
     chunk_semantic_enabled: bool = True
-    chunk_semantic_max_chunks: int = 120
+    # Batched, non-blocking semantic enrichment: chunks per LLM request.
+    semantic_batch_size: int = 12
     # Running header/footer detection: top/bottom band fraction, minimum page
     # count, and minimum fraction of pages a line must repeat on.
     chunk_boilerplate_band_ratio: float = 0.12

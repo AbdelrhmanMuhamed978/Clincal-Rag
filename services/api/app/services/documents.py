@@ -174,7 +174,7 @@ async def profile_only(
     pdf = pymupdf.open(stream=data, filetype="pdf")
     try:
         if progress:
-            await progress(35, "Sampling pages and planning chunking")
+            await progress(35, "Sampling pages and profiling document")
         return await document_profile.profile_document(
             db,
             document=document,

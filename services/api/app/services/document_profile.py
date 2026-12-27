@@ -1,14 +1,18 @@
-"""LLM-assisted document profiling and chunking-plan generation.
+"""LLM-assisted document metadata, scope and non-content-page profiling.
 
-The LLM only proposes ingestion metadata and a plan. It never writes chunk
-text; the deterministic chunker remains the source of truth.
+The LLM only proposes metadata (title/society/year), a short document scope
+with excluded populations, excluded non-content pages and a grade-system hint.
+It never controls chunk boundaries or sizes: chunking is 100% deterministic
+``structure_v3`` (target 220, max 500, basic header, parent expansion off), and
+the deterministic chunker remains the source of truth for all chunk text.
 """
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any
 
 import pymupdf
 
@@ -20,8 +24,18 @@ from app.services.inference import InferenceError, resolve_aux_provider
 
 log = get_logger(__name__)
 
-PROFILE_PROMPT = """You are a document ingestion planner for a clinical guideline RAG system.
+# Adopted C4 deterministic chunking defaults. These are fixed in code and are
+# never read from or overridden by the LLM reply.
+CHUNKER_STRATEGY = "structure_v3"
+CHUNK_TARGET_TOKENS = 220
+CHUNK_MAX_TOKENS = 500
+EMBEDDING_HEADER_CONTENT = "basic"
+PARENT_EXPANSION = False
+
+PROFILE_PROMPT = """You are a document ingestion metadata planner for a clinical guideline RAG system.
 Analyse the metadata, table of contents and sampled pages. Return ONLY JSON.
+Chunking is deterministic and fixed: do NOT propose chunk strategies, sizes,
+boundaries, overlap, heading detection or table splitting rules.
 
 Metadata:
 {metadata}
@@ -35,17 +49,12 @@ Sampled pages:
 Return exactly this shape:
 {{
   "suggestedMetadata": {{"title": "", "society": "", "year": 2025}},
+  "documentScope": "short scope and explicitly excluded populations",
   "layout": "single-column|two-column|mixed",
   "hasTables": true,
   "risks": ["short risk"],
   "chunkingPlan": {{
-    "strategy": "section_aware|page_bounded|table_aware",
-    "maxTokens": 400,
-    "minTokens": 80,
-    "overlapTokens": 50,
-    "preserveTables": true,
     "excludePages": [],
-    "detectHeadings": true,
     "gradeSystem": "idsa|kdigo|ssc|esc|generic|unknown",
     "notes": "short note"
   }},
@@ -53,9 +62,11 @@ Return exactly this shape:
 }}
 
 Rules:
-- Never rewrite source text; you are only choosing chunk boundaries.
-- Keep recommendation boxes, tables and their headings together.
-- Exclude front matter only if it contains no clinical recommendations.
+- Never rewrite source text; you are not choosing chunk boundaries.
+- documentScope is one short sentence stating the target population/setting and
+  any explicitly excluded populations, e.g. "Adults with HAP/VAP; not intended
+  for immunosuppressed patients".
+- Exclude front matter pages only if they contain no clinical recommendations.
 - Use page numbers from the supplied sample.
 - gradeSystem is only a suggestion for the recommendation grading style
   (idsa: "(A-II)"; kdigo: "(1A)" / "Not Graded"; ssc: "strong/weak
@@ -67,21 +78,18 @@ Rules:
 
 
 class _ProfileParseError(ValueError):
-    """The provider replied, but the reply was not a usable plan."""
+    """The provider replied, but the reply was not a usable profile."""
 
 
-_STRATEGIES = {"page_bounded", "section_aware", "table_aware"}
-_STRATEGY_ALIASES = {
-    "page": "page_bounded",
-    "pagebounded": "page_bounded",
-    "fixed": "page_bounded",
-    "section": "section_aware",
-    "sectionaware": "section_aware",
-    "semantic": "section_aware",
-    "heading": "section_aware",
-    "table": "table_aware",
-    "tableaware": "table_aware",
-}
+@dataclass(frozen=True)
+class ParsedProfile:
+    plan: ChunkingPlan
+    suggested: dict[str, Any]
+    risks: list[str]
+    confidence: float | None
+    scope: str
+    layout: str
+    has_tables: bool | None
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
@@ -102,92 +110,83 @@ def _extract_json(raw: str) -> dict[str, Any]:
     return data
 
 
-def _as_bool(value: Any, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    if isinstance(value, (int, float)):
-        return bool(value)
-    return default
+def _clean_scope(value: Any) -> str:
+    text = " ".join(str(value or "").split())
+    return text[:400]
 
 
-def _as_int(value: Any, default: int, low: int, high: int) -> int:
-    try:
-        number = int(float(value))
-    except (TypeError, ValueError):
-        return default
-    return max(low, min(high, number))
-
-
-def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan | None:
+def _clean_suggestions(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
-        return None
-    strategy = (
-        str(value.get("strategy") or "")
-        .strip()
-        .lower()
-        .replace("-", "_")
-        .replace(" ", "_")
-    )
-    strategy = _STRATEGY_ALIASES.get(strategy, strategy)
-    if strategy not in _STRATEGIES:
-        strategy = "page_bounded"
+        return {}
+    cleaned: dict[str, Any] = {}
+    for key in ("title", "society", "year"):
+        item = value.get(key)
+        if item in (None, ""):
+            continue
+        if key == "year":
+            if not isinstance(item, (int, float, str)):
+                continue
+            try:
+                item = int(item)
+            except (TypeError, ValueError):
+                continue
+            if not 1900 <= item <= 2200:
+                continue
+        cleaned[key] = str(item)[:200] if key != "year" else item
+    return cleaned
+
+
+def _clean_layout(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in {"single-column", "two-column", "mixed"} else ""
+
+
+def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan:
+    """Build the fixed deterministic plan; the LLM may only pick exclusions.
+
+    Any chunk-splitting fields in the reply (strategy, maxTokens, minTokens,
+    overlapTokens, preserveTables, detectHeadings) are ignored so the LLM can
+    never alter how structure_v3 cuts text.
+    """
+    data = value if isinstance(value, dict) else {}
     excluded: list[int] = []
-    for page in value.get("excludePages") or []:
+    for page in data.get("excludePages") or []:
         try:
             number = int(page)
         except (TypeError, ValueError):
             continue
         if 1 <= number <= page_count:
             excluded.append(number)
-    max_tokens = _as_int(value.get("maxTokens"), 400, 100, 500)
-    min_tokens = _as_int(
-        value.get("minTokens"), 80, 0, min(300, max_tokens)
-    )
-    strategy = cast(
-        Literal["page_bounded", "section_aware", "table_aware"], strategy
-    )
     return ChunkingPlan(
-        strategy=strategy,
-        maxTokens=max_tokens,
-        minTokens=min_tokens,
-        overlapTokens=_as_int(value.get("overlapTokens"), 0, 0, 100),
-        preserveTables=_as_bool(value.get("preserveTables"), True),
+        strategy="page_bounded",
+        maxTokens=CHUNK_MAX_TOKENS,
+        minTokens=80,
+        overlapTokens=0,
+        preserveTables=True,
         excludePages=sorted(set(excluded)),
-        detectHeadings=_as_bool(value.get("detectHeadings"), True),
-        notes=str(value.get("notes") or "")[:300],
+        detectHeadings=True,
+        notes=str(data.get("notes") or "")[:300],
         gradeSystem=rec_adapters.normalize_adapter_name(
-            value.get("gradeSystem")
+            data.get("gradeSystem")
         )
         or "",
+        chunkerStrategy=CHUNKER_STRATEGY,
+        targetTokens=CHUNK_TARGET_TOKENS,
+        embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
+        parentExpansion=PARENT_EXPANSION,
     )
 
 
-def _parse_profile(
-    raw: str, page_count: int
-) -> tuple[ChunkingPlan, dict[str, Any], list[str], float | None]:
+def _parse_profile(raw: str, page_count: int) -> ParsedProfile:
     data = _extract_json(raw)
     plan_data = data.get("chunkingPlan")
     if not isinstance(plan_data, dict):
         plan_data = {
             key: data[key]
-            for key in (
-                "strategy",
-                "maxTokens",
-                "minTokens",
-                "overlapTokens",
-                "preserveTables",
-                "excludePages",
-                "detectHeadings",
-                "gradeSystem",
-                "notes",
-            )
+            for key in ("excludePages", "gradeSystem", "notes")
             if key in data
         }
     plan = _coerce_plan(plan_data, page_count)
-    if plan is None:
-        raise _ProfileParseError("LLM reply had no chunkingPlan object")
     suggested = _clean_suggestions(data.get("suggestedMetadata"))
     raw_risks = data.get("risks")
     risks = (
@@ -201,7 +200,18 @@ def _parse_profile(
             confidence = max(0.0, min(1.0, float(data["confidence"])))
         except (TypeError, ValueError):
             confidence = None
-    return plan, suggested, risks, confidence
+    has_tables = data.get("hasTables")
+    if not isinstance(has_tables, bool):
+        has_tables = None
+    return ParsedProfile(
+        plan=plan,
+        suggested=suggested,
+        risks=risks,
+        confidence=confidence,
+        scope=_clean_scope(data.get("documentScope")),
+        layout=_clean_layout(data.get("layout")),
+        has_tables=has_tables,
+    )
 
 
 def _sample_pages(
@@ -287,37 +297,22 @@ def _metadata(
 
 
 def _fallback_plan() -> ChunkingPlan:
+    """Deterministic fallback matching the adopted structure_v3 defaults."""
     return ChunkingPlan(
         strategy="page_bounded",
-        maxTokens=400,
+        maxTokens=CHUNK_MAX_TOKENS,
         minTokens=80,
-        overlapTokens=50,
+        overlapTokens=0,
         preserveTables=True,
         excludePages=[],
         detectHeadings=True,
-        notes="Deterministic fallback; no LLM profile available.",
+        notes="Deterministic fallback; structure_v3 defaults (no LLM profile).",
+        gradeSystem="",
+        chunkerStrategy=CHUNKER_STRATEGY,
+        targetTokens=CHUNK_TARGET_TOKENS,
+        embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
+        parentExpansion=PARENT_EXPANSION,
     )
-
-
-def _clean_suggestions(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        return {}
-    cleaned: dict[str, Any] = {}
-    for key in ("title", "society", "year"):
-        item = value.get(key)
-        if item in (None, ""):
-            continue
-        if key == "year":
-            if not isinstance(item, (int, float, str)):
-                continue
-            try:
-                item = int(item)
-            except (TypeError, ValueError):
-                continue
-            if not 1900 <= item <= 2200:
-                continue
-        cleaned[key] = str(item)[:200] if key != "year" else item
-    return cleaned
 
 
 async def profile_document(
@@ -345,6 +340,9 @@ async def profile_document(
     suggested: dict[str, Any] = {}
     risks: list[str] = []
     confidence: float | None = None
+    scope = ""
+    llm_layout = ""
+    llm_has_tables: bool | None = None
     plan = _fallback_plan()
     source = "fallback"
     error: str | None = None
@@ -371,9 +369,14 @@ async def profile_document(
                     model=model if provider in {"external", "groq"} else None,
                     meta=llm_meta,
                 )
-                plan, suggested, risks, confidence = _parse_profile(
-                    raw, page_count
-                )
+                parsed = _parse_profile(raw, page_count)
+                plan = parsed.plan
+                suggested = parsed.suggested
+                risks = parsed.risks
+                confidence = parsed.confidence
+                scope = parsed.scope
+                llm_layout = parsed.layout
+                llm_has_tables = parsed.has_tables
                 source = "llm"
                 error = None
                 break
@@ -455,6 +458,13 @@ async def profile_document(
         "model": model if source == "llm" else None,
         "confidence": confidence,
         "risks": risks,
+        "documentScope": scope,
+        "layout": llm_layout or metadata["layout"],
+        "hasTables": (
+            llm_has_tables
+            if llm_has_tables is not None
+            else metadata["hasTables"]
+        ),
         "llmMeta": llm_meta,
         "profileStale": False,
         "profileError": None,

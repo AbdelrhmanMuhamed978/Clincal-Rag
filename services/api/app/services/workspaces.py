@@ -43,7 +43,8 @@ def default_config() -> dict[str, Any]:
         },
         "chunking": {
             "maxTokens": settings.chunk_max_tokens,
-            "llmEnabled": settings.chunker_llm_enabled,
+            # Chunking is deterministic; no LLM chunking switch exists.
+            "llmEnabled": False,
         },
         # Verifier thresholds are environment-only (VERIFIER_LOCKED /
         # MIN_QUOTE_MATCH). There is deliberately no workspace "safety" block:
