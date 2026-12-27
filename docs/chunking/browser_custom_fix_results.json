@@ -1,0 +1,65 @@
+{
+ "checks": {
+  "custom_grade": {
+   "tag": "INPUT",
+   "persisted_NICE_custom": "NICE-custom",
+   "persisted_kdigo": "kdigo",
+   "ok": true
+  },
+  "viewer_full_chunk": {
+   "dom_chars": 1004,
+   "api_chars": 1004,
+   "matches_api_exactly": true,
+   "has_ellipsis": false,
+   "rects": 17,
+   "pageInput": "1"
+  },
+  "ask_provider": {
+   "provider": "external",
+   "model": "openai/gpt-oss-120b"
+  },
+  "ask_septic_shock": {
+   "status": "done",
+   "error": null,
+   "source": "llm",
+   "bottomLine": "For adults with septic shock, the guidelines suggest administering at least 30 mL/kg of IV crystalloid within the first 3 hours and using crystalloids as the first‑line resuscitation fluid [C5][C8][C1].",
+   "notCovered": [],
+   "gate": "pass",
+   "gateScore": 0.99911,
+   "items": 6,
+   "model": "openai/gpt-oss-120b"
+  },
+  "ask_SSC-17": {
+   "status": "done",
+   "error": null,
+   "source": "llm",
+   "bottomLine": "For a patient weighing 70 kg and 1.7 m tall, the SSC table lists a fluid volume of 2.1 L (30 mL/kg)【C5】.",
+   "notCovered": [],
+   "gate": "gray",
+   "gateScore": 0.95096,
+   "items": 1,
+   "model": "openai/gpt-oss-120b"
+  },
+  "ask_E5-O01": {
+   "status": "failed",
+   "error": "External LLM returned HTTP 429: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kt8q8fwme9gav729gcqcwa5s` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5302, Requested 3590. Please try again in 6.69s. Need more tokens? Upgrade to Dev Tier today at https://conso",
+   "source": null,
+   "bottomLine": "",
+   "notCovered": null,
+   "gate": null,
+   "gateScore": null,
+   "items": 0,
+   "model": null
+  }
+ },
+ "screenshots": [
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\16_custom_grade_ui.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\17_viewer_full_chunk_text.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\ask_septic_shock_current.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\ask_SSC-17_current.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\ask_E5-O01_current.png"
+ ],
+ "console_errors": [],
+ "page_errors": [],
+ "failed_requests": []
+}

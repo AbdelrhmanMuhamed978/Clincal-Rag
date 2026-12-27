@@ -95,3 +95,24 @@ Browser Ask sweep: **console errors 0, page errors 0, failed network requests 0*
 
 - Live LLM **document re-profiling** still fails through this tunnel with HTTP 524 (the profile prompt is too large/slow for the ~100 s Cloudflare cap even after trimming to 6 pages / 4000-char title block / 900-char other pages / 1800 output tokens). The meningitis profile was restored to its curated `manual` state after this test; all six curated metadata/scope profiles remain in place. Re-profiling can be retried when the provider is reachable without the short tunnel timeout.
 - `docs/STATE.md` updated; backend suite passes except the pre-existing intentional E5 dev-ratio invariant (with `ASSISTANT_ENABLED=false` override for the live `.env` setting).
+
+
+## Addendum 2 (2026-12-27): customizable grade labels, chunk-preview mismatch, `chat_template_kwargs` fallback
+
+Design principle: the platform is **generic across medical guidelines**, not specific to the six test PDFs. Grade-system labels, scope, metadata and exclusions are free/customizable; built-in adapters (`idsa`, `kdigo`, `ssc`, `esc`, `generic`) are only optional extraction hints.
+
+1. **Customizable grade system (`0edafb9`)**:
+   - Profile UI grade system is now a free-text `<Input>` with `<datalist>` suggestions (not a restricted dropdown); `gradeSystem` accepts custom labels (`_clean_grade_system` keeps custom names, maps known aliases, treats `unknown/none/ungraded` as empty).
+   - Prompt updated to allow any guideline grading style label. Browser verified: custom `NICE-custom` and `kdigo` persisted across reload; restored to `idsa`. Screenshot `16_custom_grade_ui.png`.
+2. **"Chunk content differs from PDF" (`0edafb9`)**:
+   - Root cause: the screenshot was **Source Viewer → Chunks tab** (`DocumentViewerPage`), whose list items used `line-clamp-4` (4-line preview with `…`) while the PDF highlights the **full** chunk text. The highlight was accurate to the full 1,004-character chunk.
+   - Removed `line-clamp-4` (and added page-range label for multi-page units). Browser verified on meningitis OBJECTIVES: DOM preview **1,004 chars == API chunk 1,004 chars**, `matches_api_exactly=true`, `has_ellipsis=false`, 17 highlight rects on page 1. Screenshot `17_viewer_full_chunk_text.png`.
+3. **`chat_template_kwargs` HTTP 400 + current External endpoint**:
+   - External endpoint in `.env` is now Groq (`https://api.groq.com/openai/v1`), which rejects `chat_template_kwargs` with HTTP 400. Provider now retries without `chat_template_kwargs` on HTTP 400 (unit + live tested, `0edafb9`); `.env` also sets `EXTERNAL_LLM_DISABLE_THINKING=false` for Groq so it doesn't send it in the first place.
+   - External model discovery filter tightened (`79daf64`) to exclude audio/TTS/prompt-guard/safeguard models; live discovered chat models: `qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-20b`, `openai/gpt-oss-120b`. Selected workspace model: **`openai/gpt-oss-120b`** (health online · model match). The old `medgemma-2` selection on Groq was invalid (404 model_not_found).
+4. **Live profiler re-test**: meningitis profile job on Groq `openai/gpt-oss-120b` completed in **4.1 s** with `planSource=llm`, no error, correct title and year 2004, `documentScope="Patients of all ages with suspected bacterial meningitis; does not address viral or fungal meningitis"`, and custom grade label `"IDSA‑USPHS grading"`. It suggested `excludePages=[1,2]`; we restored the curated manual profile (`excludePages=[]`, scope preserved) so the already-indexed corpus is not altered.
+5. **Ask on current provider (`openai/gpt-oss-120b`)**:
+   - Septic shock: gate pass 0.9991, `answer.source=llm`, crystalloids + ≥30 mL/kg within 3 h.
+   - SSC-17: `answer.source=llm`, **2.1 L** (`【C5】` — also added full-width citation bracket support `246e40c`).
+   - E5-O01: first attempt hit Groq 8K TPM 429 after back-to-back runs (UI surfaced the honest 429 error; console/network 0). After 15 s pacing: **done, gate gray, 0 items, `not_covered`**, model `openai/gpt-oss-120b`; console errors 0, failed requests 0. Screenshot `ask_E5-O01_current.png`.
+   - Known operational note: Groq free tier 8K TPM rate limit can reject rapid back-to-back runs; `EXTERNAL_LLM_DISABLE_THINKING` remains available (with automatic fallback) for reasoning models that support `chat_template_kwargs`.
