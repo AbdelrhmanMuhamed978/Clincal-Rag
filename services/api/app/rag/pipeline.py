@@ -1693,7 +1693,13 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         max_tokens=meta.get("max_tokens"),
     )
     stems = p.get("topic") if "topic" in p else topic_stems(p["title"])
-    abstained = (out or "").strip().upper().startswith("NOT_FOUND")
+    # Gray-zone guard explicitly tells the model to output NOT_FOUND when the
+    # retrieved sources are adjacent-topic only; honor that abstention instead
+    # of running deterministic fallback extraction on those same sources.
+    abstained = (
+        (out or "").strip().upper().startswith("NOT_FOUND")
+        and ret.get("gateZone") == "gray"
+    )
     items = parse_items(out)
     for it in items:
         entry, issues = _checked_entry(
