@@ -57,6 +57,21 @@ export interface ChunkingPlan {
   excludePages: number[];
   detectHeadings: boolean;
   notes: string;
+  gradeSystem?: string;
+  chunkerStrategy?: "page_bounded_v2" | "structure_v3";
+  targetTokens?: number;
+  embeddingHeaderContent?: "basic" | "structured";
+  parentExpansion?: boolean;
+}
+
+export interface DocumentProfileUpdate {
+  title?: string | null;
+  society?: string | null;
+  year?: number | null;
+  documentScope?: string | null;
+  excludePages?: number[];
+  gradeSystem?: string | null;
+  notes?: string | null;
 }
 
 export interface DocumentProfile {
@@ -80,6 +95,9 @@ export interface DocumentProfile {
   model?: string | null;
   confidence?: number | null;
   risks: string[];
+  documentScope?: string;
+  layout?: string;
+  hasTables?: boolean | null;
   llmMeta: Record<string, unknown>;
   profileStale?: boolean;
   profileError?: string | null;
@@ -107,6 +125,9 @@ export interface DocumentItem {
   id: string;
   workspaceId: string;
   fileName: string;
+  title?: string | null;
+  profileTitle?: string | null;
+  documentScope?: string | null;
   mimeType?: string;
   size?: number;
   status: string;
@@ -147,6 +168,8 @@ export interface Chunk {
   text: string;
   contextHeader?: string | null;
   semantic?: string | null;
+  semanticStatus?: string | null;
+  semanticError?: string | null;
   chunkIndex: number;
   status: string;
   strength?: string;

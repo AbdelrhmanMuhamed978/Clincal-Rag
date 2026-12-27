@@ -81,13 +81,10 @@ export function WorkflowPage() {
     // Preserve per-workspace fields this form does not edit (chunking).
     // Verifier thresholds are environment-only, so any legacy safety block is
     // dropped instead of being republished as if it changed verification.
-    const chunking =
-      (baseConfig.chunking as Record<string, unknown> | undefined) ?? {
-        maxTokens: 500,
-        llmEnabled: false,
-      };
     const baseWithoutSafety = { ...baseConfig };
     delete baseWithoutSafety.safety;
+    // Chunking is deterministic structure_v3 and no longer workspace-configurable.
+    delete baseWithoutSafety.chunking;
     return {
       ...baseWithoutSafety,
       prompts: {
@@ -105,7 +102,6 @@ export function WorkflowPage() {
         maxProblems: Number(maxProblems),
         includeDraft,
       },
-      chunking,
     };
   }, [
     baseConfig,

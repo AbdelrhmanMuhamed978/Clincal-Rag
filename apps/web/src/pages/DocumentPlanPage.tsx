@@ -6,13 +6,15 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  FileText,
   ListChecks,
+  Lock,
   RefreshCw,
   Save,
   Scissors,
 } from "lucide-react";
 import { get, patch, post } from "@/lib/api";
-import type { ChunkingPlan, DocumentItem, DocumentProfile } from "@/lib/types";
+import type { DocumentItem, DocumentProfile, DocumentProfileUpdate } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -27,16 +29,7 @@ interface JobRef {
   jobId: string;
 }
 
-const DEFAULT_PLAN: ChunkingPlan = {
-  strategy: "page_bounded",
-  maxTokens: 400,
-  minTokens: 80,
-  overlapTokens: 0,
-  preserveTables: true,
-  excludePages: [],
-  detectHeadings: true,
-  notes: "Deterministic fallback",
-};
+const GRADE_SYSTEMS = ["", "idsa", "kdigo", "ssc", "esc", "generic", "unknown"];
 
 function parseExcluded(value: string): number[] {
   return Array.from(
@@ -49,6 +42,15 @@ function parseExcluded(value: string): number[] {
   ).sort((a, b) => a - b);
 }
 
+function FixedRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-1.5 text-sm last:border-b-0">
+      <span className="text-slate-500">{label}</span>
+      <span className="font-mono text-xs font-medium text-slate-800">{value}</span>
+    </div>
+  );
+}
+
 export function DocumentPlanPage() {
   const { workspaceId, documentId } = useParams<{
     workspaceId: string;
@@ -57,8 +59,13 @@ export function DocumentPlanPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
-  const [plan, setPlan] = useState<ChunkingPlan>(DEFAULT_PLAN);
+  const [title, setTitle] = useState("");
+  const [society, setSociety] = useState("");
+  const [year, setYear] = useState("");
+  const [scope, setScope] = useState("");
   const [excluded, setExcluded] = useState("");
+  const [gradeSystem, setGradeSystem] = useState("");
+  const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
 
   const documentQuery = useQuery<DocumentItem>({
@@ -89,16 +96,31 @@ export function DocumentPlanPage() {
 
   useEffect(() => {
     if (!profile) return;
-    setPlan(profile.plan);
-    setExcluded(profile.plan.excludePages.join(", "));
-  }, [profile]);
+    const suggested = profile.metadata.suggested || {};
+    setTitle(document?.title || suggested.title || profile.metadata.title || "");
+    setSociety(document?.society || suggested.society || "");
+    setYear(
+      document?.year
+        ? String(document.year)
+        : suggested.year
+          ? String(suggested.year)
+          : "",
+    );
+    setScope(profile.documentScope || "");
+    setExcluded((profile.plan.excludePages || []).join(", "));
+    setGradeSystem(profile.plan.gradeSystem || "");
+    setNotes(profile.plan.notes || "");
+  }, [profile, document]);
 
   useEffect(() => {
     if (job.data?.status === "done") {
       queryClient.invalidateQueries({ queryKey: ["profile", workspaceId, documentId] });
       queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
       toast.success(
-        job.data.type === "chunk" ? "Chunks rebuilt from the plan" : "Document profile ready",
+        job.data.type === "chunk"
+          ? "Chunks rebuilt with deterministic structure_v3"
+          : "Document profile ready",
       );
       setActiveJobId(null);
       if (job.data.type === "chunk") {
@@ -106,7 +128,7 @@ export function DocumentPlanPage() {
       }
     }
     if (job.data?.status === "failed") {
-      toast.error(job.data.error || "Plan job failed");
+      toast.error(job.data.error || "Profile job failed");
       setActiveJobId(null);
     }
   }, [
@@ -126,30 +148,37 @@ export function DocumentPlanPage() {
     onError: (err) => setError(err instanceof Error ? err.message : "Profile failed"),
   });
 
-  const effectivePlan = (): ChunkingPlan => ({
-    ...plan,
+  const profilePayload = (): DocumentProfileUpdate => ({
+    title: title.trim(),
+    society: society.trim(),
+    year: year.trim() ? Number(year) : null,
+    documentScope: scope.trim(),
     excludePages: parseExcluded(excluded),
+    gradeSystem: gradeSystem || "",
+    notes,
   });
 
   const saveMutation = useMutation({
     mutationFn: () =>
       patch<DocumentProfile>(
-        `/workspaces/${workspaceId}/documents/${documentId}/chunking-plan`,
-        effectivePlan(),
+        `/workspaces/${workspaceId}/documents/${documentId}/profile`,
+        profilePayload(),
       ),
     onSuccess: () => {
-      toast.success("Chunking plan saved");
+      setError("");
+      toast.success("Profile saved");
       queryClient.invalidateQueries({ queryKey: ["profile", workspaceId, documentId] });
       queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "Could not save the plan"),
+    onError: (err) => setError(err instanceof Error ? err.message : "Could not save the profile"),
   });
 
   const chunkMutation = useMutation({
     mutationFn: async () => {
       await patch<DocumentProfile>(
-        `/workspaces/${workspaceId}/documents/${documentId}/chunking-plan`,
-        effectivePlan(),
+        `/workspaces/${workspaceId}/documents/${documentId}/profile`,
+        profilePayload(),
       );
       return post<JobRef>(`/workspaces/${workspaceId}/documents/${documentId}/chunk`, {});
     },
@@ -157,37 +186,29 @@ export function DocumentPlanPage() {
     onError: (err) => setError(err instanceof Error ? err.message : "Could not rebuild chunks"),
   });
 
-  const metadataMutation = useMutation({
-    mutationFn: (body: { society?: string; year?: number }) =>
-      patch<DocumentItem>(`/workspaces/${workspaceId}/documents/${documentId}`, body),
-    onSuccess: () => {
-      toast.success("Document metadata applied");
-      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
-      queryClient.invalidateQueries({ queryKey: ["profile", workspaceId, documentId] });
-    },
-    onError: (err) => setError(err instanceof Error ? err.message : "Metadata update failed"),
-  });
-
-  const suggested = useMemo(
-    () => profile?.metadata.suggested || {},
-    [profile],
-  );
-  const canApplyMetadata = Boolean(suggested.society || suggested.year);
+  const suggested = useMemo(() => profile?.metadata.suggested || {}, [profile]);
+  const canApplySuggested = Boolean(suggested.title || suggested.society || suggested.year);
   const busy = Boolean(activeJobId) || Boolean(document?.activeJob);
   const planSource = profile?.planSource || document?.planSource || "none";
+  const parsedTitle =
+    document?.title || suggested.title || profile?.metadata.title || document?.fileName || "";
+  const chunkerStrategy = profile?.plan.chunkerStrategy || "structure_v3";
+  const targetTokens = profile?.plan.targetTokens ?? 220;
+  const maxTokens = profile?.plan.maxTokens ?? 500;
+  const headerContent = profile?.plan.embeddingHeaderContent || "basic";
+  const parentExpansion = profile?.plan.parentExpansion ?? false;
 
-  function applyMetadata() {
-    const body: { society?: string; year?: number } = {};
-    if (suggested.society) body.society = suggested.society;
-    if (suggested.year) body.year = suggested.year;
-    metadataMutation.mutate(body);
+  function applySuggested() {
+    if (suggested.title) setTitle(suggested.title);
+    if (suggested.society) setSociety(suggested.society);
+    if (suggested.year) setYear(String(suggested.year));
   }
 
   return (
     <div>
       <PageHeader
-        title="Chunking plan"
-        description={document?.fileName || "Review how the document will be chunked before indexing."}
+        title="Document profile & chunking"
+        description={document?.fileName || "Profile metadata/exclusions; chunking is deterministic structure_v3."}
         actions={
           <>
             <Button asChild variant="outline" size="sm">
@@ -240,13 +261,15 @@ export function DocumentPlanPage() {
       {!profile ? (
         <Card>
           <CardHeader>
-            <CardTitle>No chunking plan yet</CardTitle>
+            <CardTitle>No document profile yet</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-sm text-slate-600">
-              Profile this document to let the LLM inspect metadata and a small
-              page sample, then propose chunk boundaries. The deterministic
-              fallback is used if the LLM is unavailable.
+              Chunking is deterministic <span className="font-mono">structure_v3</span> (target 220,
+              max 500, basic header, parent expansion off) and never changes with the LLM. Profile
+              the document to let the LLM propose metadata, a short scope/excluded populations and
+              non-clinical pages to exclude. The deterministic fallback is used if the LLM is
+              unavailable.
             </p>
             <Button
               onClick={() => profileMutation.mutate()}
@@ -264,15 +287,102 @@ export function DocumentPlanPage() {
         </Card>
       ) : (
         <div className="grid gap-4 xl:grid-cols-12">
-          <div className="space-y-4 xl:col-span-4">
+          <div className="space-y-4 xl:col-span-5">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <FileText className="h-4 w-4 text-slate-400" /> Document metadata
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div>
+                  <Label htmlFor="doc-title">Title</Label>
+                  <Input
+                    id="doc-title"
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    placeholder={suggested.title || profile.metadata.title || "Guideline title"}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    File: {document?.fileName || "—"}
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="doc-society">Society / publisher</Label>
+                    <Input
+                      id="doc-society"
+                      value={society}
+                      onChange={(event) => setSociety(event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="doc-year">Year</Label>
+                    <Input
+                      id="doc-year"
+                      type="number"
+                      min={1900}
+                      max={2200}
+                      value={year}
+                      onChange={(event) => setYear(event.target.value)}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Label htmlFor="gradeSystem">Recommendation grade system</Label>
+                  <select
+                    id="gradeSystem"
+                    className="input"
+                    value={gradeSystem}
+                    onChange={(event) => setGradeSystem(event.target.value)}
+                  >
+                    {GRADE_SYSTEMS.map((value) => (
+                      <option key={value} value={value}>
+                        {value || "auto / none"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {canApplySuggested && (
+                  <Button size="sm" variant="outline" onClick={applySuggested} disabled={busy}>
+                    <Check className="h-3.5 w-3.5" /> Copy suggested values
+                  </Button>
+                )}
+                <div className="text-xs text-slate-500">
+                  Profile source:{" "}
+                  <Badge
+                    tone={
+                      planSource === "llm"
+                        ? "success"
+                        : planSource === "manual"
+                          ? "info"
+                          : "warning"
+                    }
+                  >
+                    {planSource}
+                  </Badge>
+                  {profile.model && <span className="ml-2">{profile.model}</span>}
+                  {profile.confidence != null && (
+                    <span className="ml-2">confidence {profile.confidence.toFixed(2)}</span>
+                  )}
+                </div>
+                {profile.profileStale && (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+                    Re-profiling failed, so the last profile is kept.{" "}
+                    {profile.profileError ? `Reason: ${profile.profileError}` : ""}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Detected document</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm text-slate-600">
                 <div>
-                  <span className="font-semibold text-slate-800">Title: </span>
-                  {profile.metadata.title || "Not detected"}
+                  <span className="font-semibold text-slate-800">Parsed title: </span>
+                  {suggested.title || profile.metadata.title || "Not detected"}
                 </div>
                 <div>
                   <span className="font-semibold text-slate-800">Pages: </span>
@@ -281,11 +391,11 @@ export function DocumentPlanPage() {
                 </div>
                 <div>
                   <span className="font-semibold text-slate-800">Layout: </span>
-                  {profile.metadata.layout || "unknown"}
+                  {profile.layout || profile.metadata.layout || "unknown"}
                 </div>
                 <div>
                   <span className="font-semibold text-slate-800">Tables: </span>
-                  {profile.metadata.hasTables ? "detected" : "not detected"}
+                  {(profile.hasTables ?? profile.metadata.hasTables) ? "detected" : "not detected"}
                 </div>
                 {profile.metadata.emptyPages && profile.metadata.emptyPages.length > 0 && (
                   <div className="text-amber-700">
@@ -293,51 +403,11 @@ export function DocumentPlanPage() {
                     {profile.metadata.emptyPages.length > 12 ? "…" : ""}
                   </div>
                 )}
-                <div className="pt-2">
-                  <Badge tone={profile.planSource === "llm" ? "success" : "warning"}>
-                    Plan source: {profile.planSource}
-                  </Badge>
-                  {profile.model && <span className="ml-2 text-xs">{profile.model}</span>}
-                  {profile.confidence != null && (
-                    <span className="ml-2 text-xs">
-                      model self-rated confidence {profile.confidence.toFixed(2)}
-                    </span>
-                  )}
-                </div>
-                {profile.profileStale && (
-                  <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
-                    Re-profiling failed, so the last LLM plan is kept.{" "}
-                    {profile.profileError ? `Reason: ${profile.profileError}` : ""}
-                  </div>
-                )}
                 <div className="text-xs text-slate-400">
                   Sample pages: {profile.samplePages.join(", ") || "none"}
                 </div>
               </CardContent>
             </Card>
-
-            {(suggested.title || suggested.society || suggested.year) && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Suggested metadata</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {suggested.title && <div>{suggested.title}</div>}
-                  <div className="flex flex-wrap items-center gap-2">
-                    {suggested.society && <Badge tone="neutral">{suggested.society}</Badge>}
-                    {suggested.year && <Badge tone="neutral">{suggested.year}</Badge>}
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={applyMetadata}
-                    disabled={!canApplyMetadata || metadataMutation.isPending || busy}
-                  >
-                    <Check className="h-3.5 w-3.5" /> Apply society / year
-                  </Button>
-                </CardContent>
-              </Card>
-            )}
 
             {profile.risks.length > 0 && (
               <Card>
@@ -357,171 +427,93 @@ export function DocumentPlanPage() {
             )}
           </div>
 
-          <Card className="xl:col-span-8">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Scissors className="h-4 w-4 text-slate-400" /> Chunking plan
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <Label htmlFor="strategy">Strategy</Label>
-                  <select
-                    id="strategy"
-                    className="input"
-                    value={plan.strategy}
-                    onChange={(event) =>
-                      setPlan((current) => ({
-                        ...current,
-                        strategy: event.target.value as ChunkingPlan["strategy"],
-                      }))
-                    }
-                  >
-                    <option value="page_bounded">Page bounded</option>
-                    <option value="section_aware">Section aware</option>
-                    <option value="table_aware">Table aware</option>
-                  </select>
+          <div className="space-y-4 xl:col-span-7">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Scissors className="h-4 w-4 text-slate-400" /> Chunker — deterministic (fixed)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <div className="grid gap-x-8 md:grid-cols-2">
+                  <FixedRow label="Strategy" value={chunkerStrategy} />
+                  <FixedRow label="Target tokens" value={String(targetTokens)} />
+                  <FixedRow label="Max tokens" value={String(maxTokens)} />
+                  <FixedRow label="Embedding context header" value={headerContent} />
+                  <FixedRow label="Parent expansion" value={parentExpansion ? "On" : "Off"} />
+                  <FixedRow label="Table-row context" value="On (title + column headers)" />
+                  <FixedRow label="Chunk text" value="Verbatim (never rewritten)" />
+                  <FixedRow label="LLM chunking control" value="None" />
                 </div>
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <Label htmlFor="maxTokens">Max tokens</Label>
-                    <Input
-                      id="maxTokens"
-                      type="number"
-                      min={100}
-                      max={500}
-                      value={plan.maxTokens}
-                      onChange={(event) =>
-                        setPlan((current) => ({
-                          ...current,
-                          maxTokens: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="minTokens">Min tokens</Label>
-                    <Input
-                      id="minTokens"
-                      type="number"
-                      min={0}
-                      max={300}
-                      value={plan.minTokens}
-                      onChange={(event) =>
-                        setPlan((current) => ({
-                          ...current,
-                          minTokens: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="overlapTokens">Overlap</Label>
-                    <Input
-                      id="overlapTokens"
-                      type="number"
-                      min={0}
-                      max={300}
-                      value={plan.overlapTokens}
-                      onChange={(event) =>
-                        setPlan((current) => ({
-                          ...current,
-                          overlapTokens: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
+                <p className="flex items-start gap-1.5 text-xs text-slate-500">
+                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  These values are fixed in code. The LLM profile can only change metadata,
+                  documentScope and excludePages below; it never changes how structure_v3 cuts text.
+                </p>
+              </CardContent>
+            </Card>
 
-              <div className="grid gap-4 md:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Document profile — scope &amp; exclusions</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
                 <div>
-                  <Label htmlFor="excludePages">Exclude pages</Label>
+                  <Label htmlFor="documentScope">Document scope &amp; excluded populations</Label>
+                  <Textarea
+                    id="documentScope"
+                    rows={2}
+                    value={scope}
+                    onChange={(event) => setScope(event.target.value)}
+                    placeholder="e.g. Adults with HAP/VAP; not intended for immunosuppressed patients"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="excludePages">Exclude pages (non-clinical only)</Label>
                   <Input
                     id="excludePages"
                     placeholder="1, 2, 3"
                     value={excluded}
                     onChange={(event) => setExcluded(event.target.value)}
                   />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Pages with at least 2 recommendation matches are never excluded automatically
+                    (server-side guardrail); only front matter/TOC/references should be listed.
+                  </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-4 pt-6 text-sm">
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={plan.detectHeadings}
-                      onChange={(event) =>
-                        setPlan((current) => ({
-                          ...current,
-                          detectHeadings: event.target.checked,
-                        }))
-                      }
-                    />
-                    Detect headings
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={plan.preserveTables}
-                      onChange={(event) =>
-                        setPlan((current) => ({
-                          ...current,
-                          preserveTables: event.target.checked,
-                        }))
-                      }
-                    />
-                    Preserve tables
-                  </label>
+                <div>
+                  <Label htmlFor="notes">Profile notes</Label>
+                  <Textarea
+                    id="notes"
+                    rows={2}
+                    value={notes}
+                    onChange={(event) => setNotes(event.target.value)}
+                  />
                 </div>
-              </div>
-
-              <div>
-                <Label htmlFor="notes">Notes</Label>
-                <Textarea
-                  id="notes"
-                  rows={3}
-                  value={plan.notes}
-                  onChange={(event) =>
-                    setPlan((current) => ({ ...current, notes: event.target.value }))
-                  }
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  onClick={() =>
-                    saveMutation.mutate()
-                  }
-                  disabled={busy || saveMutation.isPending}
-                  variant="outline"
-                >
-                  <Save className="h-4 w-4" /> Save plan
-                </Button>
-                <Button
-                  onClick={() =>
-                    chunkMutation.mutate()
-                  }
-                  disabled={busy || chunkMutation.isPending}
-                >
-                  <Scissors className="h-4 w-4" /> Rebuild chunks with this plan
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setPlan(DEFAULT_PLAN);
-                    setExcluded("");
-                  }}
-                  disabled={busy}
-                >
-                  Use deterministic default
-                </Button>
-              </div>
-              <p className="text-xs text-slate-400">
-                Plan source: {planSource}. Rebuilding chunks replaces the existing
-                chunks and requires review/indexing.
-              </p>
-            </CardContent>
-          </Card>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    onClick={() => saveMutation.mutate()}
+                    disabled={busy || saveMutation.isPending}
+                    variant="outline"
+                  >
+                    {saveMutation.isPending ? <Spinner /> : <Save className="h-4 w-4" />} Save profile
+                  </Button>
+                  <Button
+                    onClick={() => chunkMutation.mutate()}
+                    disabled={busy || chunkMutation.isPending}
+                  >
+                    {chunkMutation.isPending ? <Spinner /> : <Scissors className="h-4 w-4" />} Rebuild
+                    chunks with deterministic chunker
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Saving updates the document profile (source: manual) and metadata; rebuilding
+                  chunks replaces stored chunks and requires review/indexing. Semantic summaries, if
+                  enabled, run as a separate non-blocking job and never replace verbatim text.
+                </p>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       )}
     </div>

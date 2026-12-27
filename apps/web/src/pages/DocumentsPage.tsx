@@ -22,6 +22,7 @@ interface JobRef {
 const BUSY_STATUSES = new Set(["parsing", "chunking", "indexing"]);
 
 interface MetadataDraft {
+  title: string;
   society: string;
   year: string;
   guidelineStatus: "final" | "draft";
@@ -32,6 +33,7 @@ interface MetadataDraft {
 
 function metadataDraft(document: DocumentItem): MetadataDraft {
   return {
+    title: document.title || document.profileTitle || "",
     society: document.society || "",
     year: document.year ? String(document.year) : "",
     guidelineStatus: document.guidelineStatus,
@@ -184,6 +186,7 @@ export function DocumentsPage() {
         guidelineStatus: metaDraft.guidelineStatus,
         documentType: metaDraft.documentType,
       };
+      if (metaDraft.title.trim()) body.title = metaDraft.title.trim();
       if (metaDraft.society.trim()) body.society = metaDraft.society.trim();
       if (metaDraft.year.trim()) body.year = Number(metaDraft.year);
       if (metaDraft.version.trim()) body.version = metaDraft.version.trim();
@@ -380,7 +383,13 @@ export function DocumentsPage() {
                   <div className="flex items-start gap-3">
                     <FileText className="mt-0.5 h-5 w-5 text-slate-400" />
                     <div>
-                      <CardTitle className="text-base">{document.fileName}</CardTitle>
+                      <CardTitle className="text-base">
+                        {document.title || document.profileTitle || document.fileName}
+                      </CardTitle>
+                      {(document.title || document.profileTitle) &&
+                        (document.title || document.profileTitle) !== document.fileName && (
+                          <div className="mt-0.5 text-xs text-slate-400">{document.fileName}</div>
+                        )}
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                         <StatusBadge status={document.status} />
                         {document.society && <span>{document.society}</span>}
@@ -415,12 +424,19 @@ export function DocumentsPage() {
                               : ""}
                           </span>
                         )}
+                        <Badge tone="info">chunker: structure_v3</Badge>
                         {document.planSource && (
                           <span title={document.planError || undefined}>
                             <Badge
-                              tone={document.planSource === "llm" ? "success" : "warning"}
+                              tone={
+                                document.planSource === "llm"
+                                  ? "success"
+                                  : document.planSource === "manual"
+                                    ? "info"
+                                    : "warning"
+                              }
                             >
-                              plan: {document.planSource}
+                              profile: {document.planSource}
                             </Badge>
                           </span>
                         )}
@@ -434,6 +450,14 @@ export function DocumentsPage() {
                 {editingId === document.id && metaDraft && (
                   <CardContent className="border-t border-slate-200">
                     <div className="grid gap-3 md:grid-cols-12">
+                      <div className="md:col-span-12">
+                        <Label htmlFor={`title-${document.id}`}>Title</Label>
+                        <Input
+                          id={`title-${document.id}`}
+                          value={metaDraft.title}
+                          onChange={(event) => updateDraft({ title: event.target.value })}
+                        />
+                      </div>
                       <div className="md:col-span-4">
                         <Label htmlFor={`society-${document.id}`}>Society / publisher</Label>
                         <Input
@@ -621,7 +645,7 @@ export function DocumentsPage() {
                       </Button>
                       <Button asChild size="sm" variant="outline">
                         <Link to={`/w/${workspaceId}/documents/${document.id}/plan`}>
-                          <ListChecks className="h-3.5 w-3.5" /> Chunking plan
+                          <ListChecks className="h-3.5 w-3.5" /> Profile &amp; exclusions
                         </Link>
                       </Button>
                       <Button

@@ -279,7 +279,7 @@ export function ChunksPage() {
             </Button>
             <Button asChild variant="outline" size="sm">
               <Link to={`/w/${workspaceId}/documents/${documentId}/plan`}>
-                <ListChecks className="h-3.5 w-3.5" /> Chunking plan
+                <ListChecks className="h-3.5 w-3.5" /> Profile &amp; exclusions
               </Link>
             </Button>
             <Button
@@ -356,6 +356,18 @@ export function ChunksPage() {
               {focusedChunkQuery.data.society && <span>{focusedChunkQuery.data.society}</span>}
               {focusedChunkQuery.data.year && <span>{focusedChunkQuery.data.year}</span>}
             </div>
+            {(focusedChunkQuery.data.semantic || focusedChunkQuery.data.semanticStatus) && (
+              <div className="rounded-md border border-sky-100 bg-sky-50 p-2 text-[11px] text-sky-900">
+                <span className="font-semibold">LLM meaning (semantic):</span>{" "}
+                {focusedChunkQuery.data.semantic || "(not generated)"}
+                {focusedChunkQuery.data.semanticStatus ? (
+                  <span className="ml-2 text-sky-700">[{focusedChunkQuery.data.semanticStatus}]</span>
+                ) : null}
+                {focusedChunkQuery.data.population ? (
+                  <span className="ml-2">· population: {focusedChunkQuery.data.population}</span>
+                ) : null}
+              </div>
+            )}
             <p className="whitespace-pre-wrap rounded-md bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-700">
               {focusedChunkQuery.data.text}
             </p>
@@ -678,12 +690,37 @@ export function ChunksPage() {
                                 {chunk.contextHeader}
                               </p>
                             ) : null}
-                            {chunk.semantic ? (
-                              <p className="rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-800">
-                                <span className="font-semibold">LLM meaning:</span>{" "}
-                                {chunk.semantic}
-                              </p>
-                            ) : null}
+                            {(chunk.semantic || chunk.semanticStatus) && (
+                              <div className="rounded border border-sky-100 bg-sky-50 px-2 py-1 text-[11px] text-sky-900">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold">LLM meaning (semantic)</span>
+                                  <Badge
+                                    tone={
+                                      chunk.semanticStatus === "failed"
+                                        ? "danger"
+                                        : chunk.semanticStatus === "done"
+                                          ? "success"
+                                          : "neutral"
+                                    }
+                                  >
+                                    {chunk.semanticStatus || "pending"}
+                                  </Badge>
+                                  {chunk.population ? (
+                                    <Badge tone="info">population: {chunk.population}</Badge>
+                                  ) : null}
+                                </div>
+                                {chunk.semantic ? <div className="mt-0.5">{chunk.semantic}</div> : null}
+                                {chunk.semanticError ? (
+                                  <div className="mt-0.5 text-rose-700">{chunk.semanticError}</div>
+                                ) : null}
+                                <div className="mt-0.5 text-[10px] text-sky-700">
+                                  Derived summary only; verbatim text below is the cited source.
+                                </div>
+                              </div>
+                            )}
+                            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                              Verbatim text
+                            </p>
                             <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-700">
                               {chunk.text}
                             </p>

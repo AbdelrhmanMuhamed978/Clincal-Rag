@@ -41,11 +41,6 @@ def default_config() -> dict[str, Any]:
             "maxProblems": settings.max_problems,
             "includeDraft": settings.include_draft_default,
         },
-        "chunking": {
-            "maxTokens": settings.chunk_max_tokens,
-            # Chunking is deterministic; no LLM chunking switch exists.
-            "llmEnabled": False,
-        },
         # Verifier thresholds are environment-only (VERIFIER_LOCKED /
         # MIN_QUOTE_MATCH). There is deliberately no workspace "safety" block:
         # a workspace must not be able to lower an admission threshold.
