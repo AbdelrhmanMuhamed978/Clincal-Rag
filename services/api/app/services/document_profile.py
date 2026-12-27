@@ -271,7 +271,7 @@ def _sample_pages(
     ordered = sorted({page for page in candidates if 1 <= page <= page_count})
     # Always keep pages 1-2 (title block) first; cap the rest to keep the
     # request comfortably under small providers' tokens-per-minute limits.
-    pages = list(dict.fromkeys([1, 2, *ordered]))[:8]
+    pages = list(dict.fromkeys([1, 2, *ordered]))[:6]
     pages = [page for page in pages if 1 <= page <= page_count]
     sampled: list[dict[str, Any]] = []
     for page_number in pages:
@@ -282,7 +282,7 @@ def _sample_pages(
             {
                 "page": page_number,
                 "titleBlock": title_block,
-                "text": text[:5000 if title_block else 1400],
+                "text": text[:4000 if title_block else 900],
                 "empty": not bool(text),
             }
         )
@@ -403,9 +403,7 @@ async def profile_document(
             toc=json.dumps(metadata["toc"], ensure_ascii=False),
             sample=json.dumps(sample, ensure_ascii=False),
         )
-        max_profile_tokens = (
-            1800 if provider == "groq" else 2400 if provider == "colab" else 5000
-        )
+        max_profile_tokens = 1800 if provider in {"groq", "colab", "external"} else 5000
         for attempt in range(2):
             try:
                 raw = await inference.generate(
