@@ -90,6 +90,10 @@ class Settings(BaseSettings):
     external_llm_session: str = ""
     external_llm_max_tokens: int = 16000
     external_llm_reasoning_effort: str = "low"
+    # Some OpenAI-compatible reasoning models (e.g. MedGemma thinking) are far
+    # too slow behind short-lived tunnels; when true send
+    # chat_template_kwargs.enable_thinking=false (vLLM-style servers).
+    external_llm_disable_thinking: bool = False
 
     # Groq (OpenAI-compatible chat completions, generation only).
     groq_base_url: str = "https://api.groq.com/openai/v1"

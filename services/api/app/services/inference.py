@@ -343,6 +343,8 @@ class ExternalLLMProvider:
         }
         if reasoning_effort:
             payload["reasoning_effort"] = reasoning_effort
+        if get_settings().external_llm_disable_thinking:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if meta is not None:
             meta.update(
                 {

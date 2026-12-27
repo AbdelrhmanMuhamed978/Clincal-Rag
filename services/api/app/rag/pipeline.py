@@ -1693,6 +1693,7 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         max_tokens=meta.get("max_tokens"),
     )
     stems = p.get("topic") if "topic" in p else topic_stems(p["title"])
+    abstained = (out or "").strip().upper().startswith("NOT_FOUND")
     items = parse_items(out)
     for it in items:
         entry, issues = _checked_entry(
@@ -1708,6 +1709,11 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         res["notCoveredReason"] = (
             "partial_evidence" if res["missingFacets"] else None
         )
+    elif abstained:
+        # The model explicitly abstained (NOT_FOUND, e.g. gray-zone guard).
+        # Never override that with deterministic extraction from adjacent topics.
+        res["status"] = "unverified"
+        res["notCoveredReason"] = "not_found"
     elif res["diagnostic"]:
         res["status"] = "no_evidence"
         res["notCoveredReason"] = "no_evidence"
@@ -1732,6 +1738,8 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     missing_terms = [
         term for term in expected_terms if term in source_text and term not in item_text
     ]
+    if abstained:
+        missing_terms = []
     if missing_terms:
         targeted = (
             _ans_prompt
@@ -1898,6 +1906,9 @@ def _verified_payload(problems):
             )
         }
         if not tokens:
+            # Table/numeric lookup answers (e.g. "70 (154) 2.1 2.1 2.1") have
+            # no 4-letter words but are valid verified items.
+            unique.append(item)
             continue
         if any(
             len(tokens & prior) / max(1, len(tokens | prior)) >= 0.9
