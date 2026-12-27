@@ -1,0 +1,73 @@
+# UI, profiling, highlighting, model-discovery verification (2026-12-27)
+
+Live stack verified: web `http://localhost:5173`, API `:8000`, inference `:8100`.
+`DECISION.md` retrieval config and the 34-question test split were not changed.
+
+## (a) Before / after per item
+
+| Item | Before | After | Commit |
+|---|---|---|---|
+| 1. "to index" count | `meningitis IDSA.pdf`: `166 chunks · 130 indexed · 36 to index` — `toIndex` included 36 non-evidence chunks excluded by policy | `166 chunks · 130 indexed · 36 excluded/non-evidence · 33 parent units`; `toIndex` counts only `accepted && evidenceEligible && embed != false && !indexed`; Index button hidden/badge `All evidence chunks indexed` when 0; parent units counted separately | `8f1d88c` |
+| 2. Chunker vs profile UI | "Chunking plan" page exposed editable LLM-ish strategy/max/min/overlap/headings/tables; card showed `plan: llm` | Read-only **Chunker — deterministic (fixed)**: `structure_v3`, target 220, max 500, header basic, parent off, table-row context on, verbatim text, LLM chunking control None. Editable **Document profile — scope & exclusions**: metadata title/society/year, grade system, `documentScope`, `excludePages` with guardrail note, notes. Cards show `chunker: structure_v3` + `profile: llm/fallback/manual`; semantic + population + status shown beside verbatim text; dead workspace `chunking.llmEnabled` config removed | `38ad993` |
+| 3. Metadata profiling | `PROFILE_PROMPT`/fallback already slimmed; live profiles were stale (scope missing, titles not displayed, 2 fallbacks from Groq 413/429, meningitis year 2025 wrong, KDIGO title "Topic", ARDS title truncated) | Page 1–2 sent as full 5,000-char title block; max profile tokens 1,800 on Groq; strict whole-JSON validation; placeholder/filename titles rejected; title limit 500; deterministic fallback already `structure_v3`; manual `PATCH /documents/{id}/profile`; parsed title shown with filename secondary; verified metadata/scope backfilled for all 6 PDFs | `245e9b1` + backfill |
+| 4. PDF highlighting | Normalized top-left rects multiplied by CSS size; exact PyMuPDF search only; no auto-scroll; rotated/cropbox pages wrong; repaired text missed | Backend returns PDF user-space rects (CropBox-aware); robust normalized word-sequence matching (ligatures, middle-dot ligature artifact, hyphen joins, line breaks, multi-column) + sentence/prefix fallback + stored-bbox fallback; frontend converts with PDF.js native `convertToViewportPoint`; auto-scrolls nearest PDF container to the highlight | `2192a26` |
+| 5. Hardcoded models | `gpt-4.1-mini` defaults/lists in config/.env.example/README; static fallback catalogs; health showed `online · gpt-4.1-mini` without a model; no refresh action | Removed `EXTERNAL_LLM_MODEL(S)` / `GROQ_MODEL(S)` settings and static fallbacks; live `GET /v1/models` discovery for External/Groq/Colab with 5-min cache; `Refresh models` UI; workspace-persisted selection; honest unconfigured/error states; provider health reflects active model and catalog state | `a854c0e` |
+| 6. Browser sweep | — | Real Chrome via Playwright: 10 screenshots; 0 console errors, 0 page errors, 0 failed network requests after fixes (`7ece980` removed auth-refresh 401, chunk-QA 404s, favicon 404) | `7ece980` |
+
+## (b) Exact DB chunk breakdown (ICU Guideline Corpus)
+
+| PDF | Stored incl. parents | Non-parent total | Accepted & indexed | `toIndex` | Excluded/non-evidence | Parent units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| pulmonary embolism ESC 2019.pdf | 844 | 602 | 562 | 0 | 40 | 242 |
+| meningitis IDSA.pdf | 199 | 166 | 130 | 0 | 36 | 33 |
+| VAP. IDSA.pdf | 740 | 576 | 439 | 0 | 137 | 164 |
+| Surviving-Sepsis-Campaign…2026.pdf | 702 | 497 | 489 | 0 | 8 | 205 |
+| KDIGO-2026-AKI-AKD…March-2026.pdf | 3,072 | 2,142 | 1,663 | 0 | 479 | 930 |
+| ARDS.pdf | 192 | 145 | 87 | 0 | 58 | 47 |
+
+All six documents are `status=indexed`, `pending=0`, `failed=0`; every `toIndex` is 0 (no accepted evidence chunk left unembedded).
+
+## (c) Metadata audit (before → after)
+
+| PDF | Before (saved profile / doc) | Wrong or missing | After (verified from page 1–2; profile source `manual`) |
+| --- | --- | --- | --- |
+| pulmonary embolism ESC 2019.pdf | planSource `fallback` (Groq 413); title `None`; scope `None`; grade `""` | title not applied to doc; scope missing; grade missing; LLM profile failed | title 2019 ESC PE guideline; society ESC/ERS; year 2019; grade `esc`; scope "Adults with suspected or confirmed acute pulmonary embolism; not intended for pediatric patients or long-term CTEPH management" |
+| meningitis IDSA.pdf | planSource `llm`; doc title `None` (UI showed filename); year **2025**; scope `None` | UI ignored parsed title; wrong year (actual 2004); scope missing | title "Practice Guidelines for the Management of Bacterial Meningitis"; society IDSA; year 2004; grade `idsa`; scope "Adults and children with community-acquired bacterial meningitis; not intended for neonatal meningitis or healthcare-associated/ventricular-shunt meningitis" |
+| VAP. IDSA.pdf | planSource `llm`; doc title `None`; year **2025**; scope `None`; `excludePages=[1]` | wrong year (actual 2016); scope missing; page 1 already excluded (kept) | title 2016 IDSA/ATS HAP/VAP guideline; society IDSA/ATS; year 2016; grade `ssc`; scope "Adults with HAP or VAP; not intended for immunosuppressed patients or children"; `excludePages=[1]` preserved |
+| Surviving-Sepsis-Campaign…2026.pdf | planSource `llm`; doc title `None`; scope `None`; `excludePages=[1]` | scope missing; title not displayed; page 1 already excluded (kept) | title "Surviving Sepsis Campaign: International Guidelines for Management of Sepsis and Septic Shock 2026"; year 2026; grade `ssc`; scope "Adults with sepsis and septic shock; not intended for pediatric patients or patients without suspected infection" |
+| KDIGO-2026-AKI-AKD…pdf | planSource `fallback` (Groq 429); suggested title **"Topic"**; scope `None`; grade `""` | placeholder title from PDF metadata; LLM profile failed; scope/grade missing | title "KDIGO 2026 Clinical Practice Guideline for Acute Kidney Injury (AKI) and Acute Kidney Disease (AKD) — Public Review Draft, March 2026"; society KDIGO; year 2026; grade `kdigo`; scope "Adults with AKI or AKD; public review draft; not intended for pediatric patients or CKD without AKI/AKD" |
+| ARDS.pdf | planSource `llm`; doc title `None`; suggested title truncated at 200 chars; year **2024**; scope `None` | truncated title; wrong year (actual 2017); scope missing | full ATS/ESICM/SCCM title; society ATS/ESICM/SCCM; year 2017; grade `ssc`; scope "Adults with ARDS; not intended for pediatric patients or non-ARDS causes of acute hypoxemic respiratory failure" |
+
+**Note on live LLM re-profiling:** the current `.env` has no working generation provider (External base URL is an expired trycloudflare tunnel → DNS failure; `GROQ_API_KEY` is commented out/absent), so live LLM re-profiling could not be executed. Profiler code was fixed/tested offline; the six profiles above were backfilled through the new manual profile endpoint from verified page 1–2 text. Old `layout`/`hasTables` values from the prior profiles remain (e.g. meningitis shows "Tables: not detected" though 8 table chunks exist) until a live LLM re-profile is run.
+
+## (d) Discovered models + active model
+
+- `GET /workspaces/{id}/models?refresh=true`: models = `["colab"]` only.
+- External: configured = true, but `GET /v1/models` fails (`[Errno -2] Name or service not known`), so `externalModels=[]` and error is shown honestly; health `offline`, `No model selected`.
+- Groq: `groqConfigured=false` (`GROQ_API_KEY` absent), `groqModels=[]`, health `not configured`.
+- Workspace selection: provider `groq` (from `LLM_PROVIDER=groq`), model `None`; no hardcoded fallback anywhere. Ask page shows "No models discovered for groq…" and disables Analyze; Settings shows `No models discovered`, `Refresh models`, and exact catalog error. `gpt-4.1-mini` is absent from `.env.example`, config defaults, UI, and README.
+
+## (e) Browser verification (Playwright + Chrome, live stack)
+
+- Console errors: **0**; uncaught page errors: **0**; failed network requests (4xx/5xx): **0** (after fixes; first pass had 1 auth-refresh 401 and chunk-QA 404s, both fixed in `7ece980`).
+- Documents: meningitis card shows parsed title + filename secondary, `166 chunks · 130 indexed · 36 excluded/non-evidence · 33 parent units`, no "to index", `chunker: structure_v3`, `profile: manual`, `All evidence chunks indexed`.
+- PDF viewer: OBJECTIVES chunk → page 1, 17 highlight rects, all 17 visible; table chunk → page 9, 1 table rect (height ≈ 680 px); late-page chunk → page 12, 13 rects all visible.
+- Profile page: no strategy/max-token inputs or "Chunking plan" title; fixed chunker card; scope/exclusions editor; notes edit saved and persisted across full reload.
+- Settings/Ask: honest model-discovery failure states; Refresh models works; no fake model; Ask disabled with clear warning.
+- RAG health: `chunks_vector` READY/queryable at 1024-d (cosine); `EMBEDDING_DIM=1024`; profile `qwen3_embedding_0_6b`; reranker `bge_reranker_large`; `RETRIEVAL_MODE=finalist2`, `WEIGHTED_RRF_WEIGHT=0.6`, `WEIGHTED_RRF_K=20`, `RERANK_CANDIDATE_LIMIT=20`, `GATE_STAGE1_TOP_N=5`, `GATE_HARD_REJECT=0.15`, `GATE_PASS=0.80`; `VERIFIER_ENABLED=false` (research mode, documented); `CHUNKER_STRATEGY=structure_v3`, target 220, max 500, header basic, parent expansion off; `SEMANTIC_IN_VECTOR=false`.
+- Retrieval gate checks (live Qwen3 + bge; no LLM generation):
+  - Septic shock initial fluids → gate **pass** (0.9992); top sources SSC p32 crystalloids first-line, p16 ≥30 mL/kg.
+  - SSC-17 → gate **pass** (0.9930); top table chunk p17 includes `70 (154) 2.1 2.1 2.1`.
+  - E5-O01 → gate **gray** (0.4774); top sources are VAP/HAP empiric antibiotic chunks (febrile neutropenia is absent from the corpus).
+
+## (f) Screenshots and remaining issues
+
+Screenshots (Temp): `C:/Users/abdom/AppData/Local/Temp/crag-local-tests/browser-shots/`
+- `01_documents.png`, `02_chunk_review.png`, `03_viewer_objectives.png`, `04_viewer_table.png`, `05_viewer_late.png`, `06_profile_page.png`, `07_profile_persisted.png`, `08_settings_initial.png`, `09_settings_external_error.png`, `10_ask_unconfigured.png`
+Raw results: `docs/chunking/browser_verification.json`.
+
+Remaining known issues:
+1. **No working LLM provider in `.env`** → Ask answer runs (septic shock, SSC-17, E5-O01) and citation click-through could not be executed end-to-end; UI correctly shows unconfigured/no-model state. Provide a working External/Groq key or MedGemma endpoint, select a discovered model in Settings, then rerun Ask.
+2. E5-O01 gray-zone deterministic scope guard (from prior phase) is still pending; retrieval gate is gray, LLM abstention untested.
+3. Stale `layout`/`hasTables` in the six backfilled profiles until a live LLM re-profile runs.
+4. Pre-existing intentional test invariant (`test_split_assignment_is_deterministic_and_matches_committed_gold`: dev ratio 0.818 vs 0.65–0.75) and `ASSISTANT_ENABLED=true` in live `.env` (makes `test_assistant_and_web_search_are_off_by_default` fail without env override) are unchanged.

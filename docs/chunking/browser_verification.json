@@ -1,0 +1,78 @@
+{
+ "screenshots": [
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\01_documents.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\02_chunk_review.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\03_viewer_objectives.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\04_viewer_table.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\05_viewer_late.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\06_profile_page.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\07_profile_persisted.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\08_settings_initial.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\09_settings_external_error.png",
+  "C:\\Users\\abdom\\AppData\\Local\\Temp\\crag-local-tests\\browser-shots\\10_ask_unconfigured.png"
+ ],
+ "checks": {
+  "documents": {
+   "has_meningitis_title": true,
+   "has_filename_secondary": true,
+   "stats_166_130_36_33": true,
+   "no_to_index": true,
+   "has_structure_badge": true,
+   "no_plan_llm_label": true
+  },
+  "objectives_viewer": {
+   "count": 17,
+   "visible": 17,
+   "scrollTop": 14,
+   "pageInput": "1",
+   "canvas": true
+  },
+  "table_viewer": {
+   "count": 1,
+   "pageInput": "9",
+   "rectHeight": 680.40625,
+   "scrollTop": 0
+  },
+  "late_viewer": {
+   "count": 13,
+   "visible": 13,
+   "pageInput": "12",
+   "scrollTop": 0
+  },
+  "profile_page": {
+   "no_strategy_select": true,
+   "no_max_tokens_input": true,
+   "no_chunking_plan_title": true,
+   "has_fixed_chunker": true,
+   "has_scope": true,
+   "has_exclude_pages": true,
+   "has_guardrail_note": true,
+   "scope_value": "Adults and children with community-acquired bacterial meningitis; not intended for neonatal meningitis or healthcare-associated/ventricular-shunt meningitis"
+  },
+  "profile_persist": {
+   "saved": "Browser verification persistence check",
+   "after_reload": "Browser verification persistence check",
+   "persisted": true
+  },
+  "settings_initial": {
+   "no_gpt_fallback": true,
+   "has_refresh_button": true,
+   "provider": "groq",
+   "body_snippet": "Clinical RAG\nverifiable guideline answers\nWorkspaces\nICU GUIDELINE CORPUS\nConsultant\nAssistant\nDocuments\nWorkflow\nRules\nTests\nSettings\ndemo@clinicalrag.app\nEmail verified\nSign out\nSettings\n\nInference provider, workspace members and service health.\n\nInference provider\nProvider\nColab (local inference server)\nExternal LLM\nGroq (not configured)\nModel (live from GET /v1/models)\nNo models discovered\nRefresh models\n\nNo models discovered for groq. Check the provider key/base URL on the server, then press Refresh models.\n\nSave\nAPI keys stay on the server. Model selection is stored per workspace. Embeddings and rerank always use the local inference server.\nProvider health\nColab\nonline\nexternal\ncuda\nExternal\noffline\nNo model selected\nGET /v1/models failed: [Errno -2] Name or service not known\nGroq(Active)\nnot configured\nNo model selected\nNot configured\nWorkspace\nName\nICU Guideline Corpus\nYour role\nowner\nID\nb4978b4154054841a9393fd38e5feac8\nCreated\n12/26/2026, 10:31:52 AM\nMembers\nLive Test User\ndemo@clinicalrag.app\nowner\neditor\nviewer\nAdd an existing user\nviewer\neditor\nowner\nAdd\n\nThe user must already have an account. Invitations are a future step."
+  },
+  "settings_external": {
+   "no_models_message": true,
+   "shows_catalog_error": true,
+   "model_select_disabled": true,
+   "no_gpt_fallback": true
+  },
+  "ask": {
+   "shows_no_models_warning": true,
+   "no_gpt_fallback": true,
+   "analyze_disabled": true
+  }
+ },
+ "console_errors": [],
+ "page_errors": [],
+ "failed_requests": []
+}
