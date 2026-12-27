@@ -404,8 +404,14 @@ export function DocumentsPage() {
                           <span>
                             {stats.total.toLocaleString()} chunks ·{" "}
                             {stats.acceptedIndexed.toLocaleString()} indexed
-                            {stats.acceptedNotIndexed > 0
-                              ? ` · ${stats.acceptedNotIndexed.toLocaleString()} to index`
+                            {stats.toIndex > 0
+                              ? ` · ${stats.toIndex.toLocaleString()} to index`
+                              : ""}
+                            {stats.excluded > 0
+                              ? ` · ${stats.excluded.toLocaleString()} excluded/non-evidence`
+                              : ""}
+                            {stats.parents > 0
+                              ? ` · ${stats.parents.toLocaleString()} parent units`
                               : ""}
                           </span>
                         )}
@@ -627,7 +633,7 @@ export function DocumentsPage() {
                       >
                         <RefreshCw className="h-3.5 w-3.5" /> Rebuild chunks
                       </Button>
-                      {(!stats || stats.acceptedNotIndexed > 0) &&
+                      {stats && stats.toIndex > 0 &&
                         !document.superseded && !document.supersededBy && (
                         <Button
                           size="sm"
@@ -635,11 +641,11 @@ export function DocumentsPage() {
                           onClick={() => index.mutate(document.id)}
                           disabled={index.isPending}
                         >
-                          <Zap className="h-3.5 w-3.5" /> Index accepted chunks
+                          <Zap className="h-3.5 w-3.5" /> Index accepted chunks ({stats.toIndex})
                         </Button>
                       )}
-                      {stats && stats.acceptedNotIndexed === 0 && stats.acceptedIndexed > 0 && (
-                        <Badge tone="success">All accepted chunks indexed</Badge>
+                      {stats && stats.toIndex === 0 && stats.acceptedIndexed > 0 && (
+                        <Badge tone="success">All evidence chunks indexed</Badge>
                       )}
                       {stats && stats.pending > 0 && (
                         <Badge tone="warning">

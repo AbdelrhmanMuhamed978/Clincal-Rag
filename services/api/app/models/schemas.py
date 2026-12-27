@@ -131,6 +131,9 @@ class ChunkStatsOut(APIModel):
     indexed: int = 0
     acceptedIndexed: int = 0
     acceptedNotIndexed: int = 0
+    toIndex: int = 0
+    excluded: int = 0
+    parents: int = 0
     failed: int = 0
 
 

@@ -227,7 +227,9 @@ export function ChunksPage() {
     accepted: stats?.accepted ?? 0,
     rejected: stats?.rejected ?? 0,
     deleted: stats?.deleted ?? 0,
-    acceptedNotIndexed: stats?.acceptedNotIndexed ?? 0,
+    acceptedNotIndexed: stats?.toIndex ?? 0,
+    excluded: stats?.excluded ?? 0,
+    parents: stats?.parents ?? 0,
   };
   const filteredTotal = chunksQuery.data?.total ?? 0;
   const chunkPageCount = Math.max(1, Math.ceil(filteredTotal / chunkPageSize));
@@ -304,7 +306,7 @@ export function ChunksPage() {
               disabled={!counts.acceptedNotIndexed || busy || index.isPending}
             >
               {index.isPending ? <Spinner /> : <Zap className="h-3.5 w-3.5" />}
-              Index accepted
+              Index accepted ({counts.acceptedNotIndexed})
             </Button>
           </>
         }
@@ -361,12 +363,14 @@ export function ChunksPage() {
         </Card>
       )}
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-4">
+      <div className="mt-5 grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         {[
           ["Total", counts.total],
           ["Pending", counts.pending],
           ["Accepted", counts.accepted],
           ["Rejected", counts.rejected],
+          ["Excluded/non-evidence", counts.excluded],
+          ["Parent units", counts.parents],
         ].map(([label, value]) => (
           <Card key={String(label)}>
             <CardContent className="p-4">

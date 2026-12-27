@@ -784,4 +784,9 @@ def test_list_chunks_hides_parents_by_default_and_stats_exclude_them() -> None:
     pipeline_db = _FakeDb()
     asyncio.run(content.chunk_stats(pipeline_db, "ws-1", ["doc-1"]))
     pipeline = pipeline_db.chunks.aggregate_calls[0]
-    assert {"$match": {"unitType": {"$ne": "parent"}}} in pipeline
+    rendered = str(pipeline)
+    # Parent units are counted separately; only accepted evidence counts as toIndex.
+    assert "parents" in rendered
+    assert "toIndex" in rendered
+    assert "evidenceEligible" in rendered
+    assert "acceptedNotIndexed" in rendered

@@ -42,6 +42,9 @@ export interface ChunkStats {
   indexed: number;
   acceptedIndexed: number;
   acceptedNotIndexed: number;
+  toIndex: number;
+  excluded: number;
+  parents: number;
   failed: number;
 }
 

@@ -582,44 +582,84 @@ async def merge_chunks(
 async def chunk_stats(
     db: AsyncDatabase, workspace_id: str, document_ids: list[str]
 ) -> dict[str, dict[str, int]]:
-    """Return per-document chunk counts without loading the chunks."""
+    """Return per-document chunk counts without loading the chunks.
+
+    Reviewer-facing totals exclude parent context units (stored for expansion,
+    never reviewed/embedded); parent units are reported separately. ``toIndex``
+    counts only accepted, evidence-eligible, embeddable chunks still lacking an
+    embedding; non-evidence units excluded by policy are reported as
+    ``excluded`` rather than "to index".
+    """
     if not document_ids:
         return {}
+    parent = {"$eq": ["$unitType", "parent"]}
+    non_parent = {"$ne": ["$unitType", "parent"]}
+    not_deleted = {"$ne": ["$status", "deleted"]}
     pipeline: list[dict[str, Any]] = [
         {"$match": {"workspaceId": workspace_id, "documentId": {"$in": document_ids}}},
-        # Parent context chunks are stored but not embedded or reviewed, so
-        # reviewer-facing counts cover only retrievable units.
-        {"$match": {"unitType": {"$ne": "parent"}}},
         {
             "$group": {
                 "_id": "$documentId",
                 "total": {
                     "$sum": {
-                        "$cond": [{"$ne": ["$status", "deleted"]}, 1, 0]
+                        "$cond": [
+                            {"$and": [non_parent, not_deleted]},
+                            1,
+                            0,
+                        ]
                     }
                 },
                 "deleted": {
                     "$sum": {
-                        "$cond": [{"$eq": ["$status", "deleted"]}, 1, 0]
+                        "$cond": [
+                            {"$and": [non_parent, {"$eq": ["$status", "deleted"]}]},
+                            1,
+                            0,
+                        ]
                     }
                 },
                 "pending": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "pending"]}, 1, 0]}
+                    "$sum": {
+                        "$cond": [
+                            {"$and": [non_parent, {"$eq": ["$status", "pending"]}]},
+                            1,
+                            0,
+                        ]
+                    }
                 },
                 "accepted": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "accepted"]}, 1, 0]}
+                    "$sum": {
+                        "$cond": [
+                            {"$and": [non_parent, {"$eq": ["$status", "accepted"]}]},
+                            1,
+                            0,
+                        ]
+                    }
                 },
                 "rejected": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "rejected"]}, 1, 0]}
+                    "$sum": {
+                        "$cond": [
+                            {"$and": [non_parent, {"$eq": ["$status", "rejected"]}]},
+                            1,
+                            0,
+                        ]
+                    }
                 },
                 "indexed": {
-                    "$sum": {"$cond": [{"$eq": ["$indexStatus", "indexed"]}, 1, 0]}
+                    "$sum": {
+                        "$cond": [
+                            {"$and": [non_parent, {"$eq": ["$indexStatus", "indexed"]}]},
+                            1,
+                            0,
+                        ]
+                    }
                 },
                 "acceptedIndexed": {
                     "$sum": {
                         "$cond": [
                             {
                                 "$and": [
+                                    non_parent,
                                     {"$eq": ["$status", "accepted"]},
                                     {"$eq": ["$indexStatus", "indexed"]},
                                 ]
@@ -629,14 +669,62 @@ async def chunk_stats(
                         ]
                     }
                 },
+                "toIndex": {
+                    "$sum": {
+                        "$cond": [
+                            {
+                                "$and": [
+                                    non_parent,
+                                    {"$eq": ["$status", "accepted"]},
+                                    {"$eq": ["$evidenceEligible", True]},
+                                    {"$ne": ["$embed", False]},
+                                    {"$ne": ["$indexStatus", "indexed"]},
+                                ]
+                            },
+                            1,
+                            0,
+                        ]
+                    }
+                },
+                "excluded": {
+                    "$sum": {
+                        "$cond": [
+                            {
+                                "$and": [
+                                    non_parent,
+                                    not_deleted,
+                                    {"$eq": ["$evidenceEligible", False]},
+                                ]
+                            },
+                            1,
+                            0,
+                        ]
+                    }
+                },
+                "parents": {
+                    "$sum": {
+                        "$cond": [
+                            {"$and": [parent, not_deleted]},
+                            1,
+                            0,
+                        ]
+                    }
+                },
                 "failed": {
-                    "$sum": {"$cond": [{"$eq": ["$indexStatus", "failed"]}, 1, 0]}
+                    "$sum": {
+                        "$cond": [
+                            {"$and": [non_parent, {"$eq": ["$indexStatus", "failed"]}]},
+                            1,
+                            0,
+                        ]
+                    }
                 },
             }
         },
         {
             "$addFields": {
-                "acceptedNotIndexed": {"$subtract": ["$accepted", "$acceptedIndexed"]}
+                # Legacy field kept for older clients; now only true indexable work.
+                "acceptedNotIndexed": "$toIndex"
             }
         },
     ]
