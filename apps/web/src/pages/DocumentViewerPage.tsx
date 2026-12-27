@@ -113,6 +113,16 @@ export function DocumentViewerPage() {
     enabled: Boolean(workspaceId && selectedChunkId),
   });
 
+  useEffect(() => {
+    const target = highlightQuery.data?.page;
+    if (!target || !selectedChunkId) return;
+    if (target !== page) {
+      const next = new URLSearchParams(searchParams);
+      next.set("page", String(target));
+      setSearchParams(next, { replace: true });
+    }
+  }, [highlightQuery.data?.page, selectedChunkId, page, searchParams, setSearchParams]);
+
   const chunks = chunksQuery.data?.items || [];
   const selectedChunk = useMemo(
     () => chunks.find((chunk) => chunk.id === selectedChunkId),
@@ -228,7 +238,7 @@ export function DocumentViewerPage() {
           <CardHeader>
             <CardTitle className="text-base">PDF page {page}</CardTitle>
           </CardHeader>
-          <CardContent className="max-h-[82vh] overflow-auto">
+          <CardContent data-pdf-scroll="true" className="max-h-[82vh] overflow-auto">
             <PdfViewer
               workspaceId={workspaceId || ""}
               documentId={documentId || ""}

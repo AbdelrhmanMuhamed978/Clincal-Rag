@@ -19,7 +19,11 @@ export function PdfViewer({ workspaceId, documentId, page, highlight }: PdfViewe
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [viewport, setViewport] = useState<{
+    width: number;
+    height: number;
+    convertToViewportPoint: (x: number, y: number) => number[];
+  } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -74,25 +78,30 @@ export function PdfViewer({ workspaceId, documentId, page, highlight }: PdfViewe
         const base = pdfPage.getViewport({ scale: 1 });
         const available = containerRef.current?.clientWidth ?? base.width;
         const scale = Math.max(0.4, Math.min(2.5, available / base.width));
-        const viewport = pdfPage.getViewport({ scale });
+        const nextViewport = pdfPage.getViewport({ scale });
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ratio = window.devicePixelRatio || 1;
-        canvas.width = Math.floor(viewport.width * ratio);
-        canvas.height = Math.floor(viewport.height * ratio);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
+        canvas.width = Math.floor(nextViewport.width * ratio);
+        canvas.height = Math.floor(nextViewport.height * ratio);
+        canvas.style.width = `${nextViewport.width}px`;
+        canvas.style.height = `${nextViewport.height}px`;
         const context = canvas.getContext("2d");
         if (!context) return;
         renderTask = pdfPage.render({
           canvas,
           canvasContext: context,
-          viewport,
+          viewport: nextViewport,
           transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
         });
         await renderTask.promise;
         if (!cancelled) {
-          setSize({ width: viewport.width, height: viewport.height });
+          setViewport({
+            width: nextViewport.width,
+            height: nextViewport.height,
+            convertToViewportPoint: (x: number, y: number) =>
+              nextViewport.convertToViewportPoint(x, y),
+          });
         }
       } catch (exc) {
         if (
@@ -109,6 +118,46 @@ export function PdfViewer({ workspaceId, documentId, page, highlight }: PdfViewe
     };
   }, [pdf, page]);
 
+  const highlightRects =
+    highlight && highlight.page === page && viewport
+      ? highlight.rects
+          .map((rect) => {
+            // PDF.js native viewport transform handles CropBox offset, page
+            // rotation, zoom and userUnit; overlay CSS pixels = viewport points.
+            const [x0, y0] = viewport.convertToViewportPoint(rect.x0, rect.y0);
+            const [x1, y1] = viewport.convertToViewportPoint(rect.x1, rect.y1);
+            return {
+              left: Math.min(x0, x1),
+              top: Math.min(y0, y1),
+              width: Math.max(2, Math.abs(x1 - x0)),
+              height: Math.max(2, Math.abs(y1 - y0)),
+            };
+          })
+          .sort((a, b) => a.top - b.top || a.left - b.left)
+      : [];
+
+  useEffect(() => {
+    if (!highlightRects.length) return;
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = containerRef.current?.closest("[data-pdf-scroll]") as HTMLElement | null;
+      const canvas = canvasRef.current;
+      if (!scroller || !canvas) return;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const canvasRect = canvas.getBoundingClientRect();
+      const canvasTop =
+        canvasRect.top - scrollerRect.top + scroller.scrollTop;
+      const top = canvasTop + Math.min(...highlightRects.map((r) => r.top));
+      const bottom = canvasTop + Math.max(...highlightRects.map((r) => r.top + r.height));
+      const target =
+        top - scroller.clientHeight / 2 + (bottom - top) / 2;
+      scroller.scrollTo({
+        top: Math.max(0, Math.min(target, scroller.scrollHeight - scroller.clientHeight)),
+        behavior: "smooth",
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [highlightRects, page, viewport]);
+
   if (loading && !pdf) {
     return (
       <div className="flex min-h-80 items-center justify-center gap-2 text-sm text-slate-500">
@@ -122,23 +171,22 @@ export function PdfViewer({ workspaceId, documentId, page, highlight }: PdfViewe
     <div ref={containerRef} className="w-full">
       <div
         className="relative mx-auto inline-block max-w-full"
-        style={{ width: size.width || undefined, height: size.height || undefined }}
+        style={{ width: viewport?.width || undefined, height: viewport?.height || undefined }}
       >
         <canvas ref={canvasRef} className="block max-w-full rounded-md border border-slate-200" />
-        {highlight &&
-          highlight.page === page &&
-          highlight.rects.map((rect, index) => (
-            <div
-              key={`${index}-${rect.x0}-${rect.y0}`}
-              className="pointer-events-none absolute rounded-[2px] bg-amber-300/45 ring-1 ring-amber-500/70"
-              style={{
-                left: `${rect.x0 * size.width}px`,
-                top: `${rect.y0 * size.height}px`,
-                width: `${Math.max(2, (rect.x1 - rect.x0) * size.width)}px`,
-                height: `${Math.max(2, (rect.y1 - rect.y0) * size.height)}px`,
-              }}
-            />
-          ))}
+        {highlightRects.map((rect, index) => (
+          <div
+            key={`${index}-${Math.round(rect.left)}-${Math.round(rect.top)}`}
+            data-highlight-rect="true"
+            className="pointer-events-none absolute rounded-[2px] bg-amber-300/45 ring-1 ring-amber-500/70"
+            style={{
+              left: `${rect.left}px`,
+              top: `${rect.top}px`,
+              width: `${rect.width}px`,
+              height: `${rect.height}px`,
+            }}
+          />
+        ))}
       </div>
     </div>
   );

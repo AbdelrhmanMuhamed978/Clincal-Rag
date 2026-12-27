@@ -278,6 +278,7 @@ export interface ChunkHighlight {
   page: number;
   width: number;
   height: number;
+  /** Rectangles in PDF user space (points, bottom-left origin). */
   rects: HighlightRect[];
 }
 

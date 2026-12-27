@@ -77,10 +77,17 @@ async def chunk_highlight(
             metadata["tableBBox"],
         )
     else:
+        bboxes = None
+        if chunk.get("pageStart") in (None, chunk.get("page")) and chunk.get("pageEnd") in (
+            None,
+            chunk.get("page"),
+        ):
+            bboxes = chunk.get("bboxes") or None
         payload = highlights.highlight_chunk(
             path,
             int(chunk["page"]),
             chunk["text"],
+            bboxes=bboxes,
         )
     return HighlightOut(**payload)
 
