@@ -11,7 +11,14 @@ from app.core.errors import AppError, NotFound
 from app.core.logging import get_logger
 from app.rag import pdf_repair
 from app.repositories import content
-from app.services import chunk_qa, chunking, document_profile, files, indexing
+from app.services import (
+    chunk_qa,
+    chunk_semantics,
+    chunking,
+    document_profile,
+    files,
+    indexing,
+)
 from app.services.inference import InferenceService
 
 log = get_logger(__name__)
@@ -184,6 +191,20 @@ async def profile_only(
         )
     finally:
         pdf.close()
+
+
+async def semantic_only(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    document_id: str,
+    inference: InferenceService,
+    progress: Progress | None = None,
+) -> dict[str, Any]:
+    document = await _document_or_404(db, workspace_id, document_id)
+    return await chunk_semantics.enrich_document(
+        db, document=document, inference=inference, progress=progress
+    )
 
 
 async def chunk_qa_only(

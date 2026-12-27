@@ -664,6 +664,51 @@ async def accepted_chunks(
     )
 
 
+async def semantic_eligible_chunks(
+    db: AsyncDatabase, workspace_id: str, document_id: str
+) -> list[dict[str, Any]]:
+    """Evidence, non-parent, non-deleted chunks eligible for semantic enrichment."""
+    return (
+        await db.chunks.find(
+            {
+                "workspaceId": workspace_id,
+                "documentId": document_id,
+                "unitType": {"$ne": "parent"},
+                "evidenceEligible": True,
+                "status": {"$nin": ["deleted", "rejected"]},
+            }
+        )
+        .sort("chunkIndex", 1)
+        .to_list(length=None)
+    )
+
+
+async def update_chunk_semantics(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    chunk_id: str,
+    status: str,
+    semantic: str | None = None,
+    population: str | None = None,
+    error: str | None = None,
+) -> None:
+    """Update only semantic fields; never touches verbatim text or embeddings."""
+    fields: dict[str, Any] = {
+        "semanticStatus": status,
+        "semanticUpdatedAt": now(),
+        "semanticError": error[:300] if error else None,
+    }
+    if semantic is not None:
+        fields["semantic"] = semantic
+    if population:
+        fields["population"] = population
+    await db.chunks.update_one(
+        {"_id": chunk_object_id(chunk_id), "workspaceId": workspace_id},
+        {"$set": fields},
+    )
+
+
 async def update_chunk_index(
     db: AsyncDatabase, *, workspace_id: str, chunk_id: str, fields: dict[str, Any]
 ) -> None:

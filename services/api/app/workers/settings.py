@@ -13,6 +13,7 @@ from app.workers.tasks import (
     parse_document_task,
     profile_document_task,
     retention_task,
+    semantic_chunk_task,
     shutdown,
     startup,
 )
@@ -26,6 +27,7 @@ class WorkerSettings:
         profile_document_task,
         chunk_document_task,
         chunk_qa_task,
+        semantic_chunk_task,
         index_document_task,
         analyze_run_task,
     ]

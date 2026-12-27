@@ -125,6 +125,24 @@ def _run_chunk_document(
     return inserted, active, {"count": count}
 
 
+def test_chunk_document_marks_semantic_pending_for_evidence_only(
+    monkeypatch: Any,
+) -> None:
+    docs, _, _ = _run_chunk_document(
+        monkeypatch,
+        _settings(chunker_strategy="structure_v3", chunk_semantic_enabled=True),
+    )
+    parents = [doc for doc in docs if doc.get("unitType") == "parent"]
+    assert parents and all("semanticStatus" not in doc for doc in parents)
+    evidence = [
+        doc
+        for doc in docs
+        if doc.get("unitType") != "parent" and doc.get("evidenceEligible") is True
+    ]
+    assert evidence and all(doc.get("semanticStatus") == "pending" for doc in evidence)
+    assert all(doc.get("semantic", "") == "" for doc in docs)
+
+
 def test_chunk_document_stores_v3_units_with_parent_ids(monkeypatch: Any) -> None:
     docs, active, _ = _run_chunk_document(
         monkeypatch, _settings(chunker_strategy="structure_v3")

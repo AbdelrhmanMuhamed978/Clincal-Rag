@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.telemetry import setup_telemetry
 from app.db.indexes import ensure_regular_indexes
 from app.db.migrations import ensure_schema
 from app.db.mongo import close_client, get_db, wait_for_mongo
 from app.repositories import runs as runs_repo
-from app.services import analysis, audit, documents, retention
+from app.services import analysis, audit, documents, jobs, retention
 from app.services.inference import get_inference_service
 
 log = get_logger(__name__)
@@ -22,6 +23,11 @@ _JOB_AUDIT_ACTIONS: dict[str, tuple[str, str, str]] = {
     "chunk_qa": (
         "document.chunk_qa_completed",
         "document.chunk_qa_failed",
+        "document",
+    ),
+    "semantic": (
+        "document.semantic_enriched",
+        "document.semantic_failed",
         "document",
     ),
     "index": ("document.indexed", "document.index_failed", "document"),
@@ -129,6 +135,39 @@ async def _audit_job(
     )
 
 
+async def _maybe_enqueue_semantic(
+    ctx: dict[str, Any], *, workspace_id: str, document_id: str
+) -> None:
+    """Queue the optional batched semantic job without blocking parse/chunk."""
+    settings = get_settings()
+    if not bool(getattr(settings, "chunk_semantic_enabled", False)):
+        return
+    # Only a real ARQ worker has the redis pool; unit tests call tasks with a
+    # minimal fake ctx and must not attempt a Redis connection.
+    if ctx.get("redis") is None:
+        return
+    try:
+        job = await jobs.enqueue(
+            ctx["db"],
+            workspace_id=workspace_id,
+            job_type="semantic",
+            function="semantic_chunk_task",
+            payload={"documentId": document_id},
+            document_id=document_id,
+        )
+        log.info(
+            "semantic_enrichment_enqueued",
+            document_id=document_id,
+            job_id=str(job["_id"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - enrichment is best-effort
+        log.warning(
+            "semantic_enrichment_enqueue_failed",
+            document_id=document_id,
+            error=str(exc),
+        )
+
+
 async def parse_document_task(ctx: dict[str, Any], job_id: str) -> None:
     job = await _load_job(ctx, job_id)
     if not job:
@@ -152,6 +191,9 @@ async def parse_document_task(ctx: dict[str, Any], job_id: str) -> None:
             details={
                 "pageCount": int(result.get("pageCount") or 0),
             },
+        )
+        await _maybe_enqueue_semantic(
+            ctx, workspace_id=workspace_id, document_id=document_id
         )
     except Exception as exc:
         await _mark_failed(ctx, workspace_id, job_id, str(exc))
@@ -182,6 +224,9 @@ async def chunk_document_task(ctx: dict[str, Any], job_id: str) -> None:
             job,
             action=_JOB_AUDIT_ACTIONS["chunk"][0],
             details={"chunks": count},
+        )
+        await _maybe_enqueue_semantic(
+            ctx, workspace_id=workspace_id, document_id=document_id
         )
     except Exception as exc:
         await _mark_failed(ctx, workspace_id, job_id, str(exc))
@@ -263,6 +308,40 @@ async def chunk_qa_task(ctx: dict[str, Any], job_id: str) -> None:
         await _mark_failed(ctx, workspace_id, job_id, str(exc))
         await _audit_job(
             ctx, job, action=_JOB_AUDIT_ACTIONS["chunk_qa"][1], error=exc
+        )
+        raise
+
+
+async def semantic_chunk_task(ctx: dict[str, Any], job_id: str) -> None:
+    job = await _load_job(ctx, job_id)
+    if not job:
+        return
+    workspace_id = job["workspaceId"]
+    await _mark_running(ctx, workspace_id, job_id)
+    document_id = job["payload"]["documentId"]
+    try:
+        result = await documents.semantic_only(
+            ctx["db"],
+            workspace_id=workspace_id,
+            document_id=document_id,
+            inference=ctx["inference"],
+            progress=lambda p, m: _progress(ctx, workspace_id, job_id, p, m),
+        )
+        await _mark_done(ctx, workspace_id, job_id, result)
+        await _audit_job(
+            ctx,
+            job,
+            action=_JOB_AUDIT_ACTIONS["semantic"][0],
+            details={
+                "total": int(result.get("total") or 0),
+                "done": int(result.get("done") or 0),
+                "failed": int(result.get("failed") or 0),
+            },
+        )
+    except Exception as exc:
+        await _mark_failed(ctx, workspace_id, job_id, str(exc))
+        await _audit_job(
+            ctx, job, action=_JOB_AUDIT_ACTIONS["semantic"][1], error=exc
         )
         raise
 

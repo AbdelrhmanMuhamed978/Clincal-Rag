@@ -1,0 +1,365 @@
+"""Batched, non-blocking LLM semantic summaries for evidence chunks.
+
+Runs as a separate ARQ job after deterministic chunking has stored chunks and
+set the document status to ``review``. It never rewrites chunk text and never
+blocks upload or review: rate limits and provider failures only mark the
+affected chunks ``semanticStatus="failed"``.
+
+Only ``evidenceEligible=true`` non-parent chunks are processed. Requests are
+keyed by ``chunkId`` and batched (``SEMANTIC_BATCH_SIZE``, default 12) so a
+single request stays well under Groq's 8K tokens-per-minute cap.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import random
+import re
+from typing import Any, Awaitable, Callable
+
+from pymongo.asynchronous.database import AsyncDatabase
+
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.repositories import content
+from app.services.inference import resolve_aux_provider
+
+log = get_logger(__name__)
+Progress = Callable[[int, str], Awaitable[None]]
+
+SEMANTIC_PROMPT = """For each numbered clinical guideline passage below (keyed by chunkId), write one short sentence (max 30 words) stating its clinical meaning: condition, drug/regimen, dose, recommendation strength when present. Also copy the population only when the passage states one (for example "adults", "children", "pregnancy", "severe disease"); otherwise use an empty string. Never invent facts and never rewrite the passage text.
+Return ONLY JSON keyed by chunkId:
+{{"summaries": {{"<chunkId>": {{"semantic": "...", "population": "..."}}}}}}
+
+Passages:
+{passages}
+"""
+
+_POPULATION_ALLOWED = set(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,-/()+.&"
+)
+MAX_SEMANTIC_WORDS = 30
+MAX_CHUNK_CHARS = 600
+MAX_CALL_ATTEMPTS = 4
+MAX_MISSING_RETRIES = 2
+MAX_BACKOFF_SECONDS = 30.0
+INTER_BATCH_DELAY_SECONDS = 0.5
+
+_TRANSIENT_HINTS = (
+    "429",
+    "500",
+    "502",
+    "503",
+    "504",
+    "rate limit",
+    "too many requests",
+    "timed out",
+    "timeout",
+    "unavailable",
+    "connection",
+    "temporar",
+)
+_RETRY_AFTER_RE = re.compile(r"retry[-_ ]?after[^0-9]{0,12}(\d+(?:\.\d+)?)", re.I)
+
+
+def _clean_population(value: Any) -> str:
+    text = " ".join(str(value or "").split())
+    if not text or len(text) > 80 or not set(text) <= _POPULATION_ALLOWED:
+        return ""
+    return text
+
+
+def _clean_semantic(value: Any) -> str:
+    text = " ".join(str(value or "").split())
+    if not text:
+        return ""
+    words = text.split()
+    if len(words) > MAX_SEMANTIC_WORDS:
+        text = " ".join(words[:MAX_SEMANTIC_WORDS])
+    return text[:400]
+
+
+def _extract_json(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def parse_summaries(
+    raw: str, allowed_ids: set[str]
+) -> dict[str, dict[str, str]]:
+    """Parse keyed-by-chunkId JSON; ignore unknown IDs and invalid values."""
+    data = _extract_json(raw)
+    summaries = data.get("summaries")
+    out: dict[str, dict[str, str]] = {}
+    if isinstance(summaries, dict):
+        items = list(summaries.items())
+    elif isinstance(summaries, list):
+        items = []
+        for item in summaries:
+            if isinstance(item, dict):
+                cid = item.get("chunkId") or item.get("chunk_id") or item.get("id")
+                if cid is not None:
+                    items.append((str(cid), item))
+    else:
+        return out
+    for raw_id, value in items:
+        cid = str(raw_id)
+        if cid not in allowed_ids or not isinstance(value, dict):
+            continue
+        semantic = _clean_semantic(value.get("semantic"))
+        if not semantic:
+            continue
+        out[cid] = {
+            "semantic": semantic,
+            "population": _clean_population(value.get("population")),
+        }
+    return out
+
+
+def _format_passages(chunks: list[dict[str, Any]]) -> str:
+    return "\n\n".join(
+        f"[{chunk['_id']}] {str(chunk.get('text') or '')[:MAX_CHUNK_CHARS]}"
+        for chunk in chunks
+    )
+
+
+async def _sleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
+def _retry_after_seconds(message: str) -> float | None:
+    match = _RETRY_AFTER_RE.search(message or "")
+    if not match:
+        return None
+    try:
+        return max(0.0, float(match.group(1)))
+    except ValueError:
+        return None
+
+
+def _backoff_delay(attempt: int, message: str = "") -> float:
+    """Retry-after when present, else exponential; capped and jittered."""
+    hinted = _retry_after_seconds(message)
+    base = hinted if hinted is not None else 2.0**attempt
+    base = min(MAX_BACKOFF_SECONDS, max(0.0, base))
+    jitter = random.uniform(0.0, min(1.0, 0.25 * max(base, 1.0)))
+    return min(MAX_BACKOFF_SECONDS, base + jitter)
+
+
+def _is_transient(message: str) -> bool:
+    lowered = (message or "").lower()
+    return any(hint in lowered for hint in _TRANSIENT_HINTS)
+
+
+async def _generate_with_retry(
+    inference,
+    *,
+    provider: str,
+    model: str | None,
+    prompt: str,
+    max_tokens: int,
+    meta: dict[str, Any],
+) -> str:
+    last_error: Exception | None = None
+    for attempt in range(MAX_CALL_ATTEMPTS):
+        try:
+            return await inference.generate(
+                provider=provider,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                temperature=0.0,
+                model=model if provider in {"external", "groq"} else None,
+                meta=meta,
+            )
+        except Exception as exc:  # noqa: BLE001 - provider errors vary
+            last_error = exc
+            message = str(exc)
+            if attempt < MAX_CALL_ATTEMPTS - 1 and _is_transient(message):
+                delay = _backoff_delay(attempt, message)
+                log.warning(
+                    "semantic_batch_retry",
+                    attempt=attempt + 1,
+                    delay=round(delay, 2),
+                    error=message[:200],
+                )
+                await _sleep(delay)
+                continue
+            raise
+    assert last_error is not None
+    raise last_error
+
+
+async def _process_batch(
+    inference,
+    *,
+    provider: str,
+    model: str | None,
+    batch: list[dict[str, Any]],
+    meta: dict[str, Any],
+) -> tuple[dict[str, dict[str, str]], str | None]:
+    """Summarise a batch, retrying only missing chunkIds; never raises."""
+    pending = {str(chunk["_id"]): chunk for chunk in batch}
+    results: dict[str, dict[str, str]] = {}
+    error: str | None = None
+    max_tokens = 800 if provider == "colab" else 1200
+    for attempt in range(MAX_MISSING_RETRIES + 1):
+        if not pending:
+            break
+        prompt = SEMANTIC_PROMPT.format(
+            passages=_format_passages(list(pending.values()))
+        )
+        try:
+            raw = await _generate_with_retry(
+                inference,
+                provider=provider,
+                model=model,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                meta=meta,
+            )
+        except Exception as exc:  # noqa: BLE001 - mark failed, never block
+            error = f"{type(exc).__name__}: {str(exc)[:200]}"
+            log.warning(
+                "semantic_batch_failed",
+                pending=len(pending),
+                attempt=attempt + 1,
+                error=error,
+            )
+            break
+        parsed = parse_summaries(raw, set(pending))
+        results.update(parsed)
+        pending = {
+            cid: chunk for cid, chunk in pending.items() if cid not in parsed
+        }
+        if not pending:
+            error = None
+            break
+        error = f"missing chunkIds in LLM reply: {len(pending)}"
+        if attempt < MAX_MISSING_RETRIES:
+            # Retry only the IDs the model omitted.
+            delay = _backoff_delay(attempt)
+            await _sleep(delay)
+    return results, error
+
+
+async def enrich_document(
+    db: AsyncDatabase,
+    *,
+    document: dict[str, Any],
+    inference,
+    progress: Progress | None = None,
+    provider_override: str | None = None,
+    model_override: str | None = None,
+) -> dict[str, Any]:
+    """Fill semantic/population for eligible chunks; returns counts."""
+    settings = get_settings()
+    workspace_id = str(document["workspaceId"])
+    document_id = str(document["_id"])
+    try:
+        batch_size = int(getattr(settings, "semantic_batch_size", 12) or 12)
+    except (TypeError, ValueError):
+        batch_size = 12
+    batch_size = max(1, min(batch_size, 20))
+
+    chunks = await content.semantic_eligible_chunks(
+        db, workspace_id, document_id
+    )
+    targets = [
+        chunk
+        for chunk in chunks
+        if chunk.get("unitType") != "parent"
+        and chunk.get("evidenceEligible") is True
+        and chunk.get("status") not in {"deleted", "rejected"}
+        and chunk.get("semanticStatus") != "done"
+    ]
+    summary: dict[str, Any] = {
+        "total": len(targets),
+        "done": 0,
+        "failed": 0,
+        "batches": 0,
+        "skipped": len(chunks) - len(targets),
+    }
+    if not targets:
+        return summary
+
+    if provider_override:
+        provider, model = provider_override, model_override
+    else:
+        provider, model = await resolve_aux_provider(
+            db, workspace_id, inference
+        )
+    if not provider:
+        for chunk in targets:
+            await content.update_chunk_semantics(
+                db,
+                workspace_id=workspace_id,
+                chunk_id=str(chunk["_id"]),
+                status="failed",
+                error="no auxiliary provider available",
+            )
+        summary["failed"] = len(targets)
+        return summary
+
+    for chunk in targets:
+        if chunk.get("semanticStatus") != "pending":
+            await content.update_chunk_semantics(
+                db,
+                workspace_id=workspace_id,
+                chunk_id=str(chunk["_id"]),
+                status="pending",
+            )
+
+    meta: dict[str, Any] = {}
+    for start in range(0, len(targets), batch_size):
+        batch = targets[start : start + batch_size]
+        results, error = await _process_batch(
+            inference,
+            provider=provider,
+            model=model,
+            batch=batch,
+            meta=meta,
+        )
+        for chunk in batch:
+            cid = str(chunk["_id"])
+            item = results.get(cid)
+            if item:
+                await content.update_chunk_semantics(
+                    db,
+                    workspace_id=workspace_id,
+                    chunk_id=cid,
+                    semantic=item["semantic"],
+                    population=item.get("population") or None,
+                    status="done",
+                )
+                summary["done"] += 1
+            else:
+                await content.update_chunk_semantics(
+                    db,
+                    workspace_id=workspace_id,
+                    chunk_id=cid,
+                    status="failed",
+                    error=error or "missing from LLM reply",
+                )
+                summary["failed"] += 1
+        summary["batches"] += 1
+        processed = min(start + len(batch), len(targets))
+        if progress:
+            await progress(
+                10 + int(processed / len(targets) * 85),
+                f"Semantic enrichment {processed}/{len(targets)}",
+            )
+        if processed < len(targets):
+            await _sleep(INTER_BATCH_DELAY_SECONDS)
+    log.info("semantic_enrichment_done", document_id=document_id, **summary)
+    return summary

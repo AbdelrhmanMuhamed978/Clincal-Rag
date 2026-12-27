@@ -1,7 +1,6 @@
 """Document chunking service (deterministic, page-bounded, verbatim)."""
 from __future__ import annotations
 
-import json
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -16,35 +15,12 @@ from app.rag.embedder_profiles import embedding_identity
 from app.repositories import content
 from app.repositories.common import new_id, now
 from app.services import guidelines as guidelines_service
-from app.services.inference import InferenceService, resolve_aux_provider
+from app.services.inference import InferenceService
 
 log = get_logger(__name__)
 Progress = Callable[[int, str], Awaitable[None]]
 
 _CARRY_RANK = {"indexed": 3, "accepted": 2, "rejected": 1}
-
-SEMANTIC_PROMPT = """For each numbered guideline passage, write one short sentence
-(max 30 words) stating its clinical meaning: condition, drug/regimen, dose,
-recommendation strength when present. Also copy the population only when the
-passage states one (for example "adults", "children", "pregnancy", "severe
-disease"); otherwise use an empty string. Never invent facts.
-Return ONLY JSON:
-{{"summaries": [{{"index": 1, "semantic": "...", "population": "..."}}]}}
-
-Passages:
-{passages}
-"""
-
-_POPULATION_ALLOWED = set(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,-/()+.&"
-)
-
-
-def _clean_population(value: Any) -> str:
-    text = " ".join(str(value or "").split())
-    if not text or len(text) > 80 or not set(text) <= _POPULATION_ALLOWED:
-        return ""
-    return text
 
 
 def _carry_rank(chunk: dict[str, Any]) -> int:
@@ -71,6 +47,9 @@ def _carry_fields(
     for key in ("strength", "population", "semantic"):
         if not current.get(key) and previous.get(key):
             fields[key] = previous[key]
+    if previous.get("semanticStatus") == "done" and fields.get("semantic"):
+        # Carried semantic summary is complete; the enrichment job can skip it.
+        fields["semanticStatus"] = "done"
     if (
         previous.get("indexStatus") == "indexed"
         and previous.get("embedding")
@@ -87,64 +66,6 @@ def _carry_fields(
             }
         )
     return fields
-
-
-async def _semantic_summaries(
-    db: AsyncDatabase,
-    *,
-    document: dict[str, Any],
-    inference: InferenceService,
-    chunks: list[dict[str, Any]],
-    limit: int,
-    progress: Progress | None,
-) -> int:
-    """Best-effort clinical meaning per chunk. Never blocks or rewrites text."""
-    provider, model = await resolve_aux_provider(
-        db, str(document["workspaceId"]), inference
-    )
-    if not provider:
-        return 0
-    targets = chunks[:limit]
-    done = 0
-    batch_size = 8
-    for start in range(0, len(targets), batch_size):
-        batch = targets[start : start + batch_size]
-        passages = "\n\n".join(
-            f"[{index + 1}] {str(chunk.get('text') or '')[:600]}"
-            for index, chunk in enumerate(batch)
-        )
-        try:
-            raw = await inference.generate(
-                provider=provider,
-                prompt=SEMANTIC_PROMPT.format(passages=passages),
-                max_tokens=800 if provider == "colab" else 4000,
-                temperature=0.0,
-                model=model if provider in {"external", "groq"} else None,
-                meta={},
-            )
-            data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
-            summaries = data.get("summaries") or []
-            for item in summaries:
-                index = int(item.get("index") or 0) - 1
-                text = str(item.get("semantic") or "").strip()
-                if 0 <= index < len(batch) and text:
-                    batch[index]["semantic"] = text[:400]
-                    population = _clean_population(item.get("population"))
-                    if population:
-                        batch[index]["population"] = population
-                    done += 1
-        except Exception as exc:
-            log.warning(
-                "chunk_semantic_failed",
-                document_id=document["_id"],
-                error=str(exc),
-            )
-        if progress:
-            await progress(
-                45 + int(min(1.0, (start + len(batch)) / max(len(targets), 1)) * 10),
-                f"Semantic enrichment {min(start + len(batch), len(targets))}/{len(targets)}",
-            )
-    return done
 
 
 def count_recommendation_matches(text: str) -> tuple[int, str]:
@@ -275,26 +196,10 @@ async def chunk_document(
             chunk["contextHeader"] = chunker.context_header(
                 document, chunk, content=header_content
             )
-    semantic_enabled = bool(
-        plan.get("semantic")
-        or (settings.chunk_semantic_enabled and inference is not None)
-    )
-    semantics = 0
-    if semantic_enabled and inference is not None:
-        # Parent context units are stored, not embedded or summarised.
-        semantic_targets = [
-            chunk for chunk in candidates if chunk.get("unitType") != "parent"
-        ]
-        semantics = await _semantic_summaries(
-            db,
-            document=document,
-            inference=inference,
-            chunks=semantic_targets,
-            limit=int(
-                plan.get("semanticMaxChunks") or settings.chunk_semantic_max_chunks
-            ),
-            progress=progress,
-        )
+    # Semantic summaries are optional and run as a separate non-blocking ARQ
+    # job after chunking sets the document to review; chunking itself stays
+    # 100% deterministic and never calls the LLM.
+    semantic_enabled = bool(settings.chunk_semantic_enabled)
     accepted: list[dict[str, Any]] = []
     seen_hashes: set[str] = set()
     duplicates = 0
@@ -323,9 +228,6 @@ async def chunk_document(
         current = previous_states.get(key)
         if current is None or _carry_rank(old) > _carry_rank(current):
             previous_states[key] = old
-
-    if settings.chunker_llm_enabled:
-        log.info("chunker_llm_skipped", reason="deterministic mode is the default")
 
     if progress:
         await progress(55, "Validating chunk text against source pages")
@@ -409,6 +311,12 @@ async def chunk_document(
             doc["sectionPath"] = list(chunk["sectionPath"])
         doc["evidenceEligible"] = bool(chunk.get("evidenceEligible", True))
         doc["nonEvidenceType"] = chunk.get("nonEvidenceType")
+        if (
+            semantic_enabled
+            and not is_parent
+            and doc["evidenceEligible"] is True
+        ):
+            doc["semanticStatus"] = "pending"
         for field in (
             "unitType",
             "pageStart",
@@ -499,6 +407,6 @@ async def chunk_document(
         rejected=rejected,
         duplicates=duplicates,
         carried_review=carried,
-        semantic=semantics,
+        semantic_enabled=semantic_enabled,
     )
     return len(docs)

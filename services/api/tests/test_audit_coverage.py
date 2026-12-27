@@ -68,6 +68,7 @@ WORKER_TASKS = {
     "chunk_document_task",
     "profile_document_task",
     "chunk_qa_task",
+    "semantic_chunk_task",
     "index_document_task",
     "analyze_run_task",
 }
@@ -170,6 +171,7 @@ def test_every_worker_task_routes_through_the_job_audit_helper():
         "index",
         "profile",
         "chunk_qa",
+        "semantic",
         "analyze",
     }
     for success, failure, entity in tasks._JOB_AUDIT_ACTIONS.values():
@@ -195,6 +197,13 @@ def test_every_worker_task_routes_through_the_job_audit_helper():
             "chunk_qa",
             {"issues": [], "source": "llm"},
             "document.chunk_qa_completed",
+        ),
+        (
+            "semantic_chunk_task",
+            "semantic_only",
+            "semantic",
+            {"total": 2, "done": 2, "failed": 0, "batches": 1, "skipped": 0},
+            "document.semantic_enriched",
         ),
         ("index_document_task", "index_only", "index", 4, "document.indexed"),
         (
