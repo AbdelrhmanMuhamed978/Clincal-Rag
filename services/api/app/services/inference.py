@@ -362,15 +362,28 @@ class ExternalLLMProvider:
         if self.sends_session_header:
             headers["x-opencode-session"] = self.session
         last_error: Exception | None = None
-        for attempt in range(2):
+        for attempt in range(4):
             try:
                 async with httpx.AsyncClient(timeout=self.timeout, verify=False) as client:
                     response = await client.post(url, headers=headers, json=payload)
                     if response.status_code >= 400:
+                        # Not every OpenAI-compatible server accepts vLLM-style
+                        # chat_template_kwargs; retry once without it on HTTP 400.
+                        if (
+                            response.status_code == 400
+                            and "chat_template_kwargs" in payload
+                        ):
+                            log.warning(
+                                "external_llm_chat_template_kwargs_fallback",
+                                status=response.status_code,
+                            )
+                            payload.pop("chat_template_kwargs", None)
+                            if meta is not None:
+                                meta["chat_template_kwargs_fallback"] = True
+                            continue
                         if (
                             response.status_code == 400
                             and payload.get("reasoning_effort")
-                            and attempt == 0
                         ):
                             log.warning(
                                 "external_llm_reasoning_fallback",
@@ -381,7 +394,10 @@ class ExternalLLMProvider:
                             if meta is not None:
                                 meta["reasoning_fallback"] = True
                             continue
-                        if response.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                        if (
+                            response.status_code in {429, 500, 502, 503, 504}
+                            and attempt < 2
+                        ):
                             last_error = InferenceError(
                                 f"{self.label} returned HTTP {response.status_code}"
                             )
@@ -448,9 +464,12 @@ class ExternalLLMProvider:
                 raise
             except Exception as exc:
                 last_error = exc
-                if attempt == 0:
+                if attempt < 2:
                     continue
-        raise InferenceError(f"{self.label} is unavailable: {last_error}")
+                raise InferenceError(
+                    f"{self.label} is unavailable: {exc!r}"
+                ) from exc
+        raise InferenceError(f"{self.label} is unavailable: {last_error!r}")
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         raise ServiceUnavailable(

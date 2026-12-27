@@ -78,7 +78,7 @@ def test_coerce_plan_ignores_legacy_strategy_and_sizes():
     assert plan.preserveTables is True
     assert plan.detectHeadings is True
     assert plan.excludePages == [3]
-    assert plan.gradeSystem == ""
+    assert plan.gradeSystem == "made-up"
 
 
 def test_missing_chunking_plan_uses_deterministic_defaults():
@@ -161,3 +161,12 @@ def test_strict_json_rejects_trailing_prose_and_bad_types():
         _parse_profile('{"suggestedMetadata": "not-an-object"}', 5)
     with pytest.raises(_ProfileParseError):
         _parse_profile('{"excludePages": "1,2"}', 5)
+
+
+def test_custom_grade_system_labels_are_preserved():
+    parsed = _parse_profile(
+        '{"suggestedMetadata": {"gradeSystem": "NICE"}, "gradeSystem": "NICE"}', 5
+    )
+    assert parsed.plan.gradeSystem == "NICE"
+    for blank in ("unknown", "none", "ungraded"):
+        assert _coerce_plan({"gradeSystem": blank}, 5).gradeSystem == ""

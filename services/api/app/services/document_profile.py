@@ -52,7 +52,7 @@ Return exactly this shape:
     "title": "exact guideline title from the title page",
     "society": "publisher/society",
     "year": 2025,
-    "gradeSystem": "idsa|kdigo|ssc|esc|generic|unknown"
+    "gradeSystem": "short label of the guideline grading style or empty"
   }},
   "documentScope": "short scope and explicitly excluded populations",
   "excludePages": [],
@@ -71,11 +71,11 @@ Rules:
   for immunosuppressed patients".
 - excludePages lists only non-clinical pages (front matter, TOC, references)
   that contain no clinical recommendations; use page numbers from the sample.
-- gradeSystem is only a suggestion for the recommendation grading style
-  (idsa: "(A-II)"; kdigo: "(1A)" / "Not Graded"; ssc: "strong/weak
-  recommendation, ... certainty evidence"; esc: "Class I, Level A";
-  generic: ungraded wording; unknown if unsure). It is verified against the
-  document text before use.
+- gradeSystem is a short label of the guideline's recommendation grading style
+  (known styles: idsa "(A-II)", kdigo "(1A)", ssc "strong/weak ... certainty",
+  esc "Class I, Level A"; other styles such as nice, grade, who or a custom
+  label are allowed; use "" if ungraded/unknown). Built-in adapters are only a
+  hint; unknown labels are kept as metadata and verified/ignored at chunk time.
 - Never rewrite source text. Return JSON only, no markdown fences or prose.
 """
 
@@ -129,6 +129,14 @@ def _clean_title(value: Any) -> str:
     if text.lower().endswith(".pdf"):
         return ""
     return text[:500]
+
+
+def _clean_grade_system(value: Any) -> str:
+    raw = " ".join(str(value or "").split())[:80]
+    if raw.lower() in {"", "unknown", "none", "ungraded", "not graded"}:
+        return ""
+    known = rec_adapters.normalize_adapter_name(raw)
+    return known or raw
 
 
 def _clean_suggestions(value: Any) -> dict[str, Any]:
@@ -187,10 +195,7 @@ def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan:
         excludePages=sorted(set(excluded)),
         detectHeadings=True,
         notes=str(data.get("notes") or "")[:300],
-        gradeSystem=rec_adapters.normalize_adapter_name(
-            data.get("gradeSystem")
-        )
-        or "",
+        gradeSystem=_clean_grade_system(data.get("gradeSystem")),
         chunkerStrategy=CHUNKER_STRATEGY,
         targetTokens=CHUNK_TARGET_TOKENS,
         embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,

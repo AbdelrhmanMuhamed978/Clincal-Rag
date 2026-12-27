@@ -29,7 +29,7 @@ interface JobRef {
   jobId: string;
 }
 
-const GRADE_SYSTEMS = ["", "idsa", "kdigo", "ssc", "esc", "generic", "unknown"];
+const GRADE_SYSTEM_OPTIONS = ["idsa", "kdigo", "ssc", "esc", "grade", "nice", "generic"];
 
 function parseExcluded(value: string): number[] {
   return Array.from(
@@ -329,19 +329,24 @@ export function DocumentPlanPage() {
                   </div>
                 </div>
                 <div>
-                  <Label htmlFor="gradeSystem">Recommendation grade system</Label>
-                  <select
+                  <Label htmlFor="gradeSystem">Recommendation grade system (customizable)</Label>
+                  <Input
                     id="gradeSystem"
-                    className="input"
+                    list="grade-system-options"
                     value={gradeSystem}
                     onChange={(event) => setGradeSystem(event.target.value)}
-                  >
-                    {GRADE_SYSTEMS.map((value) => (
-                      <option key={value} value={value}>
-                        {value || "auto / none"}
-                      </option>
+                    placeholder="e.g. idsa, kdigo, ssc, esc, nice, grade, or any custom label"
+                  />
+                  <datalist id="grade-system-options">
+                    {GRADE_SYSTEM_OPTIONS.map((value) => (
+                      <option key={value} value={value} />
                     ))}
-                  </select>
+                  </datalist>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Free text — works for any guideline's grading style (IDSA, KDIGO, ESC, SSC,
+                    NICE, GRADE, or custom). Built-in adapters are only a hint; unknown labels are
+                    kept as metadata and do not restrict chunking.
+                  </p>
                 </div>
                 {canApplySuggested && (
                   <Button size="sm" variant="outline" onClick={applySuggested} disabled={busy}>

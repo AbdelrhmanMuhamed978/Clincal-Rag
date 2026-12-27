@@ -417,8 +417,13 @@ export function DocumentViewerPage() {
                               {chunk.section}
                             </Badge>
                           )}
+                          {(chunk.pageStart != null || chunk.pageEnd != null) && (
+                            <span className="text-[11px] text-slate-500">
+                              pages {chunk.pageStart ?? chunk.page}–{chunk.pageEnd ?? chunk.page}
+                            </span>
+                          )}
                         </div>
-                        <p className="line-clamp-4 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-700">
+                        <p className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-700">
                           {chunk.text}
                         </p>
                       </button>

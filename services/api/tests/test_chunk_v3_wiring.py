@@ -595,7 +595,9 @@ def test_document_profile_coerces_grade_system_suggestion() -> None:
         '{"chunkingPlan": {"strategy": "section_aware", "gradeSystem": "made-up"}}'
     )
     parsed = document_profile._parse_profile(raw_unknown, 10)
-    assert parsed.plan.gradeSystem == ""
+    # Custom/unknown grade labels are kept as metadata; chunker only uses
+    # known adapters for grade extraction.
+    assert parsed.plan.gradeSystem == "made-up"
     parsed = document_profile._parse_profile(
         '{"chunkingPlan": {"strategy": "page_bounded"}}', 10
     )

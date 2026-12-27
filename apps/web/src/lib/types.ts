@@ -180,6 +180,9 @@ export interface Chunk {
   guidelineStatus: GuidelineStatus;
   indexStatus: string;
   metadata?: Record<string, unknown> | null;
+  unitType?: string | null;
+  pageStart?: number | null;
+  pageEnd?: number | null;
   evidenceEligible?: boolean;
   nonEvidenceType?: string | null;
   createdAt?: string;
