@@ -41,8 +41,6 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     require_email_verification: bool = False
     auto_verify_email: bool = False
-    rate_limit_auth: str = "20/minute"
-    rate_limit_analyze: str = "10/minute"
 
     # Email
     smtp_host: str = "localhost"
@@ -85,7 +83,6 @@ class Settings(BaseSettings):
     external_llm_api_key: str = ""
     # Models are discovered live from the provider's /v1/models endpoint and
     # the selection is persisted per workspace; there is no hardcoded fallback.
-    external_model_profiles: str = ""
     external_llm_timeout_seconds: float = 90.0
     external_llm_session: str = ""
     external_llm_max_tokens: int = 16000
@@ -153,7 +150,7 @@ class Settings(BaseSettings):
     # verbatim text is never changed). LLM semantics are optional and
     # best-effort; when disabled only the deterministic header is embedded.
     chunk_context_headers: bool = True
-    chunk_semantic_enabled: bool = True
+    chunk_semantic_enabled: bool = False
     # Batched, non-blocking semantic enrichment: chunks per LLM request.
     semantic_batch_size: int = 12
     # Running header/footer detection: top/bottom band fraction, minimum page

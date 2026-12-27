@@ -376,7 +376,7 @@ Integration tests against Atlas Local and Playwright E2E are the next layer; Doc
 | `MIN_RERANK`, `TOP_K`, `MAX_CHUNKS`, `QUERIES_PER_PROBLEM`, `MAX_PROBLEMS` | RAG defaults (published config can override) |
 | `INCLUDE_DRAFT_DEFAULT` | Include draft guidelines by default |
 | `CHUNK_MAX_TOKENS` | Deterministic chunk size |
-| `CHUNK_SEMANTIC_ENABLED` | One-sentence LLM meaning + stated population per chunk (reranker only) |
+| `CHUNK_SEMANTIC_ENABLED` | Optional async LLM one-sentence summary + population per evidence chunk (off by default, `false`) |
 | `INFERENCE_TOKEN`, `USE_VLLM`, `OLLAMA_BASE_URL` | Inference server |
 | `INFERENCE_MODE` | `hybrid` (default) or `on_prem` (external LLM disabled) |
 | `SEMANTIC_GATE_ENABLED` | NLI/LLM second gate (reject-only) |
