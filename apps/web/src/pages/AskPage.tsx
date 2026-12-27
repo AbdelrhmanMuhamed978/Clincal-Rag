@@ -1021,11 +1021,12 @@ function CitationText({
   onCitation: (citation: Citation) => void;
   className?: string;
 }) {
-  const parts = String(text ?? "").split(/(\[C\d+\])/g);
+  // Models sometimes emit full-width 【C1】 brackets instead of [C1].
+  const parts = String(text ?? "").split(/(\[C\d+\]|【C\d+】)/g);
   return (
     <span className={cn("whitespace-pre-wrap", className)}>
       {parts.map((part, index) => {
-        const match = /^\[(C\d+)\]$/.exec(part);
+        const match = /^(?:\[|【)(C\d+)(?:\]|】)$/.exec(part);
         if (!match) return <span key={index}>{part}</span>;
         const citation = citations.find((item) => item.id === match[1]);
         if (!citation) {
