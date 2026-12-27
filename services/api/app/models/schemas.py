@@ -209,6 +209,7 @@ class DocumentOut(APIModel):
     title: str | None = None
     profileTitle: str | None = ""
     documentScope: str | None = ""
+    hasChunkQA: bool = False
     mimeType: str | None = None
     size: int | None = None
     status: str

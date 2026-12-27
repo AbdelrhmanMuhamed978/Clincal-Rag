@@ -172,8 +172,13 @@ export function DocumentViewerPage() {
   return (
     <div>
       <PageHeader
-        title={document?.fileName || "Source viewer"}
-        description="Read the PDF beside the parsed text and the extracted chunks."
+        title={document?.title || document?.profileTitle || document?.fileName || "Source viewer"}
+        description={
+          (document?.title || document?.profileTitle) &&
+          (document?.title || document?.profileTitle) !== document?.fileName
+            ? `${document?.fileName || ""} · Read the PDF beside the parsed text and extracted chunks.`
+            : "Read the PDF beside the parsed text and the extracted chunks."
+        }
         actions={
           <>
             <Button asChild variant="outline" size="sm">

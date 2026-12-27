@@ -150,7 +150,8 @@ export function ChunksPage() {
     queryKey: ["chunk-qa", workspaceId, documentId],
     queryFn: () =>
       get<ChunkQA>(`/workspaces/${workspaceId}/documents/${documentId}/chunk-qa`),
-    enabled: Boolean(workspaceId && documentId),
+    // Only request saved QA when it exists; avoids a 404 on every chunk page load.
+    enabled: Boolean(workspaceId && documentId && document?.hasChunkQA),
     retry: false,
   });
   const qaJob = useJob(workspaceId, qaJobId);

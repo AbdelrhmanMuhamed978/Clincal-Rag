@@ -128,6 +128,7 @@ export interface DocumentItem {
   title?: string | null;
   profileTitle?: string | null;
   documentScope?: string | null;
+  hasChunkQA?: boolean;
   mimeType?: string;
   size?: number;
   status: string;

@@ -37,6 +37,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      // On public auth pages there is no session to refresh; skipping avoids a
+      // noisy 401 request before the user signs in.
+      const publicPaths = ["/login", "/register", "/verify-email", "/forgot-password", "/reset-password"];
+      if (publicPaths.some((path) => window.location.pathname.startsWith(path))) {
+        setLoading(false);
+        return;
+      }
       try {
         const refreshed = await refreshAccessToken();
         if (refreshed && !cancelled) {

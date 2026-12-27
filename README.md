@@ -218,7 +218,7 @@ GROQ_BASE_URL=https://api.groq.com/openai/v1
 GROQ_API_KEY=gsk_...
 ```
 
-Restart `api` and `worker`, then choose **Groq** in workspace **Settings**, the **Ask** screen, or the assistant. The model list is read live from the provider's `GET /models` (cached five minutes); `GROQ_MODELS` only pins the preferred order and is the fallback when the provider is unreachable. `INFERENCE_MODE=on_prem` blocks Groq the same way it blocks the external LLM.
+Restart `api` and `worker`, then choose **Groq** in workspace **Settings**, the **Ask** screen, or the assistant. The model list is read live from the provider's `GET /models` (cached five minutes); there is no static fallback model. If discovery fails or no model is selected, the UI shows an honest unconfigured/error state and asks you to refresh models. `INFERENCE_MODE=on_prem` blocks Groq the same way it blocks the external LLM.
 
 ---
 

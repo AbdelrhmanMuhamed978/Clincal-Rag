@@ -65,6 +65,7 @@ async def _document_payloads(
         payload["title"] = document.get("title") or ""
         payload["profileTitle"] = profile_suggested.get("title") or ""
         payload["documentScope"] = profile.get("documentScope") or ""
+        payload["hasChunkQA"] = bool(document.get("chunkQA"))
         fallback_error = next(
             (
                 str(risk).removeprefix("LLM profiler fallback: ").strip()
