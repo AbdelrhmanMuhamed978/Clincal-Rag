@@ -127,20 +127,36 @@ async def get_job(
     return await db.jobs.find_one({"_id": job_id, "workspaceId": workspace_id})
 
 
+BLOCKING_DOCUMENT_JOB_TYPES = ("parse", "chunk", "profile", "index", "chunk_qa")
+
+
 async def active_jobs_for_documents(
-    db: AsyncDatabase, workspace_id: str, document_ids: list[str]
+    db: AsyncDatabase,
+    workspace_id: str,
+    document_ids: list[str],
+    *,
+    job_type: str | None = None,
+    include_semantic: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Return the newest queued/running job for each document."""
+    """Return the newest queued/running job for each document.
+
+    By default excludes optional non-blocking ``semantic`` jobs so an enrichment
+    run never marks a document as busy. Pass ``job_type="semantic"`` to fetch the
+    active semantic job separately for progress display.
+    """
     if not document_ids:
         return {}
+    query: dict[str, Any] = {
+        "workspaceId": workspace_id,
+        "documentId": {"$in": document_ids},
+        "status": {"$in": ["queued", "running"]},
+    }
+    if job_type:
+        query["type"] = job_type
+    elif not include_semantic:
+        query["type"] = {"$in": list(BLOCKING_DOCUMENT_JOB_TYPES)}
     jobs = (
-        await db.jobs.find(
-            {
-                "workspaceId": workspace_id,
-                "documentId": {"$in": document_ids},
-                "status": {"$in": ["queued", "running"]},
-            }
-        )
+        await db.jobs.find(query)
         .sort("createdAt", -1)
         .to_list(length=None)
     )
@@ -153,7 +169,12 @@ async def active_jobs_for_documents(
 
 
 async def find_active_document_job(
-    db: AsyncDatabase, workspace_id: str, document_id: str, job_type: str | None = None
+    db: AsyncDatabase,
+    workspace_id: str,
+    document_id: str,
+    job_type: str | None = None,
+    *,
+    include_semantic: bool = False,
 ) -> dict[str, Any] | None:
     query: dict[str, Any] = {
         "workspaceId": workspace_id,
@@ -162,6 +183,8 @@ async def find_active_document_job(
     }
     if job_type:
         query["type"] = job_type
+    elif not include_semantic:
+        query["type"] = {"$in": list(BLOCKING_DOCUMENT_JOB_TYPES)}
     return await db.jobs.find_one(query, sort=[("createdAt", -1)])
 
 
@@ -186,9 +209,23 @@ async def list_jobs(
 
 
 async def update_job(
-    db: AsyncDatabase, *, workspace_id: str, job_id: str, fields: dict[str, Any]
-) -> None:
-    fields = {**fields, "updatedAt": now()}
-    await db.jobs.update_one(
-        {"_id": job_id, "workspaceId": workspace_id}, {"$set": fields}
-    )
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    job_id: str,
+    fields: dict[str, Any],
+    only_if_active: bool = False,
+) -> bool:
+    """Update a job; returns True when a row matched.
+
+    ``only_if_active=True`` guards terminal states (done/failed/canceled) so a
+    late worker progress/completion write cannot overwrite a user cancellation.
+    """
+    values = {**fields, "updatedAt": now()}
+    query: dict[str, Any] = {"_id": job_id, "workspaceId": workspace_id}
+    if only_if_active:
+        # Never overwrite terminal states (done/failed/canceled). ``None`` also
+        # matches legacy documents missing the field (Mongo $in semantics).
+        query["status"] = {"$in": ["queued", "running", None]}
+    result = await db.jobs.update_one(query, {"$set": values})
+    return bool(getattr(result, "matched_count", 1))

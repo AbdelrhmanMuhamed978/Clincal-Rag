@@ -144,6 +144,12 @@ export function ChunksPage() {
       queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
       setActiveJobId(null);
     }
+    if (job.data?.status === "canceled") {
+      toast.info("Index job canceled");
+      queryClient.invalidateQueries({ queryKey: ["chunks", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+      setActiveJobId(null);
+    }
   }, [job.data?.status, job.data?.error, queryClient, workspaceId, documentId]);
 
   const qaQuery = useQuery<ChunkQA>({
@@ -165,6 +171,10 @@ export function ChunksPage() {
     }
     if (qaJob.data?.status === "failed") {
       toast.error(qaJob.data.error || "Chunk quality review failed");
+      setQaJobId(null);
+    }
+    if (qaJob.data?.status === "canceled") {
+      toast.info("Chunk quality review canceled");
       setQaJobId(null);
     }
   }, [

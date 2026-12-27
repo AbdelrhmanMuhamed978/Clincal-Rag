@@ -50,12 +50,19 @@ async def _document_payloads(
 ) -> list[DocumentOut]:
     ids = [document["_id"] for document in documents]
     jobs = await runs_repo.active_jobs_for_documents(db, workspace_id, ids)
+    semantic_jobs = await runs_repo.active_jobs_for_documents(
+        db, workspace_id, ids, job_type="semantic"
+    )
     stats = await content.chunk_stats(db, workspace_id, ids)
     items: list[DocumentOut] = []
     for document in documents:
         payload = document_out(document) or {}
         job = jobs.get(document["_id"])
+        semantic_job = semantic_jobs.get(document["_id"])
         payload["activeJob"] = _job_summary(job) if job else None
+        payload["semanticJob"] = (
+            _job_summary(semantic_job) if semantic_job else None
+        )
         payload["chunkStats"] = stats.get(document["_id"]) or ChunkStatsOut().model_dump()
         payload["hasPlan"] = bool(document.get("chunkingPlan"))
         payload["planSource"] = document.get("planSource")

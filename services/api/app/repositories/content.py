@@ -800,6 +800,25 @@ async def update_chunk_semantics(
     )
 
 
+async def clear_pending_semantics(
+    db: AsyncDatabase, *, workspace_id: str, document_id: str
+) -> int:
+    """Remove ``pending`` semantic status left behind by a canceled/disabled run.
+
+    Chunks that already have a stored ``semantic`` text keep it; unsetting the
+    status only stops the UI from showing a perpetual ``[pending]`` badge.
+    """
+    result = await db.chunks.update_many(
+        {
+            "workspaceId": workspace_id,
+            "documentId": document_id,
+            "semanticStatus": "pending",
+        },
+        {"$unset": {"semanticStatus": "", "semanticError": ""}},
+    )
+    return int(getattr(result, "matched_count", 0) or 0)
+
+
 async def update_chunk_index(
     db: AsyncDatabase, *, workspace_id: str, chunk_id: str, fields: dict[str, Any]
 ) -> None:

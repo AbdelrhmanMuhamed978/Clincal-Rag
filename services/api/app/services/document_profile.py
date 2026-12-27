@@ -8,6 +8,7 @@ the deterministic chunker remains the source of truth for all chunk text.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass
@@ -82,6 +83,75 @@ Rules:
 
 class _ProfileParseError(ValueError):
     """The provider replied, but the reply was not a usable profile."""
+
+
+_RETRY_AFTER_RE = re.compile(
+    r"(?:retry[-_ ]?after[^0-9]{0,12}|try again in\s+)(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|m|min|minutes)?",
+    re.I,
+)
+MAX_RATE_LIMIT_RETRIES = 3
+
+
+async def _sleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
+def _rate_limit_delay(message: str, attempt: int) -> float:
+    match = _RETRY_AFTER_RE.search(message or "")
+    if match:
+        value = float(match.group(1))
+        unit = (match.group(2) or "s").lower()
+        if unit == "ms":
+            value /= 1000.0
+        elif unit in {"m", "min", "minutes"}:
+            value *= 60.0
+        # Small buffer so the provider's per-minute window has reset.
+        return min(45.0, max(2.0, value + 0.5))
+    return min(30.0, 8.0 * (2**attempt))
+
+
+def _is_rate_limit_error(message: str) -> bool:
+    lowered = (message or "").lower()
+    return "429" in lowered or "rate limit" in lowered or "too many requests" in lowered
+
+
+async def _generate_profile_call(
+    inference,
+    *,
+    provider: str,
+    prompt: str,
+    max_tokens: int,
+    model: str | None,
+    meta: dict[str, Any],
+) -> str:
+    """Call the profiler LLM, retrying transient 429 TPM windows briefly.
+
+    Groq free tier enforces 8K tokens/minute shared across concurrent requests;
+    back-to-back profile jobs collide for a few seconds. Retrying only 429s keeps
+    genuine outages and non-transient errors on the fast non-blocking fallback.
+    """
+    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            return await inference.generate(
+                provider=provider,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                temperature=0.0,
+                model=model,
+                meta=meta,
+            )
+        except InferenceError as exc:
+            if attempt < MAX_RATE_LIMIT_RETRIES and _is_rate_limit_error(str(exc)):
+                delay = _rate_limit_delay(str(exc), attempt)
+                log.warning(
+                    "document_profile_rate_limit_retry",
+                    attempt=attempt + 1,
+                    delay=round(delay, 2),
+                )
+                await _sleep(delay)
+                continue
+            raise
+    raise AssertionError("unreachable")
 
 
 @dataclass(frozen=True)
@@ -411,7 +481,8 @@ async def profile_document(
         max_profile_tokens = 1800 if provider in {"groq", "colab", "external"} else 5000
         for attempt in range(2):
             try:
-                raw = await inference.generate(
+                raw = await _generate_profile_call(
+                    inference,
                     provider=provider,
                     prompt=(
                         prompt
@@ -421,7 +492,6 @@ async def profile_document(
                         "Return only the JSON object, with no markdown fences or prose."
                     ),
                     max_tokens=max_profile_tokens,
-                    temperature=0.0,
                     model=model if provider in {"external", "groq"} else None,
                     meta=llm_meta,
                 )

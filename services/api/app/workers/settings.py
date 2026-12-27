@@ -40,3 +40,4 @@ class WorkerSettings:
     keep_result = 3600
     health_check_interval = 30
     max_tries = 2
+    allow_abort_jobs = True

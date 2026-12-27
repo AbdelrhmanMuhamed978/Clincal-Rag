@@ -131,6 +131,13 @@ export function DocumentPlanPage() {
       toast.error(job.data.error || "Profile job failed");
       setActiveJobId(null);
     }
+    if (job.data?.status === "canceled") {
+      toast.info("Job canceled");
+      queryClient.invalidateQueries({ queryKey: ["profile", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId, documentId] });
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+      setActiveJobId(null);
+    }
   }, [
     job.data?.status,
     job.data?.type,

@@ -224,6 +224,7 @@ class DocumentOut(APIModel):
     supersededBy: str | None = None
     superseded: bool = False
     activeJob: JobSummaryOut | None = None
+    semanticJob: JobSummaryOut | None = None
     chunkStats: ChunkStatsOut | None = None
     hasPlan: bool = False
     planSource: str | None = None

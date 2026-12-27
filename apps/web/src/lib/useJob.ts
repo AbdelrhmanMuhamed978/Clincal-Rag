@@ -9,7 +9,7 @@ export function useJob(workspaceId?: string, jobId?: string | null) {
     enabled: Boolean(workspaceId && jobId),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return status === "done" || status === "failed" ? false : 1500;
+      return status === "done" || status === "failed" || status === "canceled" ? false : 1500;
     },
   });
 }

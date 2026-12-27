@@ -26,6 +26,11 @@ from app.services.inference import resolve_aux_provider
 
 log = get_logger(__name__)
 Progress = Callable[[int, str], Awaitable[None]]
+IsCanceled = Callable[[], Awaitable[bool]]
+
+
+class SemanticCanceled(Exception):
+    """Internal signal that cooperative semantic cancellation was requested."""
 
 SEMANTIC_PROMPT = """For each numbered clinical guideline passage below (keyed by chunkId), write one short sentence (max 30 words) stating its clinical meaning: condition, drug/regimen, dose, recommendation strength when present. Also copy the population only when the passage states one (for example "adults", "children", "pregnancy", "severe disease"); otherwise use an empty string. Never invent facts and never rewrite the passage text.
 Return ONLY JSON keyed by chunkId:
@@ -142,6 +147,34 @@ async def _sleep(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
+async def _is_canceled(is_canceled: IsCanceled | None) -> bool:
+    if is_canceled is None:
+        return False
+    try:
+        return bool(await is_canceled())
+    except Exception:  # noqa: BLE001 - cancellation probe must not break job
+        return False
+
+
+async def _sleep_cancellable(seconds: float, is_canceled: IsCanceled | None) -> bool:
+    """Sleep up to ``seconds`` seconds; return True when canceled meanwhile.
+
+    Without a cancellation callback it delegates directly to ``_sleep`` so
+    existing callers/tests keep identical timing behaviour.
+    """
+    if is_canceled is None:
+        await _sleep(seconds)
+        return False
+    remaining = max(0.0, float(seconds))
+    while remaining > 0:
+        if await _is_canceled(is_canceled):
+            return True
+        step = min(remaining, 1.0)
+        await _sleep(step)
+        remaining -= step
+    return await _is_canceled(is_canceled)
+
+
 def _retry_after_seconds(message: str) -> float | None:
     match = _RETRY_AFTER_RE.search(message or "")
     if not match:
@@ -195,9 +228,12 @@ async def _generate_with_retry(
     prompt: str,
     max_tokens: int,
     meta: dict[str, Any],
+    is_canceled: IsCanceled | None = None,
 ) -> str:
     last_error: Exception | None = None
     for attempt in range(MAX_CALL_ATTEMPTS):
+        if await _is_canceled(is_canceled):
+            raise SemanticCanceled("canceled")
         try:
             return await inference.generate(
                 provider=provider,
@@ -218,7 +254,8 @@ async def _generate_with_retry(
                     delay=round(delay, 2),
                     error=message[:200],
                 )
-                await _sleep(delay)
+                if await _sleep_cancellable(delay, is_canceled):
+                    raise SemanticCanceled("canceled") from None
                 continue
             raise
     assert last_error is not None
@@ -232,13 +269,16 @@ async def _process_batch(
     model: str | None,
     batch: list[dict[str, Any]],
     meta: dict[str, Any],
+    is_canceled: IsCanceled | None = None,
 ) -> tuple[dict[str, dict[str, str]], str | None]:
-    """Summarise a batch, retrying only missing chunkIds; never raises."""
+    """Summarise a batch, retrying only missing chunkIds; never raises on errors."""
     pending = {str(chunk["_id"]): chunk for chunk in batch}
     results: dict[str, dict[str, str]] = {}
     error: str | None = None
     max_tokens = 800 if provider == "colab" else 1200
     for attempt in range(MAX_MISSING_RETRIES + 1):
+        if await _is_canceled(is_canceled):
+            raise SemanticCanceled("canceled")
         if not pending:
             break
         prompt = SEMANTIC_PROMPT.format(
@@ -252,7 +292,10 @@ async def _process_batch(
                 prompt=prompt,
                 max_tokens=max_tokens,
                 meta=meta,
+                is_canceled=is_canceled,
             )
+        except SemanticCanceled:
+            raise
         except Exception as exc:  # noqa: BLE001 - mark failed, never block
             error = f"{type(exc).__name__}: {str(exc)[:200]}"
             log.warning(
@@ -274,7 +317,8 @@ async def _process_batch(
         if attempt < MAX_MISSING_RETRIES:
             # Retry only the IDs the model omitted.
             delay = _backoff_delay(attempt)
-            await _sleep(delay)
+            if await _sleep_cancellable(delay, is_canceled):
+                raise SemanticCanceled("canceled")
     return results, error
 
 
@@ -286,8 +330,14 @@ async def enrich_document(
     progress: Progress | None = None,
     provider_override: str | None = None,
     model_override: str | None = None,
+    is_canceled: IsCanceled | None = None,
 ) -> dict[str, Any]:
-    """Fill semantic/population for eligible chunks; returns counts."""
+    """Fill semantic/population for eligible chunks; returns counts.
+
+    When ``is_canceled`` reports True (or the job coroutine is cancelled), stops
+    promptly between batches / during backoff sleeps and returns partial counts
+    with ``canceled=True``; unfinished chunks are not marked ``failed``.
+    """
     settings = get_settings()
     workspace_id = str(document["workspaceId"])
     document_id = str(document["_id"])
@@ -314,6 +364,7 @@ async def enrich_document(
         "failed": 0,
         "batches": 0,
         "skipped": len(chunks) - len(targets),
+        "canceled": False,
     }
     if not targets:
         return summary
@@ -325,6 +376,9 @@ async def enrich_document(
             db, workspace_id, inference
         )
     if not provider:
+        if await _is_canceled(is_canceled):
+            summary["canceled"] = True
+            return summary
         for chunk in targets:
             await content.update_chunk_semantics(
                 db,
@@ -337,6 +391,9 @@ async def enrich_document(
         return summary
 
     for chunk in targets:
+        if await _is_canceled(is_canceled):
+            summary["canceled"] = True
+            return summary
         if chunk.get("semanticStatus") != "pending":
             await content.update_chunk_semantics(
                 db,
@@ -347,14 +404,22 @@ async def enrich_document(
 
     meta: dict[str, Any] = {}
     for start in range(0, len(targets), batch_size):
+        if await _is_canceled(is_canceled):
+            summary["canceled"] = True
+            break
         batch = targets[start : start + batch_size]
-        results, error = await _process_batch(
-            inference,
-            provider=provider,
-            model=model,
-            batch=batch,
-            meta=meta,
-        )
+        try:
+            results, error = await _process_batch(
+                inference,
+                provider=provider,
+                model=model,
+                batch=batch,
+                meta=meta,
+                is_canceled=is_canceled,
+            )
+        except SemanticCanceled:
+            summary["canceled"] = True
+            break
         for chunk in batch:
             cid = str(chunk["_id"])
             item = results.get(cid)
@@ -385,6 +450,12 @@ async def enrich_document(
                 f"Semantic enrichment {processed}/{len(targets)}",
             )
         if processed < len(targets):
-            await _sleep(INTER_BATCH_DELAY_SECONDS)
-    log.info("semantic_enrichment_done", document_id=document_id, **summary)
+            if await _sleep_cancellable(INTER_BATCH_DELAY_SECONDS, is_canceled):
+                summary["canceled"] = True
+                break
+    log.info(
+        "semantic_enrichment_canceled" if summary["canceled"] else "semantic_enrichment_done",
+        document_id=document_id,
+        **summary,
+    )
     return summary

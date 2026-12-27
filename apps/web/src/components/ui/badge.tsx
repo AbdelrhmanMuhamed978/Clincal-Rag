@@ -28,6 +28,7 @@ const statusTone: Record<string, Tone> = {
   indexing: "warning",
   indexed: "success",
   failed: "danger",
+  canceled: "neutral",
   pending: "warning",
   accepted: "success",
   rejected: "danger",

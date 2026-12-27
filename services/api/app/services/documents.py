@@ -200,10 +200,15 @@ async def semantic_only(
     document_id: str,
     inference: InferenceService,
     progress: Progress | None = None,
+    is_canceled: chunk_semantics.IsCanceled | None = None,
 ) -> dict[str, Any]:
     document = await _document_or_404(db, workspace_id, document_id)
     return await chunk_semantics.enrich_document(
-        db, document=document, inference=inference, progress=progress
+        db,
+        document=document,
+        inference=inference,
+        progress=progress,
+        is_canceled=is_canceled,
     )
 
 

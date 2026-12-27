@@ -143,6 +143,7 @@ export interface DocumentItem {
   supersededBy?: string | null;
   superseded?: boolean;
   activeJob?: Job | null;
+  semanticJob?: Job | null;
   chunkStats?: ChunkStats | null;
   hasPlan?: boolean;
   planSource?: string | null;

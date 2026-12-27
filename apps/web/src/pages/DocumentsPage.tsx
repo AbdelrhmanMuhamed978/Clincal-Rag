@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Eye, FileText, ListChecks, Pencil, RefreshCw, Trash2, Upload, Zap } from "lucide-react";
+import { Eye, FileText, ListChecks, Pencil, RefreshCw, Trash2, Upload, X, Zap } from "lucide-react";
 import { del, get, patch, post, postForm } from "@/lib/api";
 import type { DocumentItem, DocumentProfile, Job, PageResult } from "@/lib/types";
 import { useJob } from "@/lib/useJob";
@@ -44,11 +44,18 @@ function metadataDraft(document: DocumentItem): MetadataDraft {
 }
 
 function isDocumentBusy(document: DocumentItem): boolean {
+  // Semantic enrichment is optional and non-blocking; only blocking jobs count.
   const job = document.activeJob;
   return (
     (job != null && (job.status === "queued" || job.status === "running")) ||
     BUSY_STATUSES.has(document.status)
   );
+}
+
+function activeSemanticJob(document: DocumentItem) {
+  const job = document.semanticJob;
+  if (job && (job.status === "queued" || job.status === "running")) return job;
+  return null;
 }
 
 export function DocumentsPage() {
@@ -74,7 +81,7 @@ export function DocumentsPage() {
     enabled: Boolean(workspaceId),
     refetchInterval: (query) => {
       const items = query.state.data?.items;
-      return items?.some(isDocumentBusy) ? 1500 : false;
+      return items?.some((item) => isDocumentBusy(item) || activeSemanticJob(item)) ? 1500 : false;
     },
   });
 
@@ -89,6 +96,11 @@ export function DocumentsPage() {
     }
     if (jobStatus === "failed") {
       toast.error(job.data?.error || "Background job failed");
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+      setActiveJobId(null);
+    }
+    if (jobStatus === "canceled") {
+      toast.info("Background job canceled");
       queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
       setActiveJobId(null);
     }
@@ -168,6 +180,19 @@ export function DocumentsPage() {
       toast.success("Document deleted");
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Delete failed"),
+  });
+
+  const cancelJob = useMutation({
+    mutationFn: ({ jobId }: { jobId: string; label: string }) =>
+      post<Job>(`/workspaces/${workspaceId}/jobs/${jobId}/cancel`, {}),
+    onSuccess: (_data, vars) => {
+      toast.success(`${vars.label} canceled`);
+      queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["document", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["job", workspaceId] });
+    },
+    onError: (err) =>
+      setError(err instanceof Error ? err.message : "Could not cancel the job"),
   });
 
   const editProfile = useQuery<DocumentProfile>({
@@ -350,9 +375,26 @@ export function DocumentsPage() {
           </div>
           {activeJobId && (
             <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3">
-              <div className="flex items-center justify-between text-xs font-medium text-sky-800">
-                <span>{job.data?.message || "Queued"} · {job.data?.type || "job"}</span>
-                <span>{job.data?.progress ?? 0}%</span>
+              <div className="flex items-center justify-between gap-3 text-xs font-medium text-sky-800">
+                <span className="truncate">
+                  {job.data?.message || "Queued"} · {job.data?.type || "job"}
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span>{job.data?.progress ?? 0}%</span>
+                  {(!jobStatus || jobStatus === "queued" || jobStatus === "running") && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() =>
+                        cancelJob.mutate({ jobId: activeJobId, label: "Background job" })
+                      }
+                      disabled={cancelJob.isPending}
+                    >
+                      <X className="h-3 w-3" /> Cancel
+                    </Button>
+                  )}
+                </span>
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
                 <div
@@ -374,6 +416,7 @@ export function DocumentsPage() {
         <div className="grid gap-4">
           {(data?.items || []).map((document) => {
             const busy = isDocumentBusy(document);
+            const semanticJob = activeSemanticJob(document);
             const stats = document.chunkStats;
             const indexing =
               document.activeJob?.type === "index" || document.status === "indexing";
@@ -607,7 +650,25 @@ export function DocumentsPage() {
                             (document.status === "indexing" ? "Indexing…" : "Processing…")}{" "}
                           · {document.activeJob?.type || document.status}
                         </span>
-                        <span>{document.activeJob?.progress ?? 0}%</span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span>{document.activeJob?.progress ?? 0}%</span>
+                          {document.activeJob && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 px-2 text-[11px]"
+                              onClick={() =>
+                                cancelJob.mutate({
+                                  jobId: document.activeJob!.id,
+                                  label: "Background job",
+                                })
+                              }
+                              disabled={cancelJob.isPending}
+                            >
+                              <X className="h-3 w-3" /> Cancel
+                            </Button>
+                          )}
+                        </span>
                       </div>
                       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
                         <div
@@ -615,6 +676,45 @@ export function DocumentsPage() {
                           style={{ width: `${document.activeJob?.progress ?? 5}%` }}
                         />
                       </div>
+                    </div>
+                  </CardContent>
+                )}
+                {semanticJob && (
+                  <CardContent className="pb-0">
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 p-3">
+                      <div className="flex items-center justify-between gap-3 text-xs font-medium text-sky-800">
+                        <span className="truncate">
+                          {semanticJob.message || "Semantic enrichment"} ·{" "}
+                          {semanticJob.type || "semantic"}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span>{semanticJob.progress ?? 0}%</span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() =>
+                              cancelJob.mutate({
+                                jobId: semanticJob.id,
+                                label: "Semantic enrichment",
+                              })
+                            }
+                            disabled={cancelJob.isPending}
+                          >
+                            <X className="h-3 w-3" />{" "}
+                            {cancelJob.isPending ? "Canceling…" : "Cancel"}
+                          </Button>
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100">
+                        <div
+                          className="h-full rounded-full bg-sky-600 transition-all"
+                          style={{ width: `${semanticJob.progress ?? 5}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-sky-700">
+                        Optional LLM chunk summaries — non-blocking; you can review, profile, or index while it runs.
+                      </p>
                     </div>
                   </CardContent>
                 )}
