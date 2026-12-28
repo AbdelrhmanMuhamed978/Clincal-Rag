@@ -62,6 +62,7 @@ export interface ChunkingPlan {
   targetTokens?: number;
   embeddingHeaderContent?: "basic" | "structured";
   parentExpansion?: boolean;
+  pageByPage?: boolean;
 }
 
 export interface DocumentProfileUpdate {
@@ -72,6 +73,7 @@ export interface DocumentProfileUpdate {
   excludePages?: number[];
   gradeSystem?: string | null;
   notes?: string | null;
+  pageByPage?: boolean;
 }
 
 export interface DocumentProfile {

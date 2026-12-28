@@ -142,6 +142,7 @@ async def chunk_document(
     )
     plan.setdefault("structureEnabled", settings.chunk_structure_enabled)
     plan.setdefault("chunkerStrategy", settings.chunker_strategy)
+    plan.setdefault("pageByPage", False)
     plan.setdefault("targetTokens", settings.chunk_target_tokens)
     plan.setdefault(
         "embeddingHeaderContent",
@@ -245,12 +246,19 @@ async def chunk_document(
         is_parent = chunk.get("unitType") == "parent"
         text = chunk["text"]
         text_hash = chunker.content_hash(text)
+        page_by_page = bool(plan.get("pageByPage"))
         metadata = {
             "verbatim": True,
             "chunker": "deterministic",
-            "planStrategy": plan.get("strategy", "page_bounded"),
+            "planStrategy": (
+                "page_by_page"
+                if page_by_page
+                else plan.get("strategy", "page_bounded")
+            ),
             "planSource": document.get("planSource"),
         }
+        if page_by_page:
+            metadata["pageByPage"] = True
         if chunk.get("table"):
             metadata.update(
                 {

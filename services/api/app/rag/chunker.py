@@ -1019,6 +1019,7 @@ def chunk_pages(
             document=document,
             count_tokens=count_tokens,
             embedder_limit=embedder_limit,
+            page_by_page=bool(plan.get("pageByPage")),
         )
         from app.rag import evidence_eligibility
 
@@ -1221,7 +1222,8 @@ def chunk_pages(
     for position, chunk in enumerate(chunks):
         chunk["chunkIndex"] = position
         chunk["chunkerVersion"] = CHUNKER_VERSION
-    chunks = _merge_cross_page_continuation(chunks, max_tokens)
+    if not bool(plan.get("pageByPage")):
+        chunks = _merge_cross_page_continuation(chunks, max_tokens)
     for position, chunk in enumerate(chunks):
         chunk["chunkIndex"] = position
         chunk["chunkerVersion"] = CHUNKER_VERSION

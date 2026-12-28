@@ -66,6 +66,7 @@ export function DocumentPlanPage() {
   const [excluded, setExcluded] = useState("");
   const [gradeSystem, setGradeSystem] = useState("");
   const [notes, setNotes] = useState("");
+  const [pageByPage, setPageByPage] = useState(false);
   const [error, setError] = useState("");
 
   const documentQuery = useQuery<DocumentItem>({
@@ -110,6 +111,7 @@ export function DocumentPlanPage() {
     setExcluded((profile.plan.excludePages || []).join(", "));
     setGradeSystem(profile.plan.gradeSystem || "");
     setNotes(profile.plan.notes || "");
+    setPageByPage(Boolean(profile.plan.pageByPage));
   }, [profile, document]);
 
   useEffect(() => {
@@ -119,7 +121,7 @@ export function DocumentPlanPage() {
       queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
       toast.success(
         job.data.type === "chunk"
-          ? "Chunks rebuilt with deterministic structure_v3"
+          ? "Chunks rebuilt with deterministic chunker"
           : "Document profile ready",
       );
       setActiveJobId(null);
@@ -163,6 +165,7 @@ export function DocumentPlanPage() {
     excludePages: parseExcluded(excluded),
     gradeSystem: gradeSystem || "",
     notes,
+    pageByPage,
   });
 
   const saveMutation = useMutation({
@@ -443,12 +446,12 @@ export function DocumentPlanPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Scissors className="h-4 w-4 text-slate-400" /> Chunker — deterministic (fixed)
+                  <Scissors className="h-4 w-4 text-slate-400" /> Chunker — deterministic
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 <div className="grid gap-x-8 md:grid-cols-2">
-                  <FixedRow label="Strategy" value={chunkerStrategy} />
+                  <FixedRow label="Strategy" value={pageByPage ? `${chunkerStrategy} · page by page` : chunkerStrategy} />
                   <FixedRow label="Target tokens" value={String(targetTokens)} />
                   <FixedRow label="Max tokens" value={String(maxTokens)} />
                   <FixedRow label="Embedding context header" value={headerContent} />
@@ -457,10 +460,32 @@ export function DocumentPlanPage() {
                   <FixedRow label="Chunk text" value="Verbatim (never rewritten)" />
                   <FixedRow label="LLM chunking control" value="None" />
                 </div>
+                <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                  <input
+                    id="pageByPage"
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={pageByPage}
+                    onChange={(event) => setPageByPage(event.target.checked)}
+                    disabled={busy}
+                  />
+                  <div>
+                    <Label htmlFor="pageByPage" className="mb-0">
+                      Chunk page by page
+                    </Label>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Pages become a hard boundary: every chunk stays inside one page (long pages
+                      are split within the page). Headings, tables and recommendation units are
+                      still detected per page. Default off keeps the current structure_v3
+                      chunking. Save or Rebuild chunks after changing it.
+                    </p>
+                  </div>
+                </div>
                 <p className="flex items-start gap-1.5 text-xs text-slate-500">
                   <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  These values are fixed in code. The LLM profile can only change metadata,
+                  The cut rules are fixed in code. The LLM profile can only change metadata,
                   documentScope and excludePages below; it never changes how structure_v3 cuts text.
+                  Page-by-page is a manual boundary option you control.
                 </p>
               </CardContent>
             </Card>

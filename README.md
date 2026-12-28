@@ -436,7 +436,7 @@ Upload PDF (POST /workspaces/{ws}/documents)
 
 `chunking.chunk_document` applies plan defaults from settings (`chunkerStrategy=structure_v3`, `targetTokens=220`, `embeddingHeaderContent=basic`, `boilerplateBandRatio=0.12`, `boilerplateMinPages=3`, `boilerplatePageRatio=0.30`), clamps `maxTokens` to `100..500`, guards `excludePages`, then calls `chunker.chunk_pages(...)`, which delegates to `chunk_units.build_units(...)` when the strategy is `structure_v3`.
 
-**Token sizing uses the real embedder tokenizer** (`rag/embed_tokens.py`): `get_token_counter(settings.embedding_model)` loads the model tokenizer and reads `max_seq_length` from `sentence_bert_config.json` (the value SentenceTransformers actually truncates at; fallback is a conservative `ceil(chars / 3)` estimate). Each unit's text budget is `embedder_limit − header reserve` (reserve = token count of the chunk's computed `contextHeader`; +24 tokens for `structured` headers), so header + chunk text never exceeds the embedder limit and is never silently truncated at embed time.
+**Token sizing uses the real embedder tokenizer** (`rag/embed_tokens.py`): `get_token_counter(settings.embedding_model)` loads the model tokenizer and reads `max_seq_length` from `sentence_bert_config.json` (the value SentenceTransformers actually truncates at; fallback is a conservative `ceil(chars / 3)` estimate). Each unit's text budget is `embedder_limit − header reserve` (reserve = token count of the chunk's computed `contextHeader`; +24 tokens for `structured` headers), so header + chunk text never exceeds the embedder limit and is never silently truncated at embed time. Note: the API container image does not install `transformers`, so in the current Docker stack the tokenizer load fails and the counter uses the fallback with `max_seq_length=350` assumed (`ceil(chars / 3)` tokens); the `qwen3_embedding_0_6b` profile itself declares `document_max_seq_length=32768`, dim 1024.
 
 **Unit types**
 
@@ -463,6 +463,14 @@ Upload PDF (POST /workspaces/{ws}/documents)
 
 - Every unit carries `unitType`, `page`, `pageStart`, `pageEnd`, `section`, `sectionPath`, `bboxes` (used for PDF highlighting), `boundaryReason`, `flags` (`figureAdjacent`, `headingFontDisagreement`, `gradeMissing`, `overLimit`), `contentHash`, `chunkerVersion="3"`.
 - `chunker.is_verbatim(unit_text, stream)` checks each non-table unit is an exact normalized substring of the concatenated page stream; `chunking.chunk_document` rejects candidates where `verbatim` is false and drops duplicate non-parent chunks by `contentHash`.
+
+**Page-by-page option (`pageByPage`, Option A)**
+
+- Default `pageByPage=false` keeps the behavior above unchanged (units may span pages: `pageStart != pageEnd`).
+- Toggle **Chunk page by page** on *Profile & chunking* (`PATCH /documents/{id}/profile` or `/chunking-plan` with `pageByPage: true`), then **Rebuild chunks**. It is a manual, deterministic choice; the LLM profiler never sets it.
+- When enabled, `chunk_units.build_units(..., page_by_page=True)` cuts each non-excluded page independently with the same `structure_v3` rules: same `rec` / `child` / `table` / `parent` units, same heading detection and tables, same `chunkerVersion="3"` and retrieval/indexing pipeline. Document-wide boilerplate detection and the recommendation grade adapter are computed once over all pages and reused per page; section labels carry forward to continuation pages (labels only, never text); parent keys are remapped per page.
+- Every unit has `pageStart == pageEnd == page`, `page` equals that page, and unit text is a verbatim substring of the page text. Long pages split at paragraph/sentence boundaries within the page. `excludePages` still applies. Chunk `metadata.planStrategy = "page_by_page"` and `metadata.pageByPage = true`; the plan keeps `chunkerStrategy="structure_v3"`.
+- Rebuilding replaces all chunks of the document (status returns to `review`, chunks `pending` → accept → index).
 
 **Context header**
 
@@ -644,7 +652,7 @@ CI (`.github/workflows/ci.yml`) runs pytest, ruff, mypy, `tsc --noEmit`,
 `vitest run`, `vite build`, plus an integration job with Atlas Local, Redis,
 the API, the worker, fake inference and `scripts/live_test.py`.
 
-Current status (last full local run): **549 passed, 12 xfailed**, plus 2 known
+Current status (last full local run): **559 passed, 12 xfailed**, plus 2 known
 excluded cases — the intentional E5 dev-ratio invariant
 (`test_split_assignment_is_deterministic_and_matches_committed_gold`: 153/187 =
 0.818 vs 0.65–0.75) and one tokenizer test that needs `transformers` (not

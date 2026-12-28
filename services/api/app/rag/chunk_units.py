@@ -377,6 +377,117 @@ def _body_runs(
     return runs
 
 
+def _build_units_per_page(
+    pages: list[dict[str, Any]],
+    *,
+    plan: dict[str, Any],
+    max_tokens: int,
+    document: dict[str, Any] | None,
+    count_tokens: Callable[[str], int] | None,
+    embedder_limit: int | None,
+) -> list[dict[str, Any]]:
+    """Option A: structure_v3 units with pages as a hard boundary.
+
+    Each page is cut independently with the same deterministic rules, so every
+    unit has ``pageStart == pageEnd == page`` and no unit contains text from
+    two pages. Document-wide boilerplate detection and the recommendation
+    grade adapter are computed once over all pages and reused per page.
+    Section labels carry forward to continuation pages (labels only, never
+    text); parent keys are remapped so they stay unique across pages.
+    """
+    from app.rag import chunker
+
+    excluded = {
+        int(value) for value in (plan.get("excludePages") or []) if int(value) > 0
+    }
+    ordered = [
+        page
+        for page in sorted(pages, key=lambda item: int(item.get("page") or 0))
+        if int(page["page"]) not in excluded
+    ]
+    if not ordered:
+        return []
+    boilerplate_keys = chunker._detect_boilerplate(
+        ordered,
+        band_ratio=float(
+            plan.get("boilerplateBandRatio") or chunker.BOILERPLATE_BAND_RATIO
+        ),
+        min_pages=max(
+            1, int(plan.get("boilerplateMinPages") or chunker.BOILERPLATE_MIN_PAGES)
+        ),
+        page_ratio=float(
+            plan.get("boilerplatePageRatio") or chunker.BOILERPLATE_PAGE_RATIO
+        ),
+    )
+    adapter = rec_adapters.select_adapter(
+        "\n".join(str(page.get("text") or "") for page in ordered),
+        suggested=plan.get("gradeSystem"),
+    ).adapter
+    child_plan = {
+        **plan,
+        "excludePages": [],
+        "pageByPage": False,
+        "boilerplateKeys": sorted(boilerplate_keys),
+    }
+    units: list[dict[str, Any]] = []
+    next_parent = 0
+    local_keys: dict[str, str] = {}
+
+    def remap(key: str) -> str:
+        nonlocal next_parent
+        mapped = local_keys.get(key)
+        if mapped is None:
+            mapped = f"p{next_parent}"
+            next_parent += 1
+            local_keys[key] = mapped
+        return mapped
+
+    last_section: str | None = None
+    last_path: list[str] = []
+    for page in ordered:
+        page_number = int(page["page"])
+        local_keys.clear()
+        page_units = build_units(
+            [page],
+            plan=child_plan,
+            max_tokens=max_tokens,
+            document=document,
+            count_tokens=count_tokens,
+            embedder_limit=embedder_limit,
+            adapter=adapter,
+            boilerplate_keys=boilerplate_keys,
+        )
+        previous_section = last_section
+        previous_path = last_path
+        page_last_section: str | None = None
+        page_last_path: list[str] = []
+        for unit in page_units:
+            old_key = unit.get("parentKey")
+            if old_key is not None:
+                unit["parentKey"] = remap(str(old_key))
+            old_parent = unit.get("parentId")
+            if old_parent is not None:
+                unit["parentId"] = remap(str(old_parent))
+            if not unit.get("section") and previous_section:
+                unit["section"] = previous_section
+                if previous_path:
+                    unit["sectionPath"] = list(previous_path)
+            if unit.get("section"):
+                page_last_section = str(unit["section"])
+                page_last_path = list(unit.get("sectionPath") or [])
+            unit["page"] = page_number
+            unit["pageStart"] = page_number
+            unit["pageEnd"] = page_number
+            unit["planStrategy"] = "page_by_page"
+        if page_last_section is not None:
+            last_section = page_last_section
+            last_path = page_last_path
+        units.extend(page_units)
+    for position, unit in enumerate(units):
+        unit["chunkIndex"] = position
+    return units
+
+
 def build_units(
     pages: list[dict[str, Any]],
     *,
@@ -385,11 +496,27 @@ def build_units(
     document: dict[str, Any] | None = None,
     count_tokens: Callable[[str], int] | None = None,
     embedder_limit: int | None = None,
+    page_by_page: bool = False,
+    adapter: Any | None = None,
+    boilerplate_keys: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build rec/child/table/parent units for a document (chunker v3)."""
+    """Build rec/child/table/parent units for a document (chunker v3).
+
+    With ``page_by_page=True`` pages are a hard boundary: each page is cut
+    independently and no unit may contain text from two pages (Option A).
+    """
     from app.rag import chunker
 
     plan = dict(plan or {})
+    if page_by_page:
+        return _build_units_per_page(
+            pages,
+            plan=plan,
+            max_tokens=max_tokens,
+            document=document,
+            count_tokens=count_tokens,
+            embedder_limit=embedder_limit,
+        )
     count = count_tokens or embed_tokens.estimate_tokens
     if embedder_limit is None:
         embedder_limit = int(
@@ -423,18 +550,19 @@ def build_units(
     detect_headings = bool(plan.get("detectHeadings", True))
     preserve_tables = bool(plan.get("preserveTables", True))
     strategy_label = str(plan.get("strategy") or "page_bounded")
-    boilerplate_keys = chunker._detect_boilerplate(
-        pages,
-        band_ratio=float(
-            plan.get("boilerplateBandRatio") or chunker.BOILERPLATE_BAND_RATIO
-        ),
-        min_pages=max(
-            1, int(plan.get("boilerplateMinPages") or chunker.BOILERPLATE_MIN_PAGES)
-        ),
-        page_ratio=float(
-            plan.get("boilerplatePageRatio") or chunker.BOILERPLATE_PAGE_RATIO
-        ),
-    )
+    if boilerplate_keys is None:
+        boilerplate_keys = chunker._detect_boilerplate(
+            pages,
+            band_ratio=float(
+                plan.get("boilerplateBandRatio") or chunker.BOILERPLATE_BAND_RATIO
+            ),
+            min_pages=max(
+                1, int(plan.get("boilerplateMinPages") or chunker.BOILERPLATE_MIN_PAGES)
+            ),
+            page_ratio=float(
+                plan.get("boilerplatePageRatio") or chunker.BOILERPLATE_PAGE_RATIO
+            ),
+        )
     body_size = structure.body_font_size(pages)
     ordered_pages = sorted(pages, key=lambda page: int(page.get("page") or 0))
 
@@ -618,10 +746,11 @@ def build_units(
         subsection_runs[subsection["index"]] = runs
         for run_start, run_end in runs:
             body_run_texts.append(stream[run_start:run_end])
-    selection = rec_adapters.select_adapter(
-        "\n".join(body_run_texts), suggested=plan.get("gradeSystem")
-    )
-    adapter = selection.adapter
+    if adapter is None:
+        selection = rec_adapters.select_adapter(
+            "\n".join(body_run_texts), suggested=plan.get("gradeSystem")
+        )
+        adapter = selection.adapter
 
     # ---- per-unit text limit (embedder limit minus header reserve) -------
     reserve_cache: dict[tuple[str | None, int], int] = {}

@@ -157,6 +157,10 @@ class ChunkingPlan(APIModel):
     targetTokens: int = Field(default=220, ge=50, le=500)
     embeddingHeaderContent: Literal["basic", "structured"] = "basic"
     parentExpansion: bool = False
+    # Page-by-page option (Option A): pages are a hard boundary. Same
+    # structure_v3 units, but every unit has pageStart == pageEnd == page and
+    # no unit contains text from two pages. Default off keeps current output.
+    pageByPage: bool = False
 
 
 class DocumentProfileOut(APIModel):
@@ -258,6 +262,7 @@ class DocumentProfileUpdate(APIModel):
     excludePages: list[int] | None = None
     gradeSystem: str | None = None
     notes: str | None = Field(default=None, max_length=500)
+    pageByPage: bool | None = None
 
 
 class PageOut(APIModel):

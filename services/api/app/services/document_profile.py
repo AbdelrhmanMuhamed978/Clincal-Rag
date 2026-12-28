@@ -254,12 +254,16 @@ def _clean_layout(value: Any) -> str:
     return text if text in {"single-column", "two-column", "mixed"} else ""
 
 
-def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan:
+def _coerce_plan(
+    value: Any, page_count: int, *, page_by_page: bool = False
+) -> ChunkingPlan:
     """Build the fixed deterministic plan; the LLM may only pick exclusions.
 
     Any chunk-splitting fields in the reply (strategy, maxTokens, minTokens,
     overlapTokens, preserveTables, detectHeadings) are ignored so the LLM can
-    never alter how structure_v3 cuts text.
+    never alter how structure_v3 cuts text. ``page_by_page`` is a human
+    deterministic choice passed explicitly by the manual profile endpoints;
+    the LLM profile parser never sets it (defaults to False).
     """
     data = value if isinstance(value, dict) else {}
     excluded: list[int] = []
@@ -284,6 +288,7 @@ def _coerce_plan(value: Any, page_count: int) -> ChunkingPlan:
         targetTokens=CHUNK_TARGET_TOKENS,
         embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
         parentExpansion=PARENT_EXPANSION,
+        pageByPage=bool(page_by_page),
     )
 
 
@@ -448,6 +453,7 @@ def _fallback_plan() -> ChunkingPlan:
         targetTokens=CHUNK_TARGET_TOKENS,
         embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
         parentExpansion=PARENT_EXPANSION,
+        pageByPage=False,
     )
 
 
