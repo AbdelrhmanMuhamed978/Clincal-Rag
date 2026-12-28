@@ -511,6 +511,67 @@ All counts come from a MongoDB aggregation over deterministic fields, never from
 
 ---
 
+## Dev-only LLM prompt inspector (dry-run, zero LLM calls)
+
+A development-only page that shows the exact text the app would send to the LLM at
+every phase, without ever dispatching an LLM request. Use it to inspect prompts,
+retrieved chunks, gate zones and outbound payloads while tuning retrieval or prompts.
+
+**Gating.** The page and every backend route exist only when
+`DEV_LLM_INSPECTOR_ENABLED=true` **and** `ENV` is non-production
+(`development`/`dev`/`local`/`test`). Otherwise all routes under
+`/api/v1/workspaces/{workspace_id}/dev/llm-inspector/*` return `404`, the sidebar
+entry is hidden and the page shows "Dev LLM Inspector is disabled".
+
+```bash
+# .env (already default false in .env.example)
+DEV_LLM_INSPECTOR_ENABLED=true
+# restart the API/worker/web (keep --env-file .env so COLAB_TOKEN is interpolated)
+docker compose --env-file .env -f infra/docker-compose.yml up -d api worker web
+```
+
+Open the workspace → **LLM Inspector** (DEV badge in the sidebar) or
+`/w/<workspaceId>/dev/llm-inspector`.
+
+**Zero-LLM guarantee.** Every endpoint runs inside `dry_run_scope()`
+(`app/services/inference.py`): `InferenceService.generate()` redacts the prompt and
+raises `DryRunBlocked` before any provider is dispatched (attempts are counted and
+reported as `llm_attempts_blocked`), while local `POST /embed` and `POST /rerank`
+calls are allowed for retrieval previews and counted. Every response carries
+`llmCalls: 0` and `networkCalls: {llm: 0, llm_attempts_blocked, embed, rerank}`.
+
+| Tab | Endpoint | What you see |
+|---|---|---|
+| Document profile | `POST .../profile-preview` (multipart PDF) and `POST .../documents/{id}/profile-prompt` | Upload preview parses the PDF, saves the document + pages + deterministic `structure_v3` chunks to the dev DB (status `review`, fallback plan, LLM profiling skipped), and renders sampled pages, metadata, TOC, the profiler prompt and outbound payload. Existing-document mode renders the same prompt from stored pages. |
+| Semantic enrichment | `POST .../documents/{id}/semantic-prompts` | Eligible chunks, batch split (`SEMANTIC_BATCH_SIZE`), passages and one prompt per batch (preview only; works even when semantic enrichment is OFF). |
+| Chunk QA | `POST .../documents/{id}/chunk-qa-prompt` | Deterministic QA stats, the 12-chunk sample, the QA prompt and the deterministic fallback issues. |
+| Case snapshot | `POST .../snapshot-prompt` | Redacted case text, deterministic patient extraction, the snapshot prompt and payload. |
+| Consultant | `POST .../consultant/dry-run` | Query-plan prompt, retrieval trace per problem (queries, facets, gate zone, gate/trace JSON, retrieved chunks, context text, parent-context flags), answer prompt, deterministic stub or pasted mock draft, verifier outcome, semantic-gate/summary/composer prompts. Supports `question`/`case` modes, speed modes and optional mock plan JSON. |
+| Assistant | `POST .../assistant/dry-run` | Tool-routing preview (never executed), query expansion, retrieval trace, answer prompt, general-fallback prompt, memory/pinned facts, compaction preview. |
+
+Each prompt card switches between the raw prompt, the PHI-redacted text that would
+actually be sent, and the outbound HTTP request (method, URL, masked headers, JSON
+payload) built by `preview_outbound_call()`. Prompts come from the same pure builders
+used in production (`document_profile.build_profile_prompt`,
+`chunk_semantics.build_semantic_batch_prompt`, `chunk_qa.qa_stats_and_sample` /
+`build_qa_prompt`, `case_snapshot.build_snapshot_prompt`,
+`pipeline.build_plan_prompt` / `build_query_plan_prompt` / `build_answer_prompt` /
+`build_composer_prompt` / `build_summary_prompt`, `semantic_gate.build_gate_payload` /
+`build_gate_prompt`, `assistant.build_assistant_general_prompt` /
+`build_compaction_prompt`).
+
+Notes:
+- The upload preview is the only inspector action that writes to the DB; delete the
+  preview document from **Documents** when you are done (it has `planSource=fallback`).
+- Consultant/Assistant dry-runs call the local embedding/reranker server so retrieval
+  is real; everything else is pure Python.
+- Code: `services/api/app/api/v1/dev_llm_inspector.py`,
+  `apps/web/src/pages/DevLlmInspectorPage.tsx`. Tests:
+  `services/api/tests/test_dev_llm_inspector.py` (404 gating, `DryRunBlocked` guard,
+  secret masking, every dry-run endpoint, profile upload path).
+
+---
+
 ## Development without Docker
 
 ### Backend
@@ -653,6 +714,7 @@ separately; Docker is required for those.
 | `ASSISTANT_ENABLED`, `ASSISTANT_WEB_SEARCH_ENABLED` | Live `true` (stores conversations), web search `false` |
 | `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | `365`, `90`, `365`, `2555` |
 | `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | `false`, `clinical-rag`, empty (needs the `otel` extra) |
+| `DEV_LLM_INSPECTOR_ENABLED` | Dev-only LLM prompt inspector page (dry-run previews, zero LLM calls): `false` in `.env.example`; honored only when `ENV` is non-production |
 | `INFERENCE_TOKEN`, `LOCAL_INFERENCE_TOKEN`, `COLAB_DOCKER_BASE_URL`, `USE_VLLM`, `MAX_LOADED_MODELS`, `GPU_MEMORY_UTILIZATION`, `MAX_MODEL_LEN` | Inference server / Compose wiring: token must match across API and server; live server runs `USE_VLLM=false`, `MAX_LOADED_MODELS=2`, `MAX_MODEL_LEN=8192` |
 
 ---
@@ -806,7 +868,7 @@ Check that `chunks_vector` exists, `EMBEDDING_DIM` matches the active `EMBEDDING
 The document card shows the provider error. Outages (HTTP 429/5xx, timeout, connection error) are marked retryable; **Retry indexing** re-embeds only the chunks that are not indexed yet.
 
 **Inference server 401 / `Invalid inference token`**
-The token must match on all three sides: host `server.py` uses `INFERENCE_TOKEN` (the launcher reads `LOCAL_INFERENCE_TOKEN` from `.env`), containers send `COLAB_TOKEN` which Compose sets from `LOCAL_INFERENCE_TOKEN`. A stale `COLAB_TOKEN` in `.env` is ignored inside Docker Compose.
+The token must match on all three sides: host `server.py` uses `INFERENCE_TOKEN` (the launcher reads `LOCAL_INFERENCE_TOKEN` from `.env`), containers send `COLAB_TOKEN` which Compose sets from `LOCAL_INFERENCE_TOKEN`. A stale `COLAB_TOKEN` in `.env` is ignored inside Docker Compose. Run Compose from the repo root with `--env-file .env` (e.g. `docker compose --env-file .env -f infra/docker-compose.yml up -d api worker web`); without it `${LOCAL_INFERENCE_TOKEN}` interpolation falls back to `change-me` and every embed/rerank call returns 401.
 
 **External LLM option disabled / model list empty**
 Set `EXTERNAL_LLM_API_KEY` in `.env` and restart `api`/`worker`, then click **Refresh models** in workspace Settings. Model lists come from the provider's live `/v1/models`; there is no static fallback. The browser never sees the key.

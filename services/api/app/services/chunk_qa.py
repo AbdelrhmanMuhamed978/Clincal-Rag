@@ -130,6 +130,51 @@ def _fallback_issues(
     return issues
 
 
+def qa_stats_and_sample(
+    chunks: list[dict[str, Any]],
+    *,
+    max_tokens: int,
+    page_count: int,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Deterministic QA stats and the 12-chunk sample sent to the LLM."""
+    tok = [_tokens(c.get("text", "")) for c in chunks]
+    stats = {
+        "total": len(chunks),
+        "pending": sum(1 for c in chunks if c.get("status") == "pending"),
+        "accepted": sum(1 for c in chunks if c.get("status") == "accepted"),
+        "rejected": sum(1 for c in chunks if c.get("status") == "rejected"),
+        "minTokens": min(tok) if tok else 0,
+        "maxTokens": max(tok) if tok else 0,
+        "avgTokens": round(sum(tok) / len(tok), 1) if tok else 0,
+        "tinyChunks": sum(1 for value in tok if value < 40),
+        "oversizedChunks": sum(1 for value in tok if value > max_tokens * 1.5),
+        "sections": len(
+            {c.get("section") for c in chunks if c.get("section")}
+        ),
+        "pageCount": page_count,
+        "pagesWithChunks": len({c.get("page") for c in chunks}),
+    }
+    sample = [
+        {
+            "id": str(c["_id"]),
+            "page": c.get("page"),
+            "section": c.get("section"),
+            "tokens": _tokens(c.get("text", "")),
+            "text": c.get("text", "")[:500],
+        }
+        for c in chunks[:12]
+    ]
+    return stats, sample
+
+
+def build_qa_prompt(stats: dict[str, Any], sample: list[dict[str, Any]]) -> str:
+    """Render the chunk-QA prompt (pure, no LLM call)."""
+    return QA_PROMPT.format(
+        stats=json.dumps(stats, ensure_ascii=False),
+        sample=json.dumps(sample, ensure_ascii=False),
+    )
+
+
 async def qa_document(
     db,
     *,
@@ -158,23 +203,9 @@ async def qa_document(
     plan = document.get("chunkingPlan") or {}
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     page_count = int(document.get("pageCount") or 0)
-    tok = [_tokens(c.get("text", "")) for c in chunks]
-    stats = {
-        "total": len(chunks),
-        "pending": sum(1 for c in chunks if c.get("status") == "pending"),
-        "accepted": sum(1 for c in chunks if c.get("status") == "accepted"),
-        "rejected": sum(1 for c in chunks if c.get("status") == "rejected"),
-        "minTokens": min(tok) if tok else 0,
-        "maxTokens": max(tok) if tok else 0,
-        "avgTokens": round(sum(tok) / len(tok), 1) if tok else 0,
-        "tinyChunks": sum(1 for value in tok if value < 40),
-        "oversizedChunks": sum(1 for value in tok if value > max_tokens * 1.5),
-        "sections": len(
-            {c.get("section") for c in chunks if c.get("section")}
-        ),
-        "pageCount": page_count,
-        "pagesWithChunks": len({c.get("page") for c in chunks}),
-    }
+    stats, sample = qa_stats_and_sample(
+        chunks, max_tokens=max_tokens, page_count=page_count
+    )
     issues = _fallback_issues(chunks, max_tokens, page_count)
     provider, model = await resolve_aux_provider(
         db, str(workspace_id), inference
@@ -184,25 +215,12 @@ async def qa_document(
     source = "fallback"
 
     if provider and chunks:
-        sample = [
-            {
-                "id": str(c["_id"]),
-                "page": c.get("page"),
-                "section": c.get("section"),
-                "tokens": _tokens(c.get("text", "")),
-                "text": c.get("text", "")[:500],
-            }
-            for c in chunks[:12]
-        ]
         try:
             if progress:
                 await progress(55, "Asking the LLM to review chunk quality")
             raw = await inference.generate(
                 provider=provider,
-                prompt=QA_PROMPT.format(
-                    stats=json.dumps(stats, ensure_ascii=False),
-                    sample=json.dumps(sample, ensure_ascii=False),
-                ),
+                prompt=build_qa_prompt(stats, sample),
                 max_tokens=1200 if provider == "colab" else 10000,
                 temperature=0.0,
                 model=model if provider in {"external", "groq"} else None,

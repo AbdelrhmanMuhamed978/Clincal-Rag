@@ -10,6 +10,7 @@ from app.api.v1 import (
     auth,
     chunks,
     config,
+    dev_llm_inspector,
     documents,
     evaluation,
     guidelines,
@@ -39,3 +40,4 @@ api_router.include_router(admin.router)
 api_router.include_router(models.router)
 api_router.include_router(guidelines.router)
 api_router.include_router(jobs.router)
+api_router.include_router(dev_llm_inspector.router)

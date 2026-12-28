@@ -115,6 +115,20 @@ def _is_rate_limit_error(message: str) -> bool:
     return "429" in lowered or "rate limit" in lowered or "too many requests" in lowered
 
 
+def build_profile_prompt(
+    metadata: dict[str, Any], sample: list[dict[str, Any]]
+) -> str:
+    """Render the document-profile prompt from deterministic metadata + sampled pages."""
+    metadata_for_prompt = {
+        key: value for key, value in metadata.items() if key != "toc"
+    }
+    return PROFILE_PROMPT.format(
+        metadata=json.dumps(metadata_for_prompt, ensure_ascii=False),
+        toc=json.dumps(metadata.get("toc") or [], ensure_ascii=False),
+        sample=json.dumps(sample, ensure_ascii=False),
+    )
+
+
 async def _generate_profile_call(
     inference,
     *,
@@ -470,14 +484,7 @@ async def profile_document(
     error: str | None = None
 
     if provider:
-        metadata_for_prompt = {
-            key: value for key, value in metadata.items() if key != "toc"
-        }
-        prompt = PROFILE_PROMPT.format(
-            metadata=json.dumps(metadata_for_prompt, ensure_ascii=False),
-            toc=json.dumps(metadata["toc"], ensure_ascii=False),
-            sample=json.dumps(sample, ensure_ascii=False),
-        )
+        prompt = build_profile_prompt(metadata, sample)
         max_profile_tokens = 1800 if provider in {"groq", "colab", "external"} else 5000
         for attempt in range(2):
             try:

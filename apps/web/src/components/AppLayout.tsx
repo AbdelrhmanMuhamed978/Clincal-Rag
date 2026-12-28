@@ -4,6 +4,7 @@ import {
   Beaker,
   BookOpen,
   Brain,
+  FileSearch,
   FileText,
   FlaskConical,
   LogOut,
@@ -41,6 +42,16 @@ export function AppLayout() {
     queryKey: ["workspace", workspaceId],
     queryFn: () => get<Workspace>(`/workspaces/${workspaceId}`),
     enabled: Boolean(workspaceId),
+  });
+
+  // Dev-only inspector: the nav entry appears only when the API reports it enabled.
+  const { data: inspectorStatus } = useQuery<{ enabled: boolean }>({
+    queryKey: ["dev-inspector-status", workspaceId],
+    queryFn: () =>
+      get<{ enabled: boolean }>(`/workspaces/${workspaceId}/dev/llm-inspector/status`),
+    enabled: Boolean(workspaceId),
+    retry: false,
+    staleTime: 5 * 60_000,
   });
 
   async function handleLogout() {
@@ -94,6 +105,23 @@ export function AppLayout() {
                   {item.label}
                 </NavLink>
               ))}
+              {inspectorStatus?.enabled && (
+                <NavLink
+                  to={`/w/${workspaceId}/dev/llm-inspector`}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100",
+                      isActive && "bg-teal-50 text-teal-800",
+                    )
+                  }
+                >
+                  <FileSearch className="h-4 w-4" />
+                  LLM Inspector
+                  <span className="ml-auto rounded border border-violet-200 bg-violet-50 px-1 text-[9px] font-bold tracking-wide text-violet-700">
+                    DEV
+                  </span>
+                </NavLink>
+              )}
             </nav>
           </>
         )}

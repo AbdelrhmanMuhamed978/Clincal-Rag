@@ -16,6 +16,7 @@ import { WorkflowPage } from "@/pages/WorkflowPage";
 import { RulesPage } from "@/pages/RulesPage";
 import { TestsPage } from "@/pages/TestsPage";
 import { SettingsPage } from "@/pages/SettingsPage";
+import { DevLlmInspectorPage } from "@/pages/DevLlmInspectorPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 
 export function App() {
@@ -51,6 +52,7 @@ export function App() {
           <Route path="/w/:workspaceId/rules" element={<RulesPage />} />
           <Route path="/w/:workspaceId/tests" element={<TestsPage />} />
           <Route path="/w/:workspaceId/settings" element={<SettingsPage />} />
+          <Route path="/w/:workspaceId/dev/llm-inspector" element={<DevLlmInspectorPage />} />
         </Route>
       </Route>
 

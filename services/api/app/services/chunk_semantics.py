@@ -15,7 +15,8 @@ import asyncio
 import json
 import random
 import re
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from pymongo.asynchronous.database import AsyncDatabase
 
@@ -141,6 +142,11 @@ def _format_passages(chunks: list[dict[str, Any]]) -> str:
         f"[{chunk['_id']}] {str(chunk.get('text') or '')[:MAX_CHUNK_CHARS]}"
         for chunk in chunks
     )
+
+
+def build_semantic_batch_prompt(chunks: list[dict[str, Any]]) -> str:
+    """Render the semantic enrichment prompt for one batch (pure, no LLM call)."""
+    return SEMANTIC_PROMPT.format(passages=_format_passages(chunks))
 
 
 async def _sleep(seconds: float) -> None:
@@ -281,9 +287,7 @@ async def _process_batch(
             raise SemanticCanceled("canceled")
         if not pending:
             break
-        prompt = SEMANTIC_PROMPT.format(
-            passages=_format_passages(list(pending.values()))
-        )
+        prompt = build_semantic_batch_prompt(list(pending.values()))
         try:
             raw = await _generate_with_retry(
                 inference,

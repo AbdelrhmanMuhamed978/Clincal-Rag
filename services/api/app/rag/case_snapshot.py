@@ -535,12 +535,17 @@ def case_entities(snapshot: CaseSnapshot | None, text: str = "") -> str:
     return ", ".join(unique[:16])
 
 
+def build_snapshot_prompt(text: str) -> str:
+    """Render the case-snapshot prompt (pure, no LLM call)."""
+    return SNAPSHOT_PROMPT.format(case=text[:12000])
+
+
 async def extract_case_snapshot(text: str, backend: Any) -> CaseSnapshot:
     """LLM extraction with a deterministic fallback; never raises for a bad reply."""
     raw = ""
     try:
         generate = getattr(backend, "generate_low_reasoning", backend.generate)
-        raw = await generate(SNAPSHOT_PROMPT.format(case=text[:12000]), 1800)
+        raw = await generate(build_snapshot_prompt(text), 1800)
         data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
         snapshot = CaseSnapshot.model_validate(data)
         if not snapshot.patients:

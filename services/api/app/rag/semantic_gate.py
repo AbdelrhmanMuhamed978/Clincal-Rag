@@ -119,32 +119,12 @@ def apply_decisions(problems: list[dict], decisions: list) -> list[dict]:
     return removed
 
 
-async def run_semantic_gate(problems: list[dict], backend) -> dict:
-    settings = get_settings()
+def build_gate_payload(problems: list[dict]) -> tuple[list[dict], int]:
+    """Build the capped semantic-gate item payload; returns (payload, skipped)."""
     total = count_items(problems)
-    result: dict = {
-        "enabled": bool(settings.semantic_gate_enabled),
-        "checked": 0,
-        "rejected": 0,
-        "total": total,
-        "skipped": total,
-    }
-    if not settings.semantic_gate_enabled:
-        return result
     gate_items = _gate_items(problems)
-    result["skipped"] = total - len(gate_items)
-    if result["skipped"]:
-        # The judge sees at most MAX_ITEMS. The caller turns this count into a
-        # visible degraded warning; never let the overflow vanish silently.
-        log.warning(
-            "semantic_gate_item_cap",
-            total=total,
-            checked=len(gate_items),
-            skipped=result["skipped"],
-        )
-    if not gate_items:
-        return result
-    payload = []
+    skipped = total - len(gate_items)
+    payload: list[dict] = []
     remaining_context = MAX_TOTAL_CONTEXT_CHARS
     for item_id, _, item in gate_items:
         entry = {
@@ -158,13 +138,44 @@ async def run_semantic_gate(problems: list[dict], backend) -> dict:
             entry["contextOnly"] = clipped
             remaining_context -= len(clipped)
         payload.append(entry)
+    return payload, skipped
+
+
+def build_gate_prompt(payload: list[dict]) -> str:
+    """Render the semantic gate prompt (pure, no LLM call)."""
+    return GATE_PROMPT.format(items=json.dumps(payload, ensure_ascii=False))
+
+
+async def run_semantic_gate(problems: list[dict], backend) -> dict:
+    settings = get_settings()
+    total = count_items(problems)
+    result: dict = {
+        "enabled": bool(settings.semantic_gate_enabled),
+        "checked": 0,
+        "rejected": 0,
+        "total": total,
+        "skipped": total,
+    }
+    if not settings.semantic_gate_enabled:
+        return result
+    payload, skipped = build_gate_payload(problems)
+    result["skipped"] = skipped
+    gate_items = _gate_items(problems)
+    if result["skipped"]:
+        # The judge sees at most MAX_ITEMS. The caller turns this count into a
+        # visible degraded warning; never let the overflow vanish silently.
+        log.warning(
+            "semantic_gate_item_cap",
+            total=total,
+            checked=len(gate_items),
+            skipped=result["skipped"],
+        )
+    if not gate_items:
+        return result
     generate = getattr(backend, "generate_low_reasoning", None)
     if generate is None:
         generate = backend.generate
-    raw = await generate(
-        GATE_PROMPT.format(items=json.dumps(payload, ensure_ascii=False)),
-        900,
-    )
+    raw = await generate(build_gate_prompt(payload), 900)
     data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
     decisions = data.get("decisions") if isinstance(data.get("decisions"), list) else []
     removed = apply_decisions(problems, decisions)

@@ -207,6 +207,9 @@ class Settings(BaseSettings):
     otel_enabled: bool = False
     otel_service_name: str = "clinical-rag"
     otel_otlp_endpoint: str = ""
+    # Dev-only LLM prompt inspector (dry-run previews, zero LLM calls).
+    # Honored only when ENV is non-production (development/dev/local/test).
+    dev_llm_inspector_enabled: bool = False
 
     @model_validator(mode="after")
     def _resolve_profiles_and_min_rerank(self) -> Settings:

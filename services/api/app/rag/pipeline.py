@@ -154,6 +154,74 @@ def is_smalltalk(text):
     return bool(w) and len(w) <= 8 and w[0] in _GREET and all(x in _SMALL for x in w)
 
 
+def build_plan_prompt(text, snapshot, n, max_queries, prompts=None):
+    """Render the case-analysis plan prompt (pure, no LLM call)."""
+    template = (prompts or {}).get("plan") or PLAN_PROMPT
+    return template.format(
+        n=n,
+        case=text,
+        snapshot=CS.snapshot_context(snapshot),
+        max_queries=max_queries,
+    )
+
+
+def build_query_plan_prompt(text, max_queries, prompts=None):
+    """Return (prompt, template_name, max_tokens) for single-question planning."""
+    custom = (prompts or {}).get("rewrite")
+    if custom:
+        return custom.format(q=text[:500]), "custom_rewrite", 60
+    return (
+        QUERY_PLAN_PROMPT.format(q=text[:800], max_queries=max_queries),
+        "QUERY_PLAN_PROMPT",
+        400,
+    )
+
+
+def build_answer_prompt(
+    problem,
+    patient,
+    facets,
+    context,
+    k,
+    prompts=None,
+    gate_zone=None,
+    extra_suffix="",
+):
+    """Render the per-problem answer prompt (pure, no LLM call)."""
+    template = (prompts or {}).get("answer") or ANSWER_PROMPT
+    if gate_zone == "gray":
+        template = template + GRAY_ZONE_GUARD
+    if extra_suffix:
+        template = template + extra_suffix
+    return template.format(
+        problem=problem,
+        patient=patient,
+        k=k,
+        facets=facets,
+        context=context,
+    )
+
+
+def build_composer_prompt(snapshot_text, lab_text, verified, statuses, prompts=None):
+    """Render the structured-answer composer prompt (pure, no LLM call)."""
+    template = (prompts or {}).get("narrative") or ANSWER_COMPOSER_PROMPT
+    return template.format(
+        snapshot=snapshot_text,
+        labs=lab_text,
+        verified=verified,
+        statuses=statuses,
+    )
+
+
+def build_summary_prompt(verified, not_covered, prompts=None):
+    """Render the verified-recommendations summary prompt (pure, no LLM call)."""
+    template = (prompts or {}).get("summary") or SUMMARY_PROMPT
+    return template.format(
+        verified=json.dumps(verified, ensure_ascii=False),
+        not_covered=json.dumps(not_covered, ensure_ascii=False),
+    )
+
+
 class BackendError(Exception):
     """Raised when retrieval or generation cannot complete."""
 
@@ -1271,14 +1339,8 @@ async def make_plan(
     meta: dict = {}
     plan_error: str | None = None
     try:
-        _plan_prompt = prompts.get("plan") or PLAN_PROMPT
         raw = await backend.generate(
-            _plan_prompt.format(
-                n=n,
-                case=text,
-                snapshot=CS.snapshot_context(snapshot),
-                max_queries=max_queries,
-            ),
+            build_plan_prompt(text, snapshot, n, max_queries, prompts),
             800,
         )
         meta = getattr(backend, "last_generation_meta", {}) or {}
@@ -1661,9 +1723,6 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     parent_context = allocate_parent_context(sources)
     k = p.get("max_items", 6)
     prompts = prompts or {}
-    _ans_prompt = prompts.get("answer") or ANSWER_PROMPT
-    if ret.get("gateZone") == "gray":
-        _ans_prompt = _ans_prompt + GRAY_ZONE_GUARD
     generate = getattr(backend, "generate_low_reasoning", backend.generate)
     facets = json.dumps(
         [
@@ -1673,12 +1732,14 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
         ensure_ascii=False,
     )
     out = await generate(
-        _ans_prompt.format(
-            problem=p["title"],
-            patient=patient,
-            k=k,
-            facets=facets,
-            context=context_text(sources, parent_context),
+        build_answer_prompt(
+            p["title"],
+            patient,
+            facets,
+            context_text(sources, parent_context),
+            k,
+            prompts,
+            ret.get("gateZone"),
         ),
         600 + 80 * k,
     )
@@ -1747,20 +1808,22 @@ async def answer_problem(p, ret, backend, patient, prompts=None, snapshot=None):
     if abstained:
         missing_terms = []
     if missing_terms:
-        targeted = (
-            _ans_prompt
-            + "\nThe question asks for a preferred or first-line regimen. "
+        targeted_suffix = (
+            "\nThe question asks for a preferred or first-line regimen. "
             "Prioritize the preferred regimen and its dose/duration, not only a conditional alternative. "
             f"Make sure the answer includes: {', '.join(missing_terms)}.\n"
         )
         try:
             out = await generate(
-                targeted.format(
-                    problem=p["title"],
-                    patient=patient,
-                    k=k,
-                    facets=facets,
-                    context=context_text(sources, parent_context),
+                build_answer_prompt(
+                    p["title"],
+                    patient,
+                    facets,
+                    context_text(sources, parent_context),
+                    k,
+                    prompts,
+                    ret.get("gateZone"),
+                    extra_suffix=targeted_suffix,
                 ),
                 600 + 80 * k,
             )
@@ -2896,14 +2959,14 @@ async def compose_answer(
     known_numbers = _numbers(evidence_text + " " + snapshot_text)
     meta: dict = {}
     try:
-        prompt = (prompts or {}).get("narrative") or ANSWER_COMPOSER_PROMPT
         generate = getattr(backend, "generate", backend.generate_low_reasoning)
         raw = await generate(
-            prompt.format(
-                snapshot=snapshot_text,
-                labs=lab_text,
-                verified=evidence_text,
-                statuses=json.dumps(statuses, ensure_ascii=False),
+            build_composer_prompt(
+                snapshot_text,
+                lab_text,
+                evidence_text,
+                json.dumps(statuses, ensure_ascii=False),
+                prompts,
             ),
             1400,
         )
@@ -3114,15 +3177,11 @@ async def summarize_verified(problems, backend, prompts=None, *, use_llm: bool =
         return _verified_summary(
             verified, not_covered, source="deterministic", meta={}
         )
-    prompt = (prompts or {}).get("summary") or SUMMARY_PROMPT
     meta: dict = {}
     try:
         generate = getattr(backend, "generate_low_reasoning", backend.generate)
         raw = await generate(
-            prompt.format(
-                verified=json.dumps(verified, ensure_ascii=False),
-                not_covered=json.dumps(not_covered, ensure_ascii=False),
-            ),
+            build_summary_prompt(verified, not_covered, prompts),
             600,
         )
         meta = getattr(backend, "last_generation_meta", {}) or {}
@@ -3344,18 +3403,17 @@ async def question_plan(text, backend, prompts=None, max_queries=6):
     llm_queries: list[object] = []
     raw_facets: object = None
     try:
-        custom_rewrite = prompts.get("rewrite")
-        if custom_rewrite:
-            raw = (await backend.generate(custom_rewrite.format(q=text[:500]), 60)).strip()
-            meta = getattr(backend, "last_generation_meta", {}) or {}
+        prompt_text, template_name, max_toks = build_query_plan_prompt(
+            text, max_queries, prompts
+        )
+        raw = await backend.generate(prompt_text, max_toks)
+        meta = getattr(backend, "last_generation_meta", {}) or {}
+        if template_name == "custom_rewrite":
+            raw = raw.strip()
             line = raw.splitlines()[0].strip(" \"'") if raw else ""
             if 2 <= len(line.split()) <= 24 and ":" not in line and "NOT_FOUND" not in line:
                 llm_queries = [line]
         else:
-            raw = await backend.generate(
-                QUERY_PLAN_PROMPT.format(q=text[:800], max_queries=max_queries), 400
-            )
-            meta = getattr(backend, "last_generation_meta", {}) or {}
             data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
             llm_queries = [
                 value for value in (data.get("queries") or []) if isinstance(value, str)

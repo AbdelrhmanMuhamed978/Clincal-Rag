@@ -36,6 +36,56 @@ async def _document_or_404(
     return document
 
 
+def extract_pages_from_pdf(
+    pdf: pymupdf.Document, *, document_id: str | None = None
+) -> list[dict[str, Any]]:
+    """Extract repaired page text, blocks, tables and figure coverage from an open PDF.
+
+    Deterministic only (PyMuPDF + pdf_repair): no LLM call, no DB access.
+    """
+    page_count = pdf.page_count
+    vocab = pdf_repair.document_vocabulary(pdf)
+    pages: list[dict[str, Any]] = []
+    for index in range(page_count):
+        page = pdf.load_page(index)
+        text, blocks = pdf_repair.page_content(page, vocab)
+        if text:
+            tables: list[dict[str, Any]] = []
+            try:
+                for table in page.find_tables().tables:
+                    rows = pdf_repair.repair_rows(table.extract(), vocab)
+                    tables.append(
+                        {
+                            "bbox": [float(value) for value in table.bbox],
+                            "rows": rows[:250],
+                            "rowCount": len(rows),
+                            "colCount": max(
+                                (len(row) for row in rows), default=0
+                            ),
+                        }
+                    )
+            except Exception:
+                log.warning(
+                    "table_extraction_failed",
+                    document_id=document_id,
+                    page=index + 1,
+                )
+            pages.append(
+                {
+                    "page": index + 1,
+                    "text": text,
+                    "blocks": blocks,
+                    "tables": tables,
+                    "figures": pdf_repair.page_figures(page),
+                    "width": float(page.rect.width),
+                    "height": float(page.rect.height),
+                }
+            )
+    if not pages:
+        raise AppError("No selectable text was found in the PDF")
+    return pages
+
+
 async def parse_document(
     db: AsyncDatabase,
     *,
@@ -55,48 +105,9 @@ async def parse_document(
         data = await files.read_bytes(document["storageKey"])
         pdf = pymupdf.open(stream=data, filetype="pdf")
         page_count = pdf.page_count
-        pages: list[dict[str, Any]] = []
         plan: dict[str, Any] | None = None
         try:
-            vocab = pdf_repair.document_vocabulary(pdf)
-            for index in range(page_count):
-                page = pdf.load_page(index)
-                text, blocks = pdf_repair.page_content(page, vocab)
-                if text:
-                    tables: list[dict[str, Any]] = []
-                    try:
-                        for table in page.find_tables().tables:
-                            rows = pdf_repair.repair_rows(table.extract(), vocab)
-                            tables.append(
-                                {
-                                    "bbox": [float(value) for value in table.bbox],
-                                    "rows": rows[:250],
-                                    "rowCount": len(rows),
-                                    "colCount": max(
-                                        (len(row) for row in rows), default=0
-                                    ),
-                                }
-                            )
-                    except Exception:
-                        log.warning(
-                            "table_extraction_failed",
-                            document_id=document_id,
-                            page=index + 1,
-                        )
-                    pages.append(
-                        {
-                            "page": index + 1,
-                            "text": text,
-                            "blocks": blocks,
-                            "tables": tables,
-                            "figures": pdf_repair.page_figures(page),
-                            "width": float(page.rect.width),
-                            "height": float(page.rect.height),
-                        }
-                    )
-
-            if not pages:
-                raise AppError("No selectable text was found in the PDF")
+            pages = extract_pages_from_pdf(pdf, document_id=document_id)
 
             await content.replace_pages(
                 db,

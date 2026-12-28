@@ -1,6 +1,6 @@
 # STATE — Clinical RAG Platform
 
-_Last updated: 2026-12-27 (semantic enrichment turned OFF for now, job Cancel endpoint + non-blocking UI Cancel button, zombie semantic job cleanup, profiler 429 TPM retry). Update at the end of every phase._
+_Last updated: 2026-12-28 (dev-only LLM prompt inspector: dry-run previews of every LLM prompt with zero LLM calls; pure prompt builders extracted; live UI verified). Update at the end of every phase._
 
 ## Current phase
 
@@ -13,6 +13,7 @@ split only for choices; nothing deleted.
 
 | Item | What | Where |
 |---|---|---|
+| Dev inspector | Dev-only LLM prompt inspector at `/w/:workspaceId/dev/llm-inspector` (gated by `DEV_LLM_INSPECTOR_ENABLED=true` + non-production `ENV`; 404 otherwise). Tabs: Document profile (upload preview saved to dev DB + deterministic chunks, or existing doc), Semantic enrichment, Chunk QA, Case snapshot, Consultant, Assistant. Zero-LLM guarantee via `dry_run_scope()` / `DryRunBlocked` in `InferenceService.generate`; local embed/rerank allowed and counted; `preview_outbound_call()` renders masked outbound HTTP. Pure prompt builders extracted from production code (`build_profile_prompt`, `build_semantic_batch_prompt`, `qa_stats_and_sample`/`build_qa_prompt`, `build_snapshot_prompt`, `pipeline.build_*_prompt`, `semantic_gate.build_gate_payload`/`build_gate_prompt`, assistant `build_assistant_general_prompt`/`build_compaction_prompt`, `documents.extract_pages_from_pdf`). 16 tests in `test_dev_llm_inspector.py`; live browser verified (19 API calls 200, 0 console/network errors, `llmCalls: 0`, screenshots `20`–`24`) | `services/api/app/api/v1/dev_llm_inspector.py`, `apps/web/src/pages/DevLlmInspectorPage.tsx`, `services/api/app/services/inference.py` |
 | W0 | Research-mode switches: `VERIFIER_ENABLED=false` bypass in `pipeline._checked_entry` (shows LLM `rec` instead of quote, empty checks), semantic gate call skipped, composer audit bypassed (`_unfiltered_composer_answer`), `Limiter(enabled=False)`, `AUTO_VERIFY_EMAIL=true` | commit `9e1be56` |
 | F1 | Inference server builds `CrossEncoder` with signature-aware kwargs (ST 4.x `activation_fn`+`model_kwargs`, ST 3.x `default_activation_function`+`automodel_args`) | `services/inference/server.py` |
 | F2 | Query embeddings use `mode="query"`; `embedder_id` / `reranker_id` sent from API and bake-off harness | `analysis.py`, `indexing.py`, `chunk_bakeoff.py` |

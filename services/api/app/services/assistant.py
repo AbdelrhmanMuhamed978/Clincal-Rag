@@ -89,6 +89,33 @@ def _context_state(
     }
 
 
+def build_assistant_general_prompt(
+    *, memory: str, evidence: str, message: str
+) -> str:
+    """Render the assistant general-answer prompt (pure, no LLM call)."""
+    return ASSISTANT_PROMPT.format(memory=memory, evidence=evidence, message=message)
+
+
+def build_compaction_prompt(
+    conversation: dict[str, Any], older_messages: list[dict[str, Any]]
+) -> str:
+    """Render the conversation-compaction summary prompt (pure, no LLM call)."""
+    transcript = "\n".join(
+        f"{m.get('role')}: {str(m.get('content') or '')[:900]}"
+        for m in older_messages
+    )
+    prompt = (
+        "Summarize the durable clinical facts, decisions and user preferences "
+        "in this conversation. Do not include PHI, names, record numbers or "
+        "contact details. Keep it under 200 words. Do not contradict pinned "
+        "facts; they are authoritative. Return only the updated summary.\n\n"
+    )
+    if conversation.get("summary"):
+        prompt += f"Previous summary:\n{conversation['summary']}\n\n"
+    prompt += f"Conversation to fold in:\n{transcript[-12000:]}"
+    return prompt
+
+
 async def _compact_if_needed(
     db: AsyncDatabase,
     conversation: dict[str, Any],
@@ -117,18 +144,7 @@ async def _compact_if_needed(
     if transcript_tokens <= window * COMPACT_AT_RATIO:
         return {"compacted": False}
     older = messages[through:cutoff]
-    transcript = "\n".join(
-        f"{m.get('role')}: {str(m.get('content') or '')[:900]}" for m in older
-    )
-    prompt = (
-        "Summarize the durable clinical facts, decisions and user preferences "
-        "in this conversation. Do not include PHI, names, record numbers or "
-        "contact details. Keep it under 200 words. Do not contradict pinned "
-        "facts; they are authoritative. Return only the updated summary.\n\n"
-    )
-    if conversation.get("summary"):
-        prompt += f"Previous summary:\n{conversation['summary']}\n\n"
-    prompt += f"Conversation to fold in:\n{transcript[-12000:]}"
+    prompt = build_compaction_prompt(conversation, older)
     try:
         summary = await backend.generate_low_reasoning(prompt, 350)
     except Exception as exc:
@@ -783,7 +799,7 @@ async def _stream_chat(
                 )
         try:
             general = await backend.generate_low_reasoning(
-                ASSISTANT_PROMPT.format(
+                build_assistant_general_prompt(
                     memory=_memory_text(
                         conversation,
                         await conversations_repo.recent_messages(
@@ -794,7 +810,8 @@ async def _stream_chat(
                         ),
                         pinned,
                     ),
-                    evidence=evidence_context or "No guideline passage contained a verified recommendation.",
+                    evidence=evidence_context
+                    or "No guideline passage contained a verified recommendation.",
                     message=message,
                 ),
                 1000,

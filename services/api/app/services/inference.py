@@ -10,6 +10,9 @@ import asyncio
 import math
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -28,6 +31,166 @@ log = get_logger(__name__)
 class InferenceError(AppError):
     status_code = 502
     code = "inference_error"
+
+
+class DryRunBlocked(RuntimeError):
+    """Raised when any LLM generation is attempted inside a dry-run scope."""
+
+
+_DRY_RUN: ContextVar[dict[str, Any] | None] = ContextVar("llm_dry_run", default=None)
+
+
+@contextmanager
+def dry_run_scope() -> Iterator[dict[str, Any]]:
+    """Block every LLM generation and count local embed/rerank calls.
+
+    The dev LLM inspector runs inside this scope so a preview can never reach
+    an LLM provider even if a shared helper unexpectedly tries to generate.
+    """
+    state: dict[str, Any] = {
+        "llm_calls_attempted": 0,
+        "embed_calls": 0,
+        "rerank_calls": 0,
+        "blocked": [],
+    }
+    token = _DRY_RUN.set(state)
+    try:
+        yield state
+    finally:
+        _DRY_RUN.reset(token)
+
+
+def dry_run_active() -> bool:
+    return _DRY_RUN.get() is not None
+
+
+def build_external_payload(
+    *,
+    model: str,
+    prompt: str,
+    max_tokens: int,
+    temperature: float,
+    reasoning_effort: str | None,
+    disable_thinking: bool,
+    max_tokens_cap: int,
+) -> dict[str, Any]:
+    """OpenAI-compatible chat-completions payload shared by real calls and previews."""
+    requested = max(1, int(max_tokens))
+    effective_max = min(int(max_tokens_cap), max(10000, requested * 3))
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "max_tokens": effective_max,
+    }
+    if reasoning_effort:
+        payload["reasoning_effort"] = reasoning_effort
+    if disable_thinking:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    return payload
+
+
+def preview_outbound_call(
+    provider: str,
+    prompt: str,
+    *,
+    max_tokens: int,
+    temperature: float = 0.0,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+    phase: str = "",
+) -> dict[str, Any]:
+    """Build the exact outbound HTTP request preview with zero network calls.
+
+    Mirrors ``InferenceService.generate`` (PHI redaction) and the provider
+    payload builders so the dev inspector shows precisely what would be sent.
+    """
+    settings = get_settings()
+    redacted = egress.redact_text(prompt)
+    notes: list[str] = []
+    if provider in {"external", "groq"}:
+        if provider == "groq":
+            base_url = settings.groq_base_url.rstrip("/")
+            api_key = settings.groq_api_key
+            cap = settings.groq_max_tokens
+            label = "Groq"
+            session_header = False
+            session = ""
+        else:
+            base_url = settings.external_llm_base_url.rstrip("/")
+            api_key = settings.external_llm_api_key
+            cap = settings.external_llm_max_tokens
+            label = "External LLM"
+            session_header = True
+            session = settings.external_llm_session or "<per-provider uuid>"
+        selected_model = model or ""
+        if not api_key or not base_url:
+            notes.append(
+                f"{label} is not configured on the server "
+                f"({'GROQ_API_KEY' if provider == 'groq' else 'EXTERNAL_LLM_API_KEY'} missing)."
+            )
+        if not selected_model:
+            notes.append(
+                "No model selected for this provider; payload model is empty until a model is chosen in Settings."
+            )
+        payload = build_external_payload(
+            model=selected_model,
+            prompt=redacted,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            reasoning_effort=reasoning_effort,
+            disable_thinking=bool(settings.external_llm_disable_thinking),
+            max_tokens_cap=cap,
+        )
+        endpoint = f"{base_url}/chat/completions"
+        headers = {
+            "Authorization": "Bearer ***",
+            "Content-Type": "application/json",
+        }
+        if session_header:
+            headers["x-opencode-session"] = session
+        if settings.external_llm_disable_thinking:
+            notes.append(
+                "EXTERNAL_LLM_DISABLE_THINKING=true -> chat_template_kwargs.enable_thinking=false included; "
+                "auto-retries without it on HTTP 400."
+            )
+        if reasoning_effort:
+            notes.append(
+                "reasoning_effort included; auto-retries without it on HTTP 400 if unsupported."
+            )
+        notes.append(
+            "Retry policy on HTTP 429/500/502/503/504: up to 2 retries (1s sleep) before failing."
+        )
+    else:
+        base_url = settings.colab_base_url.rstrip("/")
+        selected_model = settings.colab_llm_model
+        payload = {
+            "prompt": redacted,
+            "max_new_tokens": int(max_tokens),
+            "temperature": temperature,
+            "repetition_penalty": 1.0,
+        }
+        endpoint = f"{base_url}/generate"
+        headers = {
+            "X-Inference-Token": "***",
+            "Content-Type": "application/json",
+        }
+        notes.append(
+            "Colab/local inference server /generate is only available when that server runs with USE_VLLM=true."
+        )
+    return {
+        "phase": phase,
+        "provider": provider,
+        "model": selected_model or None,
+        "endpoint": endpoint,
+        "method": "POST",
+        "headers": headers,
+        "payload": payload,
+        "prompt_raw": prompt,
+        "prompt_redacted": redacted,
+        "redaction_changed": redacted != prompt,
+        "notes": notes,
+    }
 
 
 class ModelProvider(Protocol):
@@ -333,18 +496,16 @@ class ExternalLLMProvider:
         # The external model can use a very large context, but output tokens are
         # the latency/cost driver. Keep a generous per-call ceiling so a
         # reasoning model cannot spend the full global cap on every step.
-        requested = max(1, int(max_tokens))
-        effective_max = min(self.max_tokens, max(10000, requested * 3))
-        payload = {
-            "model": selected_model,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": temperature,
-            "max_tokens": effective_max,
-        }
-        if reasoning_effort:
-            payload["reasoning_effort"] = reasoning_effort
-        if get_settings().external_llm_disable_thinking:
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        payload = build_external_payload(
+            model=selected_model,
+            prompt=prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            reasoning_effort=reasoning_effort,
+            disable_thinking=bool(get_settings().external_llm_disable_thinking),
+            max_tokens_cap=self.max_tokens,
+        )
+        effective_max = int(payload["max_tokens"])
         if meta is not None:
             meta.update(
                 {
@@ -533,6 +694,9 @@ class InferenceService:
         mode: str = "document",
         embedder_id: str | None = None,
     ) -> list[list[float]]:
+        dry = _DRY_RUN.get()
+        if dry is not None:
+            dry["embed_calls"] += 1
         return await self.colab.embed(
             egress.redact_texts(texts), mode=mode, embedder_id=embedder_id
         )
@@ -544,6 +708,9 @@ class InferenceService:
         *,
         reranker_id: str | None = None,
     ) -> list[float]:
+        dry = _DRY_RUN.get()
+        if dry is not None:
+            dry["rerank_calls"] += 1
         return await self.colab.rerank(
             egress.redact_text(query),
             egress.redact_texts(documents),
@@ -583,6 +750,15 @@ class InferenceService:
         reasoning_effort: str | None = None,
     ) -> str:
         prompt = egress.redact_text(prompt)
+        dry = _DRY_RUN.get()
+        if dry is not None:
+            dry["llm_calls_attempted"] += 1
+            dry["blocked"].append(
+                {"provider": provider, "model": model, "prompt_chars": len(prompt)}
+            )
+            raise DryRunBlocked(
+                "LLM generation is blocked in dev dry-run mode (no LLM calls allowed)."
+            )
         if provider == "external":
             if get_settings().inference_mode == "on_prem":
                 raise ServiceUnavailable(
@@ -626,7 +802,6 @@ async def resolve_aux_provider(
     db: Any, workspace_id: str, inference: InferenceService
 ) -> tuple[str, str | None]:
     """Resolve the workspace's preferred provider for auxiliary generation."""
-    settings = get_settings()
     try:
         prefs = await workspaces_repo.get_settings(db, workspace_id)
     except Exception:
