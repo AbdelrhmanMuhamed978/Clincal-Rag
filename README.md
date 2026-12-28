@@ -15,6 +15,28 @@ unsupported statements are rejected and problems with no verified answer are
 reported as **not covered**. The verifier's atom, scope and strength checks are
 still incomplete, so passing the gate is not proof of clinical correctness.
 
+> **Current running configuration (Dec 2026):**
+> - **Retrieval:** Finalist 2 — `qwen3_embedding_0_6b` (Qwen3-Embedding-0.6B, **1024-d**) +
+>   `bge_reranker_large`, weighted RRF (`w=0.6, k=20`, rerank top 20) and a 3-zone
+>   top-5 bge relevance gate (`<0.15` reject, `0.15–0.80` gray, `≥0.80` pass), hybrid
+>   search on (`chunks_vector` + `chunks_search`).
+> - **Local GPU inference:** `services/inference/server.py` on host `127.0.0.1:8100`
+>   (CUDA, `USE_VLLM=false` — embeddings + reranking only, no local LLM).
+> - **LLM generation:** External OpenAI-compatible provider pointed at Groq
+>   (`https://api.groq.com/openai/v1`); models are discovered live from `/v1/models`
+>   and saved per workspace (`openai/gpt-oss-120b` in the main workspaces).
+> - **Chunking:** 100% deterministic `structure_v3` (target 220, max 500 tokens,
+>   `basic` context header, parent expansion off). LLM only proposes document
+>   metadata/scope/excluded pages/grade labels — never chunk boundaries or text.
+> - **Semantic enrichment:** optional async LLM summary job, **off by default**
+>   (`CHUNK_SEMANTIC_ENABLED=false`); running jobs can be canceled from the
+>   Documents page.
+> - **Safety note:** the live local `.env` currently runs with
+>   `VERIFIER_ENABLED=false` (research mode — deterministic quote verifier bypassed).
+>   Set `VERIFIER_ENABLED=true` for real clinical use; see [Safety model](#safety-model).
+> - `.env.example` is kept in sync with the live configuration: every used variable
+>   has a plain-English comment with its current value and code fallback.
+
 ---
 
 ## Stack
@@ -24,11 +46,12 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 | Frontend | React 19, Vite, TypeScript, React Router 7, TanStack Query, Tailwind CSS 4, Radix/shadcn-style components |
 | Backend | Python 3.12, FastAPI, Pydantic v2, PyMongo async |
 | Database | MongoDB Atlas Local (dev) / Atlas or self-managed MongoDB + `mongot` (prod) |
-| Jobs | ARQ + Redis |
-| PDF | PyMuPDF |
+| Jobs | ARQ + Redis (`parse`, `profile`, `chunk`, `chunk_qa`, `semantic` optional, `index`, `analyze`; jobs can be canceled) |
+| PDF | PyMuPDF (parsing + deterministic repair + table/figure extraction) |
+| Chunking | Deterministic `structure_v3` units (`rec` / `child` / `table` / `parent`), real embedder tokenizer sizing |
 | Auth | Backend JWT: Argon2id + rotating refresh cookie |
-| Inference | Colab by default (`/embed`, `/rerank`, `/generate`); optional external OpenAI-compatible LLM for generation |
-| Tests | pytest, ruff, mypy, TypeScript, Vite build |
+| Inference | Local/Colab inference server (`/embed`, `/rerank`, optional `/generate`); External OpenAI-compatible LLM (e.g. Groq) for generation, models discovered live from `/v1/models` |
+| Tests | pytest, ruff, mypy, TypeScript, Vitest, Vite build |
 
 ---
 
@@ -38,28 +61,34 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 React SPA (apps/web)
   -> FastAPI (services/api)
        -> MongoDB clinical_rag
-            users, workspaces, documents, pages, chunks + embeddings,
-            configs, rules, tests, runs, jobs
-            chunks_vector ($vectorSearch) + optional chunks_search ($search)
+            users, workspaces, documents, document_pages, chunks + embeddings,
+            configs, rules, tests, runs, jobs, audit_events
+            chunks_vector ($vectorSearch, 1024-d) + chunks_search ($search)
        -> ARQ worker + Redis
-            parse, chunk, index, analyze
-       -> Inference provider
-            Colab (default): /embed, /rerank, /generate
-            External LLM (optional): generation only
+            parse -> profile -> chunk -> (semantic optional/off) -> index -> analyze
+       -> Local GPU inference server (services/inference/server.py, 127.0.0.1:8100)
+            /embed  (Qwen3-Embedding-0.6B, 1024-d)
+            /rerank (bge-reranker-large, sigmoid scores)
+            /health, /unload, optional /generate (only when USE_VLLM=true)
+       -> External LLM provider (OpenAI-compatible; live: Groq)
+            /chat/completions + live /models discovery (per-workspace model)
 ```
 
-Colab is a **stateless model server**. It has no MongoDB, no PDF parsing, no chunking and no business logic. If Colab is down, auth, uploads, review and browsing still work; only AI features degrade.
+The inference server is a **stateless model server**. It has no MongoDB, no PDF parsing, no chunking and no business logic. If it is down, auth, uploads, review and browsing still work; only embedding, indexing and Ask degrade. If the LLM provider is down, retrieval and review still work; only generation degrades.
 
 ---
 
-## Quick start (Docker)
+## Quick start (current setup: Docker stack + host GPU server + External LLM)
+
+This is how the platform runs today (Windows + Docker Desktop WSL2 + NVIDIA RTX 3050 4 GB + Groq via External OpenAI-compatible provider).
 
 ### Prerequisites
 
-- Docker Desktop with the WSL2 backend on Windows
-- A Cloudflare-tunnelled Colab notebook (or a local GPU/CPU inference option)
+- Docker Desktop (WSL2 backend) with `docker compose`
+- Python 3.12 virtualenv for the host GPU inference server (current setup: `D:\clinical-rag-platform\.venvs\inference` with CUDA PyTorch, `sentence-transformers`, `transformers`, `huggingface_hub`, `uvicorn`, `fastapi`)
+- An API key for an OpenAI-compatible LLM provider (current: Groq key in `EXTERNAL_LLM_API_KEY`; free tier is 8K tokens/minute — see Troubleshooting)
 
-### 1. Configure
+### 1. Configure `.env`
 
 ```powershell
 Copy-Item .env.example .env
@@ -71,79 +100,151 @@ Generate a strong JWT secret and put it in `.env`:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
+`.env.example` documents every used variable with its current live value and code fallback. For the current Finalist 2 setup, the important values are:
+
+```env
+# Secrets (set your own values)
+JWT_SECRET=<48+ random chars>
+EXTERNAL_LLM_API_KEY=<your Groq / OpenAI-compatible API key>
+LOCAL_INFERENCE_TOKEN=<random shared token for the local GPU server>
+
+# LLM generation: External OpenAI-compatible -> Groq (model chosen per workspace in Settings)
+LLM_PROVIDER=external
+EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1
+EXTERNAL_LLM_TIMEOUT_SECONDS=420
+EXTERNAL_LLM_MAX_TOKENS=4096
+EXTERNAL_LLM_DISABLE_THINKING=false
+GROQ_API_KEY=
+
+# Local GPU inference server (host native, port 8100)
+COLAB_BASE_URL=http://127.0.0.1:8100        # containers use COLAB_DOCKER_BASE_URL=http://host.docker.internal:8100
+COLAB_TIMEOUT_SECONDS=600
+USE_VLLM=false
+
+# Finalist 2 embeddings + reranker (must match the vector index dimension)
+EMBEDDING_PROFILE=qwen3_embedding_0_6b
+EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B
+EMBEDDING_DIM=1024
+RERANKER_PROFILE=bge_reranker_large
+MIN_RERANK=0.30
+
+# Finalist 2 retrieval + 3-zone top-5 gate
+RETRIEVAL_MODE=finalist2
+HYBRID_SEARCH_ENABLED=true
+WEIGHTED_RRF_WEIGHT=0.6
+WEIGHTED_RRF_K=20
+RERANK_CANDIDATE_LIMIT=20
+GATE_STAGE1_TOP_N=5
+GATE_HARD_REJECT=0.15
+GATE_PASS=0.80
+
+# Deterministic structure_v3 chunking; semantic enrichment off for now
+CHUNKER_STRATEGY=structure_v3
+CHUNK_TARGET_TOKENS=220
+CHUNK_MAX_TOKENS=500
+EMBEDDING_HEADER_CONTENT=basic
+EMBEDDING_INCLUDE_HEADER=false
+PARENT_EXPANSION=false
+NON_EVIDENCE_POLICY=exclude
+CHUNK_SEMANTIC_ENABLED=false
+
+# Safety: set true for real clinical use (the local research .env currently runs false)
+VERIFIER_ENABLED=true
+VERIFIER_LOCKED=true
+MIN_QUOTE_MATCH=0.88
+PHI_REDACTION_ENABLED=true
+INFERENCE_MODE=hybrid
+```
+
+Token wiring (important):
+
+- The host inference server authenticates requests with `INFERENCE_TOKEN`.
+- Docker containers send `COLAB_TOKEN`, but Docker Compose **overrides** container `COLAB_TOKEN` with **`LOCAL_INFERENCE_TOKEN`** from `.env` (`COLAB_TOKEN: ${LOCAL_INFERENCE_TOKEN:-change-me}`) and overrides container `COLAB_BASE_URL` with `COLAB_DOCKER_BASE_URL` (default `http://host.docker.internal:8100`).
+- Keep `LOCAL_INFERENCE_TOKEN` (and `INFERENCE_TOKEN` if you start `server.py` directly) equal to the token the host server was started with. The current host launcher (`start_server.py`) reads `LOCAL_INFERENCE_TOKEN` from `.env` and sets `INFERENCE_TOKEN`, `USE_VLLM=false`, `PORT=8100` and `HF_HOME` for `services/inference/server.py`.
+
 ### 2. Pull MongoDB Atlas Local
 
 ```powershell
 docker pull mongodb/mongodb-atlas-local:preview
 ```
 
-The image contains `mongod` + `mongot`, so `$vectorSearch` and `createSearchIndex` work locally. It is for development/testing only (single node, no HA).
+The image contains `mongod` + `mongot`, so `$vectorSearch` and `createSearchIndex` work locally. It is for development/testing only (single node, no HA). Connection string used inside Compose: `mongodb://root:change-me@mongo:27017/?authSource=admin&directConnection=true`.
 
-Connection string used by Compose:
-
-```text
-mongodb://root:change-me@mongo:27017/?authSource=admin&directConnection=true
-```
-
-### 3. Start the stack
+### 3. Start the Docker stack
 
 ```powershell
-docker compose -f infra/docker-compose.yml --env-file .env up --build
+docker compose --env-file .env -f infra/docker-compose.yml up -d --build
 ```
 
-Services:
+Services and URLs:
 
 | URL | Service |
 |---|---|
-| http://localhost:5173 | React app |
+| http://localhost:5173 | React app (Vite dev server in container, proxies `/api` to API) |
 | http://localhost:8000/docs | FastAPI OpenAPI |
-| http://localhost:8000/health | API health |
+| http://localhost:8000/health | API health (`mongo`, `redis`) |
 | http://localhost:8025 | Mailpit (verification/reset emails) |
 | localhost:27017 | MongoDB Atlas Local |
-| localhost:6380 | Redis (container; native Redis may already use 6379) |
+| localhost:6380 | Redis (mapped host port; containers use `redis://redis:6379/0`) |
+| http://127.0.0.1:8100 | Local GPU inference server on the host (started in step 4) |
 
-The one-shot `bootstrap` service creates ordinary indexes and the `chunks_vector` index. If it fails because `mongot` is not ready yet, run it again:
-
-```powershell
-docker compose -f infra/docker-compose.yml --env-file .env run --rm bootstrap
-```
-
-### 4. Create an account
-
-Open http://localhost:5173 and register. Locally `REQUIRE_EMAIL_VERIFICATION=false`, so writes are enabled immediately. If you set it to `true`, the verification link appears in Mailpit at http://localhost:8025.
-
-### 5. Start Colab inference
-
-1. Upload/clone this repository into Colab.
-2. Open `services/inference/ClinicalRAG_Inference.ipynb`.
-3. Set a strong `INFERENCE_TOKEN` in the notebook.
-4. Run the cells. The notebook starts vLLM + PubMedBERT + the BGE reranker and prints a Cloudflare URL.
-5. Put the URL and token in `.env`:
-
-```env
-LLM_PROVIDER=colab
-COLAB_BASE_URL=https://your-tunnel.trycloudflare.com
-COLAB_TOKEN=the-same-token
-```
-
-6. Restart the API and worker:
+The one-shot `bootstrap` service creates ordinary indexes and the `chunks_vector` (1024-d) / `chunks_search` indexes. If it fails because `mongot` was not ready yet, run it again:
 
 ```powershell
-docker compose -f infra/docker-compose.yml --env-file .env restart api worker
+docker compose --env-file .env -f infra/docker-compose.yml run --rm bootstrap
 ```
 
-### 6. Use the workflow
+### 4. Start the local GPU inference server (host, port 8100)
+
+The server is stateless and loads models lazily on first request (`MAX_LOADED_MODELS=2`, LRU eviction). The current live setup loads `qwen3_embedding_0_6b` and `bge_reranker_large` on CUDA.
+
+PowerShell example (adjust paths to your venv):
+
+```powershell
+$env:INFERENCE_TOKEN = "<same value as LOCAL_INFERENCE_TOKEN in .env>"
+$env:USE_VLLM = "false"          # embeddings + reranking only; no local LLM
+$env:PORT = "8100"
+$env:HF_HOME = "D:\clinical-rag-platform\.cache\huggingface"
+D:\clinical-rag-platform\.venvs\inference\Scripts\python.exe services\inference\server.py
+```
+
+Alternatively run it through a small launcher script that reads `LOCAL_INFERENCE_TOKEN` from `.env`, sets `INFERENCE_TOKEN`, `USE_VLLM=false`, `PORT=8100`, `HF_HOME`, and starts `services/inference/server.py` with uvicorn on `127.0.0.1:8100` (the current deployment uses this pattern).
+
+Verify it is up (from the host):
+
+```powershell
+curl.exe -H "X-Inference-Token: <LOCAL_INFERENCE_TOKEN>" http://127.0.0.1:8100/health
+```
+
+Expected: `"device":"cuda"`, `"use_vllm":false`, `"llm_model":"external"`, and `"loaded_models"` listing `qwen3_embedding_0_6b` and `bge_reranker_large` after first use. From inside containers the same server is reachable at `http://host.docker.internal:8100`.
+
+### 5. Create an account and sign in
+
+Open http://localhost:5173 and register. In local development `.env` has `REQUIRE_EMAIL_VERIFICATION=false` and `AUTO_VERIFY_EMAIL=true`, so new accounts are verified immediately. If you set `REQUIRE_EMAIL_VERIFICATION=true`, open the verification link in Mailpit (http://localhost:8025).
+
+### 6. Pick the LLM provider and model per workspace
+
+1. Open the workspace -> **Settings** (or the **Ask** page provider control).
+2. Provider: **External** (already configured to Groq via `EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1`).
+3. Click **Refresh models** — the app calls the provider's live `GET /v1/models` (cached 5 min) and lists chat models only (audio/TTS/guard models filtered out). With the current Groq key this returns `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `allam-2-7b`.
+4. Select **`openai/gpt-oss-120b`** and save. There is no hardcoded fallback model; if discovery fails the UI shows an explicit unconfigured/error state. The selected provider/model is persisted per workspace and recorded on every run.
+
+### 7. Use the workflow
 
 ```text
 Upload PDF
-  -> parse (PyMuPDF) + LLM chunking plan (kept across profiling outages)
-  -> deterministic chunking + optional LLM semantics/population per chunk
-  -> review / accept chunks
-  -> index accepted chunks (PubMedBERT embeddings -> Atlas)
-  -> Ask -> plan -> retrieve -> rerank -> draft -> verify
+  -> parse (PyMuPDF + deterministic repair + tables/figures)   [ARQ parse job]
+  -> LLM document profile (metadata, scope, excludePages, grade hint only; 429 retry)
+  -> deterministic structure_v3 chunking (rec / child / table / parent units)
+  -> review / accept chunks (or bulk accept)
+  -> index accepted evidence chunks (Qwen3 1024-d embeddings -> chunks_vector)
+  -> Ask -> plan -> Finalist 2 retrieve -> rerank -> 3-zone gate -> draft -> verify
 ```
 
-Metadata edited after upload (**Documents -> Metadata**, including profile suggestions) is copied to every chunk at once, so citation labels, draft/superseded handling and retrieval filters change without re-embedding. A failed indexing run records its error; provider outages (429/5xx/timeout) are marked retryable and can be retried from the document card.
+- Semantic enrichment (`CHUNK_SEMANTIC_ENABLED=false`) is optional and off by default; when enabled it runs as a separate non-blocking ARQ job after chunking and never rewrites chunk text.
+- Long-running jobs (parse/chunk/profile/index and semantic when enabled) show progress on the document card and have a **Cancel** button (`POST /api/v1/workspaces/{ws}/jobs/{job_id}/cancel`). Semantic enrichment is non-blocking: Review chunks, Profile & exclusions, Metadata, Index and Delete stay enabled while it runs.
+- Metadata edited after upload (**Documents -> Metadata**) is copied to every chunk at once, so citation labels, draft/superseded handling and retrieval filters change without re-embedding. A failed indexing run records its error; provider outages (429/5xx/timeout) are marked retryable and can be retried from the document card.
+- See [How parsing and chunking work (technical)](#how-parsing-and-chunking-work-technical) for what each step does in code and what the document-card counts mean.
 
 The **Ask** screen shows:
 
@@ -158,67 +259,81 @@ The **Ask** screen shows:
 
 ---
 
-## Local inference instead of Colab
+## Inference server options
 
-### NVIDIA GPU (Docker/WSL2)
+### A. Host-native GPU server (current live setup)
+
+Run `services/inference/server.py` on the host with a CUDA venv and `USE_VLLM=false` (step 4 above). This serves embeddings and reranking only; text generation goes to the External LLM provider. Endpoints (all require `X-Inference-Token`):
+
+| Endpoint | Body | Returns |
+|---|---|---|
+| `GET /health` | — | `device`, `use_vllm`, `loaded_models`, `max_loaded_models`, `max_model_len`, `peak_vram_mb` |
+| `POST /embed` | `{ "texts": [...], "mode": "query"\|"document", "embedder_id": "qwen3_embedding_0_6b" }` | `{ vectors, dim, embedder_id, model, revision, mode, peak_vram_mb }` |
+| `POST /rerank` | `{ "query": "...", "documents": [...], "reranker_id": "bge_reranker_large" }` | `{ scores, reranker_id, model, revision, score_activation, peak_vram_mb }` |
+| `POST /unload` | `{ "kind": "embedder"\|"reranker"\|"all", "id": "..." }` | unloads models to free VRAM |
+| `POST /generate` | `{ "prompt": "...", "max_new_tokens": ... }` | only available when `USE_VLLM=true` and vLLM is installed |
+
+- Profiles come from `services/api/app/rag/embedder_profiles.py` (embedders: `pubmedbert_msmarco` 768-d, `bge_large_en_v1_5`, `medembed_large_v0_1`, `medcpt` 768-d, `bge_m3`, `qwen3_embedding_0_6b` 1024-d, `bmretriever_410m`; rerankers: `bge_reranker_large` calibrated `0.30`, `medcpt_cross_encoder`, `bge_reranker_v2_m3`).
+- Models load lazily on first request naming them; `MAX_LOADED_MODELS=2` keeps at most two resident (LRU eviction).
+- Reranker scores are returned already activated (`sigmoid` for `bge_reranker_large`, single activation — not double sigmoid).
+- On a 4 GB RTX 3050 Laptop GPU, run with `USE_VLLM=false` (as the current launcher does) so vLLM never competes with the embedder + reranker for VRAM.
+
+### B. Docker GPU inference profile
 
 ```powershell
-docker compose -f infra/docker-compose.yml --env-file .env --profile gpu up --build
+docker compose --env-file .env -f infra/docker-compose.yml --profile gpu up -d --build
 ```
 
 Set in `.env`:
 
 ```env
 COLAB_BASE_URL=http://inference:8000
-COLAB_TOKEN=the-same-INFERENCE_TOKEN
+LOCAL_INFERENCE_TOKEN=the-same-INFERENCE_TOKEN
 USE_VLLM=true
 ```
 
-Requirements: NVIDIA driver, Docker Desktop WSL2 GPU support, 12–16 GB VRAM recommended. A T4 uses `GPU_MEMORY_UTILIZATION=0.8` in this repo (Qwen3-4B weights + KV cache); on smaller GPUs reduce `MAX_MODEL_LEN` or use a smaller reranker.
+The compose `inference` service maps `127.0.0.1:8100 -> 8000` and reads `INFERENCE_TOKEN`, `EMBEDDING_PROFILE`, `RERANKER_PROFILE`, `MAX_LOADED_MODELS`, etc. Needs an NVIDIA GPU with 12–16 GB VRAM if you also enable vLLM generation (`USE_VLLM=true`).
 
-### CPU only (Ollama)
+### C. Colab notebook (remote GPU alternative)
 
-Run Ollama on the host and set in `.env`:
-
-```env
-USE_VLLM=false
-OLLAMA_BASE_URL=http://host.docker.internal:11434
-OLLAMA_MODEL=qwen3:4b
-COLAB_BASE_URL=http://inference:8000
-COLAB_TOKEN=the-same-INFERENCE_TOKEN
-```
-
-Start the inference profile. Embeddings and reranking run locally through sentence-transformers; generation goes to Ollama. CPU generation is slow; this is suitable for demos and single-user use.
+Upload/clone the repo to Colab, open `services/inference/ClinicalRAG_Inference.ipynb`, set a strong `INFERENCE_TOKEN`, run the cells, and point `COLAB_BASE_URL` at the printed tunnel URL with matching `COLAB_TOKEN` (or `LOCAL_INFERENCE_TOKEN` in Docker).
 
 ---
 
-## External LLM option
+## LLM generation providers and live model discovery
 
-The external LLM is a **generation-only** provider. Retrieval still uses Colab embeddings and reranking so there is one vector index and one dimension.
+Text generation is separate from retrieval: embeddings and reranking always stay on your local inference server. Three provider options exist; workspace Settings (or the Ask page) picks provider + model per workspace.
 
-Set on the server:
-
-```env
-EXTERNAL_LLM_BASE_URL=https://api.openai.com/v1
-EXTERNAL_LLM_API_KEY=sk-...
-```
-
-Restart `api` and `worker`, then choose **External LLM** in workspace **Settings** or on the **Ask** screen. The provider and model are recorded on every run. API keys never reach the browser. If Colab is offline, external generation alone cannot retrieve sources.
-
----
-
-## Groq option
-
-Groq is a second generation-only provider that speaks the OpenAI chat-completions API. Retrieval still uses Colab embeddings and reranking.
-
-Set on the server:
+### External OpenAI-compatible provider (current live setup: Groq)
 
 ```env
-GROQ_BASE_URL=https://api.groq.com/openai/v1
-GROQ_API_KEY=gsk_...
+LLM_PROVIDER=external
+EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1
+EXTERNAL_LLM_API_KEY=<your Groq API key>
+EXTERNAL_LLM_TIMEOUT_SECONDS=420
+EXTERNAL_LLM_MAX_TOKENS=4096
+EXTERNAL_LLM_REASONING_EFFORT=low
+EXTERNAL_LLM_DISABLE_THINKING=false
 ```
 
-Restart `api` and `worker`, then choose **Groq** in workspace **Settings**, the **Ask** screen, or the assistant. The model list is read live from the provider's `GET /models` (cached five minutes); there is no static fallback model. If discovery fails or no model is selected, the UI shows an honest unconfigured/error state and asks you to refresh models. `INFERENCE_MODE=on_prem` blocks Groq the same way it blocks the external LLM.
+Restart `api` and `worker` after changing `.env`, then choose **External** and a model from **Refresh models** in workspace Settings. Notes:
+
+- Groq rejects `chat_template_kwargs` with HTTP 400; keep `EXTERNAL_LLM_DISABLE_THINKING=false` for Groq. If a vLLM-style reasoning server needs thinking disabled (`true`), the provider automatically retries once without `chat_template_kwargs` when the server returns HTTP 400.
+- Groq free tier enforces an 8K tokens/minute limit per organization. Back-to-back profile or Ask calls can hit HTTP 429 with a `try again in Xs` hint; the document profiler retries transient 429s up to 3 times honoring that hint, while Ask surfaces the 429 honestly.
+- API keys never reach the browser.
+
+### Direct Groq provider (optional)
+
+Set `GROQ_BASE_URL=https://api.groq.com/openai/v1` and `GROQ_API_KEY=gsk_...`, restart `api`/`worker`, then choose **Groq** in Settings/Ask/assistant. In the current live setup `GROQ_API_KEY` is intentionally empty because Groq is used through the External provider above (`groqConfigured=false`).
+
+### Local Colab LLM (optional)
+
+Only when the inference server serves an LLM (`USE_VLLM=true`, sufficient VRAM): set `LLM_PROVIDER=colab`, `COLAB_LLM_MODEL`, `COLAB_CONTEXT_WINDOW`, `COLAB_MAX_OUTPUT`. The current host server runs with `USE_VLLM=false` (`llm_model="external"`), so `colab` generation is not available there.
+
+### Model discovery rules
+
+- Model lists come live from each provider's `GET /v1/models` (5-minute cache), with non-chat models (audio/TTS/guard/safety) filtered out. There is no static fallback model and no model-name env var.
+- `INFERENCE_MODE=hybrid` allows External/Groq calls (live setting; prompts are PHI-redacted first when `PHI_REDACTION_ENABLED=true`). `INFERENCE_MODE=on_prem` blocks all external providers server-side and only permits local inference.
 
 ---
 
@@ -234,7 +349,7 @@ model = SearchIndexModel(
     type="vectorSearch",
     definition={
         "fields": [
-            {"type": "vector", "path": "embedding", "numDimensions": 768, "similarity": "cosine"},
+            {"type": "vector", "path": "embedding", "numDimensions": 1024, "similarity": "cosine"},
             {"type": "filter", "path": "workspaceId"},
             {"type": "filter", "path": "documentId"},
             {"type": "filter", "path": "indexStatus"},
@@ -261,7 +376,138 @@ or:
 docker compose -f infra/docker-compose.yml --env-file .env exec api python -m app.bootstrap.indexes
 ```
 
-Index building is asynchronous; the bootstrap waits until it is queryable. If you change the embedding model or dimension, update `EMBEDDING_MODEL`/`EMBEDDING_DIM`, create a new index, and re-index all chunks (`scripts/reindex.py`).
+Index building is asynchronous; the bootstrap waits until it is queryable. `numDimensions` must equal `EMBEDDING_DIM`, which must match the active `EMBEDDING_PROFILE` (`768` for `pubmedbert_msmarco`/`medcpt`, `1024` for `qwen3_embedding_0_6b`, `bge_large_en_v1_5`, `medembed_large_v0_1`, `bge_m3`, `bmretriever_410m`). The live index uses **1024** with `qwen3_embedding_0_6b`. If you change the embedding profile or dimension, update `EMBEDDING_PROFILE`, `EMBEDDING_MODEL` and `EMBEDDING_DIM`, recreate the vector index (`AUTO_CREATE_VECTOR_INDEX=true` / `app.db.indexes` handles dimension changes), and re-index all accepted chunks.
+
+---
+
+## How parsing and chunking work (technical)
+
+This section describes what happens in code between uploading a PDF and having searchable vector chunks. Everything here is deterministic Python (PyMuPDF, regexes, tokenizer counts, typography heuristics). The LLM is used only for **document profiling** (metadata, scope, excluded pages, grade-system hint) and optionally for **post-chunk semantic summaries** (off by default). Paths below are relative to `services/api/app/`.
+
+### Pipeline overview
+
+```text
+Upload PDF (POST /workspaces/{ws}/documents)
+  -> ARQ parse_document_task
+       1. parse_document()                         services/documents.py
+          - PyMuPDF page extraction + pdf_repair (glyphs, ligatures, hyphenation, columns)
+          - page.find_tables() + repair_rows(); page_figures() image coverage
+          - store pages in document_pages (text, blocks/lines/styles, tables, figures, size)
+       2. document_profile.profile_document()      services/document_profile.py
+          - LLM proposes metadata/scope/excludePages/gradeSystem hint only (429 retry; deterministic fallback)
+          - chunking plan fields are fixed deterministic defaults (structure_v3)
+       3. chunking.chunk_document()                services/chunking.py
+          -> chunker.chunk_pages() -> chunk_units.build_units()    rag/chunker.py, rag/chunk_units.py
+          -> evidence_eligibility.annotate_units()                 rag/evidence_eligibility.py
+          -> contextHeader + embeddingText + contentHash + carry-forward
+          -> replace chunks in MongoDB, document status = review
+       4. (optional, off by default) semantic_chunk_task via CHUNK_SEMANTIC_ENABLED=true
+  -> Review / accept chunks (pending -> accepted)
+  -> ARQ index_document_task -> indexing.index_document()   services/indexing.py
+       - accepted, non-parent, evidence-eligible chunks only
+       - /embed (Qwen3-Embedding-0.6B, mode=document, 1024-d) -> chunks_vector
+  -> Ask: Finalist 2 retrieve + bge rerank + 3-zone gate -> LLM draft -> verify
+```
+
+### 1. Parsing (`services/documents.py: parse_document` + `rag/pdf_repair.py`)
+
+1. **Open and walk pages.** Uploaded bytes are opened with PyMuPDF (`pymupdf.open(stream=data, filetype="pdf")`). Pages are read one by one with `pdf.load_page(index)`.
+2. **Document vocabulary.** `pdf_repair.document_vocabulary(pdf)` collects all lowercase words (≥2 letters) across the PDF so hyphenation repair can tell compounds (`extended-spectrum`) from words broken across lines (`infec-\ntion`).
+3. **Span-level extraction (not plain `get_text("text")`).** `pdf_repair.page_content(page, vocab)` walks `page.get_text("dict")["blocks"]` → lines → spans, because the font name is required for glyph repair and heading detection:
+   - **Symbol-font glyph repair** (`fix_span`, `SYMBOL_GLYPHS`): custom math fonts whose character codes do not match Unicode are mapped back to the rendered glyph — e.g. `MathTechnicalP01` `!`→`<`, `1`→`>`, `MathTechnicalP03` `p`→`(`, `MathTechnicalP12` `b`→`β`, `Universal-GreekwithMathPi` `\x01`→`≥`, `\x02`→`≤`, `\x03`→`–`, `LucidaMath-Symbol` `∼`→`~`.
+   - **Typography repair** (`repair_text`): ligatures (`ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ` → `ff fi fl ffi ffl ft st`), NBSP/thin/narrow spaces → normal space, soft hyphen removed.
+   - **Line-break hyphenation** (`_BREAK_HYPHEN` + `_join_break`): keeps the hyphen when the left token is an ALL-CAPS abbreviation (≥2 chars), a known compound prefix (`anti`, `non`, `post`, `pre`, `well`, `high`, `low`, …), the right side ends with a common word suffix (`-tion`, `-ing`, `-ly`, `-ed`, …), or the left token (≥4 chars) is itself in the document vocabulary; otherwise joins the word (`infec-\ntion` → `infection`). Remaining `-\n` before letters/digits becomes `-`. The repair never paraphrases — it only rewrites extraction noise.
+   - **Line metadata kept** for every line: `text`, `bbox`, `size` (max span font size), `bold` (flag bit 16 or "bold" in font name), `font`.
+   - **Two-column layout**: `_detect_column_layout(blocks, page_width)` checks block centers against the page midpoint (`< mid-20` left, `> mid+20` right). `two-column` (≥2 blocks each side) triggers `_sort_blocks_by_columns` — left column top-to-bottom, then right column top-to-bottom — and page text is rebuilt in that reading order.
+4. **Tables.** For pages with text, `page.find_tables().tables` extracts tables; rows go through `pdf_repair.repair_rows(rows, vocab)` (same text repair plus `!(?=\d)` → `<` for table cells where font name is lost). Stored per table: `bbox`, `rows` (max 250), `rowCount`, `colCount`. A table extraction error is logged (`table_extraction_failed`) and never fails the parse.
+5. **Figures.** `pdf_repair.page_figures(page)` uses `page.get_image_info()` to store `{imageCount, imageAreaRatio, largeImage}`; `largeImage` is true when one image or all images together cover ≥8% of the page area (used later for the `figureAdjacent` chunk flag).
+6. **Persist pages.** Non-empty pages are written to `document_pages` (`content.replace_pages`) with `page`, `text`, `blocks` (lines + styles), `tables`, `figures`, `width`, `height`. Pages with no extractable text are skipped; if no page has text the job fails with `No selectable text was found in the PDF` (there is no OCR stage; empty pages are reported in profile `risks` as "OCR may be required").
+7. **Then, in the same ARQ parse job**, document profiling runs (unless a saved `manual` plan exists) and `chunking.chunk_document` stores chunks; the document status ends at `review`.
+
+### 2. Document profiling — the only LLM step at ingestion (`services/document_profile.py`)
+
+- `_metadata(pages)` deterministically derives title candidates, TOC, empty pages, page count, layout hint and `hasTables`.
+- `_sample_pages(pdf, metadata)` selects up to 6 pages: pages 1–2 as a 4,000-char title block, plus up to 4 spread pages (TOC pages and 25%/50%/75% positions, 900 chars each).
+- The LLM prompt (`PROFILE_PROMPT`) asks for strict JSON with: suggested `title`/`society`/`year`, `documentScope`, `excludePages`, `gradeSystem` hint, `layout`, `hasTables`, `confidence`, `risks`. It **cannot** set chunk boundaries or sizes: `_coerce_plan` always returns the deterministic `structure_v3` plan (`chunkerStrategy=structure_v3`, `targetTokens=220`, `maxTokens=500`, `embeddingHeaderContent=basic`, `parentExpansion=false`).
+- Guardrails: placeholder/filename titles are rejected; titles capped at 500 chars; custom grade labels are preserved (`_clean_grade_system`, e.g. `IDSA (I/II)`); LLM-suggested `excludePages` pass `chunking.guard_exclude_pages` — a page with ≥2 recommendation matches is **not** excluded unless the plan is `manual` (human decision).
+- Resilience: transient HTTP 429 rate limits retry up to 3 times honouring `retry-after` / `try again in Xs`; non-429 errors fall back immediately. If an earlier `llm` plan exists it is retained with `profileStale=true`; otherwise the document gets a deterministic fallback plan (`planSource="fallback"`, `planError` recorded, non-blocking — chunking still runs).
+
+### 3. Chunking — deterministic `structure_v3` (`services/chunking.py` + `rag/chunker.py` + `rag/chunk_units.py`)
+
+`chunking.chunk_document` applies plan defaults from settings (`chunkerStrategy=structure_v3`, `targetTokens=220`, `embeddingHeaderContent=basic`, `boilerplateBandRatio=0.12`, `boilerplateMinPages=3`, `boilerplatePageRatio=0.30`), clamps `maxTokens` to `100..500`, guards `excludePages`, then calls `chunker.chunk_pages(...)`, which delegates to `chunk_units.build_units(...)` when the strategy is `structure_v3`.
+
+**Token sizing uses the real embedder tokenizer** (`rag/embed_tokens.py`): `get_token_counter(settings.embedding_model)` loads the model tokenizer and reads `max_seq_length` from `sentence_bert_config.json` (the value SentenceTransformers actually truncates at; fallback is a conservative `ceil(chars / 3)` estimate). Each unit's text budget is `embedder_limit − header reserve` (reserve = token count of the chunk's computed `contextHeader`; +24 tokens for `structured` headers), so header + chunk text never exceeds the embedder limit and is never silently truncated at embed time.
+
+**Unit types**
+
+| `unitType` | What it is | Embedded? |
+|---|---|---|
+| `rec` | One recommendation statement (number + grade/strength when present) | Yes (after accept) |
+| `child` | Sentence-packed paragraph group for non-recommendation body text | Yes (after accept) |
+| `table` | Table row group with repeated header (plus derived `tableContext`) | Yes (after accept) |
+| `parent` | Full subsection text (heading + body, ≤800 tokens) or table text; context container | **No** (`embed=false`, `status=accepted`) |
+
+**How `build_units` builds them**
+
+1. **Page layout and boilerplate.** Excluded pages are skipped entirely. `_page_layout` removes table bounding boxes from body text when tables are preserved (tables are chunked separately) while keeping non-table blocks for font styles. `_detect_boilerplate` finds lines repeating in the top/bottom band of enough pages; each line is marked `boilerplate`. `_body_runs` excludes leading/trailing boilerplate lines from body runs while keeping interior boilerplate lines so character offsets stay contiguous.
+2. **Line records and heading stack.** All page texts are concatenated into one `stream` with exact character offsets per line (`start`/`end`). `structure.align_page_styles` aligns font styles to lines; `structure.heading_level` classifies headings from font size relative to body size, bold, and numbering patterns (`1.`, `2.1`, `Recommendation 3`, `Chapter 2`); `structure.SectionStack` maintains the nested `sectionPath` across pages. Font/numbering disagreement is flagged (`headingFontDisagreement`). Headings open new subsections.
+3. **Tables assigned to subsections.** Each preserved table (`chunker._table_has_content`) is attached to the nearest heading above it on the page (by bbox top) or the page-start subsection. `_table_context_for` derives `tableContext` deterministically: nearest caption block above (`Table/Box/Appendix N`) plus column-header row(s) — if PyMuPDF split a table into a header fragment and body-row fragments, header rows are copied from the nearest table fragment above on the same page.
+4. **Recommendation detection (`rag/rec_adapters.py`).** `select_adapter` picks one deterministic adapter: the profile's `gradeSystem` suggestion is accepted only if that adapter finds ≥3 statements; otherwise the specific adapter with the most matches (≥3) wins; `generic` is the fallback. Adapters (`idsa`, `kdigo`, `ssc`, `esc`, `generic`) locate spans by regex and extract `number`, `grade`, `strength`, `evidenceQuality`, `gradeSystem`; they never author text — the unit builder slices `stream[start:end]` verbatim.
+5. **`parent` units.** Per subsection, the full subsection text (heading + body, max 800 tokens, split on paragraph boundaries if larger) becomes a parent unit with a `parentKey`; subsections containing only tables use the table text. Parents get `status="accepted"`, `embed=false`, `embeddingText=""` and are never reviewed, embedded or directly retrieved. Every `rec`/`child`/`table` unit links to its parent via `parentId`. With `PARENT_EXPANSION=false` (live), parents are stored as context links only and are not injected into answers.
+6. **`rec` units.** Each matched recommendation span is sliced verbatim; if it exceeds `recMaxTokens=200` (or the text cap) it is split at sentence boundaries and parts carry `recommendationPart`. Units carry `recommendation`, `grade`, `strength`, `evidenceQuality`, `gradeSystem`, `flags.gradeMissing`, `boundaryReason="recommendation"` (or `"size"` for split parts).
+7. **`child` units (`_build_children`).** Residual non-recommendation segments are split into sentences (`rec_adapters.sentence_spans`) and packed greedily toward `target=220` tokens; groups over `childMaxTokens=300` are word-windowed, groups under `childMinTokens=150` are merged when the combination stays ≤300. One sentence of overlap with the previous child (`overlapSentences=1`) is prepended when it fits (never crossing pages/sections). `boundaryReason` is `"paragraph"` when a unit starts at a paragraph break, else `"size"`; `overlap=true` marks overlapped units.
+8. **`table` units (`_build_table_units`).** Header = row 0; body rows are grouped greedily while `header + group` fits `text_limit − tableContext tokens`. Each group becomes a verbatim `Table (page N)` unit with the header repeated (`chunker._table_text`), `table=true`, `tableBBox`, `tableRows`, `tableContext`, `textSource="table_cells"`. Prose-like tables become `child` units split by word windows; an oversized single row is split with a `Table (page N) (continued)` + header prefix (or word windows if prose).
+9. **Dedupe and ordering.** `_dedupe_units` drops exact duplicate content units; units are ordered parents first, then content units, with sequential `chunkIndex`.
+
+**Verification and metadata**
+
+- Every unit carries `unitType`, `page`, `pageStart`, `pageEnd`, `section`, `sectionPath`, `bboxes` (used for PDF highlighting), `boundaryReason`, `flags` (`figureAdjacent`, `headingFontDisagreement`, `gradeMissing`, `overLimit`), `contentHash`, `chunkerVersion="3"`.
+- `chunker.is_verbatim(unit_text, stream)` checks each non-table unit is an exact normalized substring of the concatenated page stream; `chunking.chunk_document` rejects candidates where `verbatim` is false and drops duplicate non-parent chunks by `contentHash`.
+
+**Context header**
+
+- `chunker.context_header(document, chunk, content)` builds a short deterministic prefix: `Title | society | year | section | page` (`basic`), or additionally `sectionPath`, recommendation number and strength (`structured`). It is stored in `contextHeader`.
+- `chunker.embedding_text(chunk)` builds the derived text used for reranking: `contextHeader + semantic + tableContext + verbatim text (boilerplate lines removed)`. Stored `text` is never modified.
+- For vector embeddings, `chunker.embedding_input` includes `contextHeader` only when `EMBEDDING_INCLUDE_HEADER=true` (live: `false`), `semantic` only when `SEMANTIC_IN_VECTOR=true` (live: `false`), plus `tableContext` and the verbatim text minus boilerplate.
+
+**Evidence-eligibility classifier (`rag/evidence_eligibility.py`)**
+
+- Deterministic regex + line-statistics classifier (`classify_unit` / `annotate_units`) runs on every unit. **Tables are always evidence-eligible.**
+- Non-table units are tested in order `index`, `abbreviations`, `toc`, `acknowledgements` (disclosures, committees, author lists, affiliations), `references`, `cover` (mastheads, copyright/DOI/correspondence blocks, preamble/disclaimer, page-1 title block). A match sets `evidenceEligible=false` and `nonEvidenceType`.
+- Safety rules: running headers/footers are stripped before classification; recommendation prose (`we recommend`, `should be`, …) is protected from TOC/reference false positives; marker lines must dominate the unit so mixed clinical paragraphs stay eligible.
+- `NON_EVIDENCE_POLICY=exclude` (live): non-evidence units stay stored and visible in review but are **never embedded or retrieved** (`indexing.py` also wipes stale embeddings if the policy changes). `index_but_filter` embeds them and filters at retrieval; `include` treats them as normal.
+
+**Persistence and carry-forward (`chunking.chunk_document`)**
+
+- Parent units get `status="accepted"`, `embed=false`; all other units start `status="pending"`, `embed=true`, `embeddingText=chunker.embedding_text(chunk)`.
+- Existing chunks for the document are replaced with the new set; document status becomes `review`.
+- `_carry_fields` preserves review decisions, embeddings (when embedding model/profile hash is unchanged) and `done` semantic summaries by `contentHash` when chunk text is unchanged, so re-chunking/rebuilding keeps prior work.
+- The guideline glossary is rebuilt (`rebuild_document_glossary`).
+
+**Optional semantic enrichment (`services/chunk_semantics.py`) — OFF by default**
+
+- When `CHUNK_SEMANTIC_ENABLED=true`, parse/chunk enqueues a separate non-blocking ARQ `semantic` job. It batches evidence-eligible non-parent chunks (`SEMANTIC_BATCH_SIZE=12`) via the workspace provider, expects strict JSON keyed by `chunkId` (`semantic` ≤30 words + optional `population`), backs off on 429 (honouring `retry-after`), and records `semanticStatus` `pending|done|failed`. It never rewrites `text`; summaries are embedded only if `SEMANTIC_IN_VECTOR=true`.
+- Running jobs can be canceled via `POST /api/v1/workspaces/{ws}/jobs/{job_id}/cancel` (or the Cancel button on the Documents page). Cancellation stops between batches and during backoff sleeps, keeps already-`done` summaries, clears leftover `pending` flags, and never marks remaining chunks `failed`. Worker updates are guarded by `only_if_active` so a late write cannot overwrite `canceled`.
+
+**What the document-card counts mean (`repositories/content.py: chunk_stats`)**
+
+| Card label | MongoDB filter |
+|---|---|
+| `N chunks` | `unitType != "parent"` and `status != "deleted"` (all reviewer-facing units) |
+| `X indexed` | `unitType != "parent"` and `status == "accepted"` and `indexStatus == "indexed"` |
+| `Y excluded/non-evidence` | `unitType != "parent"` and `status != "deleted"` and `evidenceEligible == false` |
+| `Z parent units` | `unitType == "parent"` and `status != "deleted"` |
+| `to index` | `unitType != "parent"`, `status == "accepted"`, `evidenceEligible == true`, `embed != false`, `indexStatus != "indexed"` |
+| `awaiting review` | `unitType != "parent"` and `status == "pending"` |
+
+All counts come from a MongoDB aggregation over deterministic fields, never from the LLM.
+
+### 4. Indexing (`services/indexing.py`)
+
+- `index_document` loads `accepted` chunks, drops `parent` units, and applies `NON_EVIDENCE_POLICY` (`exclude` skips `evidenceEligible=false` and clears any stale embedding on them).
+- Embedding hash = SHA-256 of embedder identity (profile/model/revision/dim) + `chunker.embedding_input(...)` (header only if `EMBEDDING_INCLUDE_HEADER`, semantic only if `SEMANTIC_IN_VECTOR`, `tableContext`, verbatim text minus boilerplate). Chunks already `indexed` with the same hash are skipped.
+- Batches call the local inference server `POST /embed` with `mode="document"` and `embedder_id=EMBEDDING_PROFILE` (live: `qwen3_embedding_0_6b`, **1024-d**). Each chunk stores `embedding`, `embeddingModel`, `embeddingDim`, `embeddingProfile`, `indexStatus="indexed"`, `embeddingHash`, `indexedAt`.
+- Failures mark chunks `error` (retryable provider outages) or `failed` and record `indexError` on the document; **Retry indexing** re-embeds only chunks not yet indexed.
 
 ---
 
@@ -310,15 +556,16 @@ A full live test guide is in [`docs/LIVE_TEST.md`](docs/LIVE_TEST.md). The repea
 .\services\api\.venv\Scripts\python.exe scripts\live_test.py --full-case
 ```
 
-For GPU-less plumbing tests, `scripts/dev_fake_inference.py` implements the Colab contract deterministically. It is not a clinical model.
+For GPU-less plumbing tests, `scripts/dev_fake_inference.py` implements the inference server contract deterministically. It is not a clinical model.
 
 ## Tests and checks
 
-Backend:
+Backend (Python 3.12 venv or a disposable container; run with `VERIFIER_ENABLED=true ASSISTANT_ENABLED=false` and, if the repo `.env` uses Qwen3, `EMBEDDING_PROFILE=pubmedbert_msmarco` so baseline profile tests see their default):
 
 ```powershell
 cd services/api
 .\.venv\Scripts\python -m pytest
+.\.venv\Scripts\python -m pytest tests\test_env_example.py tests\test_job_cancel.py tests\test_profile_rate_limit.py
 .\.venv\Scripts\python -m ruff check app tests
 .\.venv\Scripts\python -m mypy app
 ```
@@ -327,66 +574,86 @@ Frontend:
 
 ```powershell
 cd apps/web
-npm run lint
-npm run build
+npm test          # Vitest (citations, answer parsing, utils)
+npm run lint      # tsc --noEmit
+npm run build     # tsc --noEmit && vite build
 ```
 
 CI (`.github/workflows/ci.yml`) runs pytest, ruff, mypy, `tsc --noEmit`,
 `vitest run`, `vite build`, plus an integration job with Atlas Local, Redis,
 the API, the worker, fake inference and `scripts/live_test.py`.
 
-Current backend suite covers:
+Current status (last full local run): **549 passed, 12 xfailed**, plus 2 known
+excluded cases — the intentional E5 dev-ratio invariant
+(`test_split_assignment_is_deterministic_and_matches_committed_gold`: 153/187 =
+0.818 vs 0.65–0.75) and one tokenizer test that needs `transformers` (not
+installed in the API container image). Frontend: 11 Vitest tests pass and
+`tsc --noEmit` is clean.
+
+Backend suite covers:
 
 - deterministic facts, derived scores, flags, drug normalisation
 - rule evaluation from the database-shaped rule list
-- verifier: fabricated quotes, altered numbers, and selected scope/strength
-  cases; the P0-2/P0-3/P0-6 synthetic misses are pinned as strict xfails for
-  Phase 2
-- deterministic chunking: verbatim slices, page boundaries, no cross-page merges
+- verifier: fabricated quotes, altered numbers, scope/strength cases; the
+  P0-2/P0-3/P0-6 synthetic misses are pinned as strict xfails for Phase 2
+- deterministic chunking: `structure_v3` units, verbatim slices, parent/child
+  links, non-evidence classifier, tokenizer limits
+- semantic enrichment job (`test_chunking_semantic.py`), job cancellation and
+  zombie-job prevention (`test_job_cancel.py`), profiler 429 retry
+  (`test_profile_rate_limit.py`), env-example sync (`test_env_example.py`)
+- live model discovery (`test_config_external_models.py`, `test_groq_models.py`)
 - password hashing, JWT round-trip, tampered token rejection
 - tenant scoping: required `workspace_id`, filter coverage, worker payload
-  assertion, AST guard, and cross-tenant route tests for documents, chunks,
-  runs, conversations and proposals
+  assertion, AST guard, and cross-tenant route tests
 - fallback verification, composer sanitization, ellipsis policy, safety
   settings/floors, PHI egress redaction, audit coverage, protected retention
   summary, and semantic-gate degradation
 - OpenAPI contract paths
 
-Integration tests against Atlas Local and Playwright E2E are the next layer; Docker is required for those.
+Integration tests against Atlas Local and Playwright browser checks are done
+separately; Docker is required for those.
 
 ---
 
 ## Configuration reference
 
-| Variable | Purpose |
+[`.env.example`](.env.example) is the canonical reference: every used variable has a plain-English comment with the current live value (`Default:`) and the code fallback when unset (`Code fallback if unset:`). It is kept in exact sync with `Settings` by `services/api/tests/test_env_example.py`. Highlights:
+
+| Variable(s) | Purpose / live value |
 |---|---|
-| `MONGODB_URI`, `MONGODB_DB` | Atlas Local/Atlas connection |
-| `REDIS_URL` | ARQ queue |
+| `MONGODB_URI`, `MONGODB_DB` | Atlas Local/Atlas connection (Compose overrides containers to `mongo:27017`) |
+| `REDIS_URL` | ARQ queue (host port 6380 mapped; containers use `redis://redis:6379/0`) |
 | `JWT_SECRET` | Access token signing; use a strong random value |
-| `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | Token lifetimes |
-| `REQUIRE_EMAIL_VERIFICATION`, `AUTO_VERIFY_EMAIL` | Local vs production verification policy |
+| `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | Token lifetimes (`15`, `14`) |
+| `REQUIRE_EMAIL_VERIFICATION`, `AUTO_VERIFY_EMAIL` | Local vs production verification policy (live local: `false`, `true`) |
 | `SMTP_*` | Mailpit locally; Resend/Postmark/SES in production |
-| `UPLOAD_DIR`, `MAX_UPLOAD_MB` | PDF storage |
-| `LLM_PROVIDER` | `colab` (default) or `external` |
-| `COLAB_BASE_URL`, `COLAB_TOKEN` | Colab inference service |
-| `EXTERNAL_LLM_*` | OpenAI-compatible generation provider |
-| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Must match `chunks_vector` |
-| `AUTO_CREATE_VECTOR_INDEX`, `VECTOR_INDEX_WAIT_SECONDS` | Vector index bootstrap |
-| `HYBRID_SEARCH_ENABLED` | Adds Atlas Search + RRF; vector + rerank works without it |
-| `MIN_RERANK`, `TOP_K`, `MAX_CHUNKS`, `QUERIES_PER_PROBLEM`, `MAX_PROBLEMS` | RAG defaults (published config can override) |
-| `INCLUDE_DRAFT_DEFAULT` | Include draft guidelines by default |
-| `CHUNK_MAX_TOKENS` | Deterministic chunk size |
-| `CHUNK_SEMANTIC_ENABLED` | Optional async LLM one-sentence summary + population per evidence chunk (off by default, `false`) |
-| `INFERENCE_TOKEN`, `USE_VLLM`, `OLLAMA_BASE_URL` | Inference server |
-| `INFERENCE_MODE` | `hybrid` (default) or `on_prem` (external LLM disabled) |
-| `SEMANTIC_GATE_ENABLED` | NLI/LLM second gate (reject-only) |
-| `VERIFIER_LOCKED` | Must be true outside development; verifier thresholds are environment-only and cannot be overridden per request or workspace |
-| `MIN_QUOTE_MATCH` | Quote repair threshold; startup and verifier floor `0.88` |
-| `ALLOW_ELLIPSIS_QUOTES` | Off by default. When on, an ellipsis quote is accepted only if the recommendation is itself a contiguous source quote |
-| `ASSISTANT_ENABLED`, `ASSISTANT_WEB_SEARCH_ENABLED` | Assistant mode and its web-search tool; both off by default |
-| `PHI_REDACTION_ENABLED`, `PHI_NER_ENABLED` | Identifier redaction before inference |
-| `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | Retention windows |
-| `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | OpenTelemetry traces/metrics (needs the `otel` extra) |
+| `UPLOAD_DIR`, `MAX_UPLOAD_MB` | PDF storage (`./data/uploads`; Compose uses `/data/uploads` volume), `50` |
+| `LLM_PROVIDER` | Fallback provider when a workspace has no saved choice: `colab`, `external` (live), or `groq` |
+| `INFERENCE_MODE` | `hybrid` (external LLM allowed, live) or `on_prem` (external blocked) |
+| `COLAB_BASE_URL`, `COLAB_TOKEN`, `COLAB_TIMEOUT_SECONDS` | Local/Colab inference server URL/token/timeout (`http://127.0.0.1:8100`, `600`; containers reach it via `COLAB_DOCKER_BASE_URL=http://host.docker.internal:8100` and `LOCAL_INFERENCE_TOKEN`) |
+| `EXTERNAL_LLM_*` | External OpenAI-compatible provider: live `EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1`, timeout `420`, max tokens `4096`, `EXTERNAL_LLM_DISABLE_THINKING=false` (auto-retries without `chat_template_kwargs` on HTTP 400) |
+| `GROQ_BASE_URL`, `GROQ_API_KEY` | Optional direct Groq provider (live: `GROQ_API_KEY` empty; Groq is used through External) |
+| `EMBEDDING_PROFILE`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Live Finalist 2: `qwen3_embedding_0_6b`, `Qwen/Qwen3-Embedding-0.6B`, `1024` (must match `chunks_vector`) |
+| `EMBEDDING_INCLUDE_HEADER`, `EMBEDDING_HEADER_CONTENT` | `false` (header stored, not embedded), `basic` |
+| `RERANKER_PROFILE`, `MIN_RERANK` | `bge_reranker_large`, `0.30` |
+| `SEMANTIC_IN_VECTOR`, `SEMANTIC_IN_TEXT_INDEX` | Both `false` (vectors/text index stay verbatim) |
+| `RETRIEVAL_MODE`, `WEIGHTED_RRF_WEIGHT`, `WEIGHTED_RRF_K`, `RERANK_CANDIDATE_LIMIT` | Finalist 2: `finalist2`, `0.6`, `20`, `20` |
+| `GATE_STAGE1_TOP_N`, `GATE_HARD_REJECT`, `GATE_PASS` | 3-zone top-5 bge gate: `5`, `0.15`, `0.80` |
+| `HYBRID_SEARCH_ENABLED`, `VECTOR_INDEX_NAME`, `TEXT_INDEX_NAME` | `true`, `chunks_vector`, `chunks_search` |
+| `MIN_RERANK`, `TOP_K`, `MAX_CHUNKS`, `QUERIES_PER_PROBLEM`, `MAX_QUERIES_PER_PROBLEM`, `MAX_TOTAL_QUERIES`, `MAX_PROBLEMS` | RAG defaults (live + published configs: `0.30`, `12`, `12`, `8`, `4`, `24`, `8`); published workspace config can override |
+| `MMR_ENABLED`, `MMR_LAMBDA`, `SECTION_CAP`, `RERANK_MAX_CHARS` | Post-rerank diversity/truncation: `true`, `0.7`, `3`, `4000` |
+| `PARENT_EXPANSION`, `PARENT_EXPANSION_BUDGET_TOKENS` | Parent context injection: `false` (Finalist 2), budget `800` |
+| `CHUNKER_STRATEGY`, `CHUNK_TARGET_TOKENS`, `CHUNK_MAX_TOKENS` | Deterministic chunking: `structure_v3`, `220`, `500` |
+| `NON_EVIDENCE_POLICY` | `exclude` (non-evidence stored for review, never embedded/retrieved) |
+| `CHUNK_SEMANTIC_ENABLED`, `SEMANTIC_BATCH_SIZE` | Optional async LLM summary job: **off (`false`)**, batch `12` |
+| `CHUNK_STRUCTURE_ENABLED`, `CHUNK_CONTEXT_HEADERS`, `CHUNK_BOILERPLATE_*` | `false`, `true`, boilerplate `0.12` / `3` / `0.30` |
+| `VERIFIER_LOCKED`, `VERIFIER_ENABLED`, `MIN_QUOTE_MATCH` | `true`; **live local `.env` currently runs `VERIFIER_ENABLED=false` research mode** (set `true` for real use); floor `0.88` |
+| `SEMANTIC_GATE_ENABLED`, `ALLOW_ELLIPSIS_QUOTES` | `true`, `false` |
+| `PHI_REDACTION_ENABLED`, `PHI_NER_ENABLED` | Outbound identifier redaction: `true`, `false` |
+| `ASSISTANT_ENABLED`, `ASSISTANT_WEB_SEARCH_ENABLED` | Live `true` (stores conversations), web search `false` |
+| `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | `365`, `90`, `365`, `2555` |
+| `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | `false`, `clinical-rag`, empty (needs the `otel` extra) |
+| `INFERENCE_TOKEN`, `LOCAL_INFERENCE_TOKEN`, `COLAB_DOCKER_BASE_URL`, `USE_VLLM`, `MAX_LOADED_MODELS`, `GPU_MEMORY_UTILIZATION`, `MAX_MODEL_LEN` | Inference server / Compose wiring: token must match across API and server; live server runs `USE_VLLM=false`, `MAX_LOADED_MODELS=2`, `MAX_MODEL_LEN=8192` |
 
 ---
 
@@ -397,6 +664,14 @@ structural bypasses are fixed, while verifier-accuracy gaps remain pinned as
 strict xfails for Phase 2. See
 [`docs/safety-audit.md`](docs/safety-audit.md) (§1.1 is the post-Phase 1A
 status) and [Known gaps](#known-gaps).
+
+> **Live research-mode note:** the local development `.env` currently sets
+> `VERIFIER_ENABLED=false`, which bypasses the deterministic quote verifier,
+> semantic gate and composer audit (raw LLM drafts are returned). This is a
+> temporary RAG research switch, not the safety default: set
+> `VERIFIER_ENABLED=true` in `.env` and restart `api` and `worker` for any real
+> use. `VERIFIER_LOCKED=true`, `MIN_QUOTE_MATCH=0.88`,
+> `PHI_REDACTION_ENABLED=true` and `SEMANTIC_GATE_ENABLED=true` remain set.
 
 1. Every recommendation must cite a retrieved source. **ENFORCED** — targeted
    induction/empiric fallback candidates now go through the same verifier;
@@ -484,10 +759,10 @@ repros, query inventories, and the finding-by-finding status after Phase 1A.
 - Every workspace route checks membership and role; non-members receive 404 to avoid leaking existence. The data layer is scoped as well: tenant repository methods require `workspace_id`, filters include `workspaceId`, worker payloads must match the persisted workspace, and an AST guard rejects unscoped tenant-collection queries.
 - Uploads are PDF-validated, size-limited and stored under a generated storage key. Filenames are reduced to a basename.
 - Access tokens are short-lived and kept in memory; refresh tokens are HttpOnly, rotated and stored hashed.
-- Colab requires `X-Inference-Token`; it must never be exposed without it.
+- The inference server (`services/inference/server.py`) requires `X-Inference-Token` on every endpoint; it must never be exposed without it.
 - External LLM keys are server-side only.
 - Do not expose MongoDB or Redis publicly.
-- `INFERENCE_MODE=on_prem` keeps every request (prompts and PHI) on Colab/local
+- `INFERENCE_MODE=on_prem` keeps every request (prompts and PHI) on local/Colab
   inference and rejects external-provider selection server-side.
 - `PHI_REDACTION_ENABLED=true` (the default) redacts structured identifiers
   (EMAIL, URL, SSN, MRN, PHONE) in one outbound boundary
@@ -525,22 +800,34 @@ repros, query inventories, and the finding-by-finding status after Phase 1A.
 `mongot` is still starting. Wait, then rerun the bootstrap. Ensure the `/data/mongot` volume is mounted.
 
 **`Vector search failed`**
-Check that `chunks_vector` exists, `EMBEDDING_DIM` matches the model (768), and chunks have `indexStatus=indexed`.
+Check that `chunks_vector` exists, `EMBEDDING_DIM` matches the active `EMBEDDING_PROFILE` (live **1024** for `qwen3_embedding_0_6b`; 768 only for `pubmedbert_msmarco`/`medcpt`), and chunks have `indexStatus=indexed`.
 
 **`Indexing failed`**
 The document card shows the provider error. Outages (HTTP 429/5xx, timeout, connection error) are marked retryable; **Retry indexing** re-embeds only the chunks that are not indexed yet.
 
-**Colab 401**
-`COLAB_TOKEN` must match `INFERENCE_TOKEN` in the notebook.
+**Inference server 401 / `Invalid inference token`**
+The token must match on all three sides: host `server.py` uses `INFERENCE_TOKEN` (the launcher reads `LOCAL_INFERENCE_TOKEN` from `.env`), containers send `COLAB_TOKEN` which Compose sets from `LOCAL_INFERENCE_TOKEN`. A stale `COLAB_TOKEN` in `.env` is ignored inside Docker Compose.
 
-**External LLM option disabled**
-Set `EXTERNAL_LLM_API_KEY` on the server and restart the API. The browser never sees the key.
+**External LLM option disabled / model list empty**
+Set `EXTERNAL_LLM_API_KEY` in `.env` and restart `api`/`worker`, then click **Refresh models** in workspace Settings. Model lists come from the provider's live `/v1/models`; there is no static fallback. The browser never sees the key.
 
 **Groq option disabled**
-Set `GROQ_API_KEY` on the server and restart the API. The browser never sees the key.
+Set `GROQ_API_KEY` in `.env` and restart `api`/`worker` (only needed if you choose provider **Groq** directly; the live setup uses **External** pointed at Groq with `EXTERNAL_LLM_API_KEY`).
+
+**Groq HTTP 429 rate limit**
+Groq free tier allows 8K tokens/minute per organization. The document profiler retries transient 429s up to 3 times using the `try again in Xs` hint; for Ask, wait the hinted seconds and retry. Back-to-back large calls in the same minute can still hit 429.
+
+**`chat_template_kwargs` HTTP 400**
+Groq does not support `chat_template_kwargs`; keep `EXTERNAL_LLM_DISABLE_THINKING=false` for Groq. The External provider also retries once without `chat_template_kwargs` automatically on HTTP 400.
+
+**Semantic enrichment bar / how to stop it**
+Semantic enrichment is off (`CHUNK_SEMANTIC_ENABLED=false`). If enabled and a job is running, click **Cancel** on the progress bar (or `POST /api/v1/workspaces/{ws}/jobs/{job_id}/cancel`); semantic jobs are non-blocking and never disable Review chunks / Metadata / Delete. Leftover `pending` semantic flags are cleared on cancel.
+
+**Profile says `profile: fallback`**
+The profiler fell back to the deterministic plan. Check `planError` (e.g. provider 429/413/404 or wrong model like a 4K-context model in workspace Settings). Click **Re-profile** after fixing the provider/model; Groq `openai/gpt-oss-120b` (131K context) works for profiling.
 
 **Upload parses but Ask returns “not covered”**
-Index accepted chunks first. Review chunks, accept them, then click **Index accepted**.
+Index accepted chunks first. Review chunks, accept them (or bulk accept), then click **Index accepted**.
 
 **CORS / cookie issues**
 Use the Vite proxy or deploy the SPA and API under the same site. `COOKIE_SECURE=false` only for localhost.
@@ -559,7 +846,7 @@ The active v2 application is:
 ```text
 apps/web           React SPA
 services/api       FastAPI backend + ARQ worker
-services/inference Colab/local model server
+services/inference Local/Colab model server (embeddings + reranking; optional generation)
 infra              Docker Compose topology
 ```
 
@@ -571,11 +858,13 @@ preserves the original state.
 
 ## Current limitations
 
-- Case analyses can take several minutes; single questions are usually under a minute.
+- Case analyses can take up to several minutes on Groq free tier (8K tokens/minute); single questions are usually faster.
 - No email invitations; an owner adds an existing registered user by email.
 - SSE carries status, progress and the final message; it is not token-by-token streaming.
 - Atlas Local is development-only; production needs Atlas or self-managed `mongot`.
 - External generation providers receive case and guideline text. Use
   `INFERENCE_MODE=on_prem` when PHI cannot leave the environment.
+- No OCR stage in parsing: scanned/image-only PDFs without selectable text fail parsing ("No selectable text was found in the PDF"); empty pages are flagged in profile risks.
+- Semantic enrichment is off by default; when enabled it uses the workspace LLM provider and rate limits (e.g. Groq 8K TPM) can still mark batches failed non-blockingly.
 - This project is not a validated medical device and makes no HIPAA claim.
   **Do not use it with patient data or for clinical decisions.**
