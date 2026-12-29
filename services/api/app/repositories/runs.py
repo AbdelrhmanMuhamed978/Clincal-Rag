@@ -23,6 +23,7 @@ async def create_run(
     phi_redactions: dict[str, int] | None = None,
     case_snapshot: dict[str, Any] | None = None,
     max_queries: int | None = None,
+    approved_plan: list[dict[str, Any]] | None = None,
     reasoning_effort: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -36,6 +37,7 @@ async def create_run(
         "phiRedactions": phi_redactions or {},
         "caseSnapshot": case_snapshot,
         "maxQueries": max_queries,
+        "approvedPlan": approved_plan,
         "reasoningEffort": reasoning_effort,
         "configVersion": None,
         "provider": provider,

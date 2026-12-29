@@ -59,6 +59,59 @@ def test_single_question_flow_returns_verified_citation():
     assert result["summary_source"] == "fallback"
 
 
+def test_approved_plan_skips_llm_planning_and_uses_exact_queries():
+    prompts: list[str] = []
+
+    class Backend(FakeBackend):
+        async def generate(self, prompt: str, max_new_tokens: int = 400) -> str:
+            prompts.append(prompt)
+            return await super().generate(prompt, max_new_tokens)
+
+    async def run():
+        async def emit(message: str) -> None:
+            return None
+
+        return await pipeline.analyze(
+            "vasopressors in septic shock",
+            Backend(),
+            emit,
+            approved_plan=[
+                {
+                    "title": "Septic shock",
+                    "queries": ["approved query one", "approved query two"],
+                }
+            ],
+        )
+
+    result = asyncio.run(run())
+    assert result["plan_source"] == "doctor_approved"
+    assert len(result["plan"]) == 1
+    assert result["plan"][0]["title"] == "Septic shock"
+    assert result["plan"][0]["queries"] == ["approved query one", "approved query two"]
+    assert not any("Rewrite the clinician's message" in prompt for prompt in prompts)
+    assert result["problems"][0]["status"] == "ok"
+
+
+def test_approved_plan_empty_raises():
+    async def run():
+        async def emit(message: str) -> None:
+            return None
+
+        return await pipeline.analyze(
+            "vasopressors in septic shock",
+            FakeBackend(),
+            emit,
+            approved_plan=[{"title": "Empty", "queries": ["   "]}],
+        )
+
+    try:
+        asyncio.run(run())
+    except ValueError as exc:
+        assert "approved search plan" in str(exc).lower()
+    else:
+        raise AssertionError("empty approved plan must raise")
+
+
 def test_lookup_question_skips_composer_and_shows_verified_quote():
     prompts = []
 

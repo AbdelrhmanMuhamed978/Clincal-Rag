@@ -524,6 +524,13 @@ class RetrievalEvalIn(APIModel):
 # ---------------------------------------------------------------------------
 # Analyze / runs / jobs
 # ---------------------------------------------------------------------------
+class ApprovedProblem(APIModel):
+    """A problem + sub-queries validated/edited by the doctor before retrieval."""
+
+    title: str = Field(min_length=1, max_length=200)
+    queries: list[str] = Field(min_length=1, max_length=20)
+
+
 class AnalyzeIn(APIModel):
     message: str = Field(min_length=1)
     includeDraft: bool | None = None
@@ -531,8 +538,18 @@ class AnalyzeIn(APIModel):
     model: str | None = None
     caseSnapshot: CaseSnapshot | None = None
     maxQueries: int | None = Field(default=None, ge=1, le=20)
+    approvedPlan: list[ApprovedProblem] | None = None
     reasoningEffort: str | None = None
     idempotencyKey: str | None = Field(default=None, max_length=120)
+
+
+class AnalyzePlanIn(APIModel):
+    message: str = Field(min_length=1)
+    provider: ProviderName | None = None
+    model: str | None = None
+    caseSnapshot: CaseSnapshot | None = None
+    maxQueries: int | None = Field(default=None, ge=1, le=20)
+    maxProblems: int | None = Field(default=None, ge=1, le=20)
 
 
 class CaseExtractIn(APIModel):

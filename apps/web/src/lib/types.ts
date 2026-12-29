@@ -332,7 +332,6 @@ export interface PatientSnapshot {
   label: string;
   age: { value?: number | null; unit?: string; band?: string | null };
   sexAtBirth?: string | null;
-  genderIdentity?: string | null;
   pregnant?: boolean | null;
   postpartum?: boolean | null;
   weightKg?: number | null;

@@ -7,7 +7,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from app.models.schemas import AnalyzeIn
+from app.models.schemas import AnalyzeIn, ApprovedProblem
 from app.rag import pipeline
 
 
@@ -113,3 +113,19 @@ def test_analyze_request_max_queries_bounds() -> None:
         AnalyzeIn(message="q", maxQueries=0)
     with pytest.raises(ValidationError):
         AnalyzeIn(message="q", maxQueries=21)
+
+def test_approved_plan_schema_and_gender_identity_removed() -> None:
+    body = AnalyzeIn(
+        message="q",
+        approvedPlan=[{"title": "Septic shock", "queries": ["query one"]}],
+    )
+    assert body.approvedPlan and body.approvedPlan[0].title == "Septic shock"
+    assert body.approvedPlan[0].queries == ["query one"]
+    with pytest.raises(ValidationError):
+        ApprovedProblem(title="P", queries=[])
+    from app.rag.case_snapshot import PatientSnapshot
+
+    assert "genderIdentity" not in PatientSnapshot.model_fields
+    patient = PatientSnapshot.model_validate({"label": "P", "genderIdentity": "woman"})
+    assert "genderIdentity" not in patient.model_dump()
+

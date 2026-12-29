@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileText,
   LocateFixed,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   Stethoscope,
@@ -78,6 +79,25 @@ const LAB_FIELDS: Array<[string, string]> = [
   ["lactate", "Lactate (mmol/L)"],
 ];
 
+interface PlanProblem {
+  title: string;
+  queries: string[];
+}
+
+interface PlanPreviewResponse {
+  problems: Array<{ title: string; queries: string[]; facets?: unknown[] }>;
+  planSource?: string;
+  smalltalk?: boolean;
+  caseMode?: boolean;
+  provider?: string;
+  model?: string | null;
+  limits?: {
+    maxQueriesPerProblem?: number;
+    maxProblems?: number;
+    maxTotalQueries?: number;
+  };
+}
+
 export function AskPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
@@ -92,6 +112,13 @@ export function AskPage() {
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
   const [snapshotMessage, setSnapshotMessage] = useState("");
+  const [planDraft, setPlanDraft] = useState<PlanProblem[] | null>(null);
+  const [planInfo, setPlanInfo] = useState<{
+    planSource?: string;
+    provider?: string;
+    model?: string | null;
+    maxQueries: number;
+  } | null>(null);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
   const [highlightedCitation, setHighlightedCitation] = useState<string | null>(null);
 
@@ -195,7 +222,11 @@ export function AskPage() {
   });
 
   const start = useMutation({
-    mutationFn: (payload: { message: string; caseSnapshot?: CaseSnapshot | null }) =>
+    mutationFn: (payload: {
+      message: string;
+      caseSnapshot?: CaseSnapshot | null;
+      approvedPlan?: PlanProblem[];
+    }) =>
       post<{ runId: string; jobId?: string | null }>(`/workspaces/${workspaceId}/analyze`, {
         message: payload.message,
         provider: selectedProvider,
@@ -203,6 +234,10 @@ export function AskPage() {
         includeDraft,
         caseSnapshot: payload.caseSnapshot ?? undefined,
         maxQueries: maxQueries.trim() ? Number(maxQueries) : undefined,
+        approvedPlan:
+          payload.approvedPlan && payload.approvedPlan.length
+            ? payload.approvedPlan
+            : undefined,
         reasoningEffort: reasoningEffort || undefined,
         idempotencyKey: requestKey(),
       }),
@@ -210,9 +245,49 @@ export function AskPage() {
       setRunId(data.runId);
       setError("");
       setSnapshot(null);
+      setPlanDraft(null);
+      setPlanInfo(null);
       queryClient.invalidateQueries({ queryKey: ["runs", workspaceId] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Analysis failed to start"),
+  });
+
+  const plan = useMutation({
+    mutationFn: (payload: { message: string; caseSnapshot?: CaseSnapshot | null }) =>
+      post<PlanPreviewResponse>(`/workspaces/${workspaceId}/analyze/plan`, {
+        message: payload.message,
+        provider: selectedProvider,
+        model: selectedProvider !== "colab" ? selectedModel : undefined,
+        caseSnapshot: payload.caseSnapshot ?? undefined,
+        maxQueries: maxQueries.trim() ? Number(maxQueries) : undefined,
+      }),
+    onSuccess: (data, variables) => {
+      setError("");
+      if (data.smalltalk || !data.problems || data.problems.length === 0) {
+        // Smalltalk has no search plan; let the pipeline return its fixed reply.
+        start.mutate({
+          message: variables.message,
+          caseSnapshot: variables.caseSnapshot,
+        });
+        return;
+      }
+      setPlanDraft(
+        data.problems.map((problem) => ({
+          title: problem.title,
+          queries: [...problem.queries],
+        })),
+      );
+      setPlanInfo({
+        planSource: data.planSource,
+        provider: data.provider,
+        model: data.model,
+        maxQueries:
+          data.limits?.maxQueriesPerProblem ||
+          (maxQueries.trim() ? Number(maxQueries) : 4),
+      });
+    },
+    onError: (err) =>
+      setError(err instanceof Error ? err.message : "Could not generate the search plan"),
   });
 
   const cancelRun = useMutation({
@@ -232,15 +307,36 @@ export function AskPage() {
       extract.mutate();
       return;
     }
-    start.mutate({ message, caseSnapshot: snapshot });
+    plan.mutate({ message, caseSnapshot: snapshot });
   };
 
   const confirmSnapshot = () => {
-    start.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot });
+    plan.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot });
+  };
+
+  const approvePlan = () => {
+    if (!planDraft) return;
+    const approved = planDraft
+      .map((problem) => ({
+        title: problem.title.trim() || "Problem",
+        queries: problem.queries.map((query) => query.trim()).filter(Boolean),
+      }))
+      .filter((problem) => problem.queries.length > 0);
+    if (approved.length === 0) {
+      setError("Add at least one query before running the analysis.");
+      return;
+    }
+    start.mutate({
+      message: snapshotMessage || message,
+      caseSnapshot: snapshot,
+      approvedPlan: approved,
+    });
   };
 
   const handleMessageChange = (value: string) => {
     setMessage(value);
+    setPlanDraft(null);
+    setPlanInfo(null);
     if (snapshot && value !== snapshotMessage) {
       setSnapshot(null);
     }
@@ -400,22 +496,22 @@ export function AskPage() {
                     {extract.isPending ? <Spinner /> : <Stethoscope className="h-4 w-4" />}
                     Re-extract
                   </Button>
-                  <Button onClick={confirmSnapshot} disabled={start.isPending || colabDown || !modelReady}>
-                    {start.isPending ? <Spinner /> : <Brain className="h-4 w-4" />}
-                    Confirm &amp; analyze
+                  <Button onClick={confirmSnapshot} disabled={start.isPending || plan.isPending || colabDown || !modelReady}>
+                    {start.isPending || plan.isPending ? <Spinner /> : <Brain className="h-4 w-4" />}
+                    Confirm &amp; generate plan
                   </Button>
                 </>
               ) : (
                 <Button
                   onClick={handleAnalyze}
-                  disabled={!message.trim() || start.isPending || extract.isPending || colabDown || !modelReady}
+                  disabled={!message.trim() || start.isPending || plan.isPending || extract.isPending || colabDown || !modelReady}
                 >
-                  {start.isPending || extract.isPending ? (
+                  {start.isPending || plan.isPending || extract.isPending ? (
                     <Spinner />
                   ) : (
                     <Brain className="h-4 w-4" />
                   )}
-                  {isCase ? "Review case" : "Analyze"}
+                  {isCase ? "Review case" : "Generate plan"}
                 </Button>
               )}
             </div>
@@ -477,10 +573,34 @@ export function AskPage() {
       {snapshot && (
         <CaseSnapshotEditor
           snapshot={snapshot}
-          onChange={setSnapshot}
+          onChange={(next) => {
+            setSnapshot(next);
+            setPlanDraft(null);
+            setPlanInfo(null);
+          }}
           onConfirm={confirmSnapshot}
           onReextract={() => extract.mutate()}
-          busy={extract.isPending || start.isPending}
+          busy={extract.isPending || start.isPending || plan.isPending}
+        />
+      )}
+
+      {planDraft && planInfo && (
+        <PlanValidationCard
+          problems={planDraft}
+          onChange={setPlanDraft}
+          onApprove={approvePlan}
+          onRegenerate={() =>
+            plan.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot })
+          }
+          onCancel={() => {
+            setPlanDraft(null);
+            setPlanInfo(null);
+          }}
+          busy={plan.isPending || start.isPending}
+          maxQueries={planInfo.maxQueries}
+          planSource={planInfo.planSource}
+          provider={planInfo.provider}
+          model={planInfo.model}
         />
       )}
 
@@ -1617,6 +1737,158 @@ function PatientSummary({ patient }: { patient: PatientSnapshot }) {
   );
 }
 
+function PlanValidationCard({
+  problems,
+  onChange,
+  onApprove,
+  onRegenerate,
+  onCancel,
+  busy,
+  maxQueries,
+  planSource,
+  provider,
+  model,
+}: {
+  problems: PlanProblem[];
+  onChange: (problems: PlanProblem[]) => void;
+  onApprove: () => void;
+  onRegenerate: () => void;
+  onCancel: () => void;
+  busy: boolean;
+  maxQueries: number;
+  planSource?: string;
+  provider?: string;
+  model?: string | null;
+}) {
+  const update = (index: number, updater: (problem: PlanProblem) => void) => {
+    const next = problems.map((problem) => ({
+      title: problem.title,
+      queries: [...problem.queries],
+    }));
+    updater(next[index]);
+    onChange(next);
+  };
+  const invalid = problems.some(
+    (problem) => problem.queries.map((query) => query.trim()).filter(Boolean).length === 0,
+  );
+  const overLimit = problems.some((problem) => problem.queries.length > maxQueries);
+  return (
+    <Card className="mb-6 border-sky-200">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Brain className="h-4 w-4 text-sky-600" /> Validate search plan
+        </CardTitle>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {planSource && <Badge tone="info">plan: {planSource}</Badge>}
+          {provider && (
+            <Badge tone="neutral">
+              {provider}
+              {model ? ` · ${model}` : ""}
+            </Badge>
+          )}
+          <Badge tone="neutral">max {maxQueries} queries/problem</Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-xs text-slate-500">
+          The LLM proposed these problems and sub-queries. Edit, remove or add queries, then
+          approve to start retrieval and drafting. Retrieval uses exactly the queries below.
+        </p>
+        {problems.map((problem, pIndex) => (
+          <div
+            key={pIndex}
+            className="rounded-lg border border-slate-200 bg-white p-3"
+          >
+            <div className="mb-2 flex items-center gap-2">
+              <Input
+                value={problem.title}
+                onChange={(event) =>
+                  update(pIndex, (item) => {
+                    item.title = event.target.value;
+                  })
+                }
+                disabled={busy}
+                aria-label={`Problem ${pIndex + 1} title`}
+              />
+              {problems.length > 1 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onChange(problems.filter((_, index) => index !== pIndex))}
+                  disabled={busy}
+                  title="Remove problem"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {problem.queries.map((query, qIndex) => (
+                <div key={qIndex} className="flex items-center gap-2">
+                  <Input
+                    value={query}
+                    onChange={(event) =>
+                      update(pIndex, (item) => {
+                        item.queries[qIndex] = event.target.value;
+                      })
+                    }
+                    disabled={busy}
+                    placeholder="Search query…"
+                    aria-label={`Problem ${pIndex + 1} query ${qIndex + 1}`}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      update(pIndex, (item) => {
+                        item.queries.splice(qIndex, 1);
+                      })
+                    }
+                    disabled={busy || problem.queries.length <= 1}
+                    title="Remove query"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  update(pIndex, (item) => {
+                    item.queries.push("");
+                  })
+                }
+                disabled={busy || problem.queries.length >= maxQueries}
+              >
+                + Add query
+              </Button>
+            </div>
+          </div>
+        ))}
+        {(invalid || overLimit) && (
+          <p className="text-xs text-rose-600">
+            {invalid
+              ? "Every problem needs at least one non-empty query."
+              : `Each problem can have at most ${maxQueries} queries.`}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="outline" onClick={onRegenerate} disabled={busy}>
+            {busy ? <Spinner /> : <RefreshCw className="h-4 w-4" />} Regenerate plan
+          </Button>
+          <Button onClick={onApprove} disabled={busy || invalid || overLimit}>
+            {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Approve &amp; run analysis
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function CaseSnapshotEditor({
   snapshot,
   onChange,
@@ -1726,18 +1998,6 @@ function CaseSnapshotEditor({
                   <option value="female">female</option>
                   <option value="male">male</option>
                 </select>
-              </Field>
-              <Field label="Gender identity">
-                <Input
-                  value={patient.genderIdentity || ""}
-                  onChange={(event) =>
-                    updatePatient(index, (item) => {
-                      item.genderIdentity = event.target.value || null;
-                    })
-                  }
-                  placeholder="woman, man, non-binary…"
-                  disabled={busy}
-                />
               </Field>
               <Field label="Pregnant">
                 <select
@@ -2029,7 +2289,6 @@ function CaseSnapshotEditor({
                 label: `Patient ${next.patients.length + 1}`,
                 age: { value: null, unit: "years", band: null },
                 sexAtBirth: null,
-                genderIdentity: null,
                 pregnant: null,
                 postpartum: null,
                 weightKg: null,
@@ -2055,7 +2314,7 @@ function CaseSnapshotEditor({
               {busy ? <Spinner /> : <Stethoscope className="h-4 w-4" />} Re-extract
             </Button>
             <Button onClick={onConfirm} disabled={busy}>
-              {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Confirm &amp; analyze
+              {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Confirm &amp; generate plan
             </Button>
           </div>
         </div>

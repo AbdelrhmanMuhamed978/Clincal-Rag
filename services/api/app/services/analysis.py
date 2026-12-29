@@ -13,6 +13,8 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import sha256_hex
+from app.rag import case_snapshot as CS
+from app.rag import facts as F
 from app.rag import model_registry as models
 from app.rag import phi, pipeline, query_expansion
 from app.rag.case_snapshot import CaseSnapshot
@@ -20,7 +22,7 @@ from app.repositories import content
 from app.repositories import runs as runs_repo
 from app.repositories import workspaces as workspaces_repo
 from app.services import guidelines as guidelines_service
-from app.services.inference import InferenceError, InferenceService
+from app.services.inference import InferenceError, InferenceService, get_inference_service
 from app.services.workspaces import default_config
 
 log = get_logger(__name__)
@@ -1278,6 +1280,126 @@ async def resolve_inference_choice(
     return selected_provider, selected_model
 
 
+async def preview_plan(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    message: str,
+    provider: str | None = None,
+    model: str | None = None,
+    case_snapshot: CaseSnapshot | None = None,
+    max_queries: int | None = None,
+    max_problems: int | None = None,
+) -> dict[str, Any]:
+    """Generate the LLM search plan (problems + sub-queries) for doctor review.
+
+    No retrieval or answer generation happens here. The doctor validates/edits
+    the queries and sends the approved plan back with POST /analyze, which then
+    skips planning and retrieves exactly the approved sub-queries.
+    """
+    settings = get_settings()
+    selected_provider, selected_model = await resolve_inference_choice(
+        db, workspace_id=workspace_id, provider=provider, model=model
+    )
+    llm_text = message
+    if settings.phi_redaction_enabled:
+        llm_text, _ = phi.redact(message)
+    config_doc = await content.get_published_config(db, workspace_id)
+    config = (config_doc or {}).get("config") or default_config()
+    prompts = config.get("prompts") or {}
+    retrieval = config.get("retrieval") or {}
+    max_queries_per_problem = int(
+        retrieval.get("maxQueriesPerProblem")
+        or retrieval.get("queriesPerProblem")
+        or settings.max_queries_per_problem
+    )
+    max_queries_per_problem = max(1, min(max_queries_per_problem, 20))
+    if max_queries is not None:
+        max_queries_per_problem = max(1, min(int(max_queries), 20))
+    max_problem_count = int(retrieval.get("maxProblems") or settings.max_problems)
+    if max_problems is not None:
+        max_problem_count = max(1, min(int(max_problems), 20))
+    max_total_queries = max(
+        1, min(int(retrieval.get("maxTotalQueries") or settings.max_total_queries), 60)
+    )
+    if max_queries is not None:
+        max_total_queries = max(
+            max_total_queries,
+            min(max_queries_per_problem * max_problem_count, 120),
+        )
+    limits = {
+        "maxQueriesPerProblem": max_queries_per_problem,
+        "maxProblems": max_problem_count,
+        "maxTotalQueries": max_total_queries,
+    }
+    if pipeline.is_smalltalk(llm_text):
+        return {
+            "problems": [],
+            "planSource": "chat",
+            "smalltalk": True,
+            "caseMode": False,
+            "caseSnapshot": None,
+            "provider": selected_provider,
+            "model": selected_model,
+            "limits": limits,
+        }
+    inference = get_inference_service()
+    backend = LlmOnlyBackend(inference, selected_provider, selected_model)
+    rules_docs = await content.list_rules(db, workspace_id)
+    rules = _rules_for_pipeline(rules_docs)
+    case_mode = len(llm_text.split()) >= 25
+    snapshot = case_snapshot
+    flags: list[dict[str, Any]] = []
+    if case_mode:
+        fx = F.analyze_facts(llm_text, rules)
+        flags = fx["flags"]
+        if snapshot is None:
+            snapshot = await CS.extract_case_snapshot(llm_text, backend)
+    if case_mode:
+        plan, plan_source, plan_debug = await pipeline.make_plan(
+            llm_text,
+            flags,
+            snapshot,
+            backend,
+            max_problem_count,
+            prompts,
+            max_queries_per_problem,
+        )
+    else:
+        plan, plan_debug = await pipeline.question_plan(
+            llm_text, backend, prompts, max_queries_per_problem
+        )
+        plan_source = "single_question"
+    plan = pipeline.cap_total_queries(plan, max_total_queries)
+    llm_planned = (
+        "llm" in (plan_source or "")
+        if case_mode
+        else bool((plan_debug or {}).get("llm_queries"))
+    )
+    if not llm_planned:
+        plan = pipeline.add_empiric_facet(plan, max_queries_per_problem)
+    glossary = await guidelines_service.workspace_entries(db, workspace_id)
+    plan = pipeline.GD.expand_plan(plan, glossary)
+    problems = [
+        {
+            "title": str(problem.get("title") or f"Problem {index + 1}"),
+            "queries": list(problem.get("queries") or []),
+            "facets": list(problem.get("facets") or []),
+        }
+        for index, problem in enumerate(plan)
+    ]
+    return {
+        "problems": problems,
+        "planSource": plan_source,
+        "planDebug": plan_debug,
+        "caseMode": case_mode,
+        "caseSnapshot": snapshot.model_dump(mode="json") if snapshot else None,
+        "provider": selected_provider,
+        "model": selected_model,
+        "limits": limits,
+    }
+
+
 async def prepare_run(
     db: AsyncDatabase,
     *,
@@ -1290,6 +1412,7 @@ async def prepare_run(
     test_case_id: str | None = None,
     case_snapshot: CaseSnapshot | None = None,
     max_queries: int | None = None,
+    approved_plan: list[dict[str, Any]] | None = None,
     reasoning_effort: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -1319,6 +1442,7 @@ async def prepare_run(
         phi_redactions=redactions,
         case_snapshot=case_snapshot.model_dump() if case_snapshot else None,
         max_queries=max_queries,
+        approved_plan=approved_plan,
         reasoning_effort=reasoning_effort,
         idempotency_key=idempotency_key,
     )
@@ -1460,6 +1584,7 @@ async def run_analysis(
             case_snapshot=case_snapshot,
             compose=True,
             glossary=await guidelines_service.workspace_entries(db, workspace_id),
+            approved_plan=run.get("approvedPlan"),
         )
     except Exception as exc:
         elapsed = round(time.monotonic() - started, 2)

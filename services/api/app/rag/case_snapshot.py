@@ -21,7 +21,7 @@ Rules:
 - Extract only values explicitly present in the text. Use null for unknown values. Never infer a missing lab, vital sign, medicine, diagnosis or social detail.
 - If the case describes several patients, return one object per patient in the order they appear.
 - Keep the exact age; also give an age band: infant (<1), child (1-11), adolescent (12-17), adult (18-64), older_adult (65+).
-- Capture sex at birth and gender identity separately when stated. Capture pregnancy or postpartum status when stated.
+- Capture sex at birth when stated. Capture pregnancy or postpartum status when stated.
 - Vitals: use canonical units (temperature in Celsius, SpO2 percent, GCS total).
 - Labs: use canonical units where stated; put non-standard labs in "other" as "name: value unit".
 - Capture phosphate, calcium, albumin, bicarbonate, chloride, BUN, liver enzymes, bilirubin and INR when present.
@@ -35,7 +35,7 @@ Rules:
 - Do not copy the whole case into the JSON.
 
 Return ONLY JSON:
-{{"patients":[{{"label":"Patient 1","age":{{"value":58,"unit":"years","band":"adult"}},"sexAtBirth":"female","genderIdentity":null,"pregnant":null,"postpartum":null,"weightKg":null,"vitals":{{"bloodPressure":"118/72","systolic":118,"diastolic":72,"meanArterialPressure":87,"heartRate":96,"respiratoryRate":22,"temperatureC":38.4,"spo2":93,"gcs":15}},"labs":{{"cd4":null,"viralLoad":null,"hemoglobin":null,"wbc":14.2,"platelets":null,"creatinine":null,"eGFR":null,"potassium":null,"magnesium":null,"sodium":null,"glucose":null,"lactate":null,"other":{{}}}},"medications":[{{"name":"ceftriaxone","dose":"2 g","route":"intravenous","frequency":"once daily","indication":"empiric pneumonia","confidence":"exact"}}],"conditions":["community-acquired pneumonia"],"redFlags":[],"missing":["blood cultures"],"confidence":0.9}}],"summary":"one line","missing":[],"warnings":[]}}
+{{"patients":[{{"label":"Patient 1","age":{{"value":58,"unit":"years","band":"adult"}},"sexAtBirth":"female","pregnant":null,"postpartum":null,"weightKg":null,"vitals":{{"bloodPressure":"118/72","systolic":118,"diastolic":72,"meanArterialPressure":87,"heartRate":96,"respiratoryRate":22,"temperatureC":38.4,"spo2":93,"gcs":15}},"labs":{{"cd4":null,"viralLoad":null,"hemoglobin":null,"wbc":14.2,"platelets":null,"creatinine":null,"eGFR":null,"potassium":null,"magnesium":null,"sodium":null,"glucose":null,"lactate":null,"other":{{}}}},"medications":[{{"name":"ceftriaxone","dose":"2 g","route":"intravenous","frequency":"once daily","indication":"empiric pneumonia","confidence":"exact"}}],"conditions":["community-acquired pneumonia"],"redFlags":[],"missing":["blood cultures"],"confidence":0.9}}],"summary":"one line","missing":[],"warnings":[]}}
 
 Case:
 {case}
@@ -116,7 +116,6 @@ class PatientSnapshot(BaseModel):
     label: str = "Patient"
     age: AgeInfo = Field(default_factory=AgeInfo)
     sexAtBirth: str | None = None
-    genderIdentity: str | None = None
     pregnant: bool | None = None
     postpartum: bool | None = None
     weightKg: float | None = None
@@ -611,18 +610,6 @@ async def extract_case_snapshot(text: str, backend: Any) -> CaseSnapshot:
                 patient.availableResources = _available_resources(text)
             if patient.careContext is None:
                 patient.careContext = _care_context(text)
-            if patient.genderIdentity is None:
-                gender = re.search(
-                    r"\b(woman|female|girl|man|male|boy|non-binary|nonbinary)\b",
-                    text,
-                    re.I,
-                )
-                if gender:
-                    patient.genderIdentity = gender[1].lower()
-                    if patient.sexAtBirth is None:
-                        snapshot.warnings.append(
-                            "Sex at birth is not explicitly stated; gender identity was recorded separately."
-                        )
         snapshot.source = "llm"
         snapshot.meta = getattr(backend, "last_generation_meta", {}) or {}
         if len(snapshot.patients) == 1 and re.search(

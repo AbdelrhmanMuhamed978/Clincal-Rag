@@ -139,7 +139,7 @@ Open http://localhost:5173 → **Create account** (local dev auto-verifies email
 
 1. Workspace → **Settings** → provider **External** → **Refresh models** → pick a model (e.g. `openai/gpt-oss-120b`) → Save.
 2. **Documents** → upload a PDF → **Parse document** (extracts pages + LLM profile, no auto-chunk) → **Choose chunking method** → pick `structure_v3` / `whole_page` / `related_pages` / `tokenizer` → **Chunk document** → **Review chunks** → accept → **Index accepted chunks**.
-3. **Consultant** → ask a question or paste a case. Set **Max queries** (1–20, default 4) to cap how many search queries the LLM may write per problem; the LLM itself decides how many it needs (1..max).
+3. **Consultant** → ask a question or paste a case. Set **Max queries** (1–20, default 4) to cap how many search queries the LLM may write per problem; the LLM itself decides how many it needs (1..max). For a case, confirm the structured case snapshot first. Then **Generate plan** → **Validate search plan**: edit, remove or add the LLM's sub-queries per problem and click **Approve & run analysis**. Retrieval uses exactly the approved queries (`plan_source=doctor_approved`; no second planning LLM call).
 
 ### Stop
 

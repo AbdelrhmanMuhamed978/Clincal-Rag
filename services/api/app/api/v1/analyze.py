@@ -15,7 +15,14 @@ from app.core.errors import NotFound
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.db.mongo import get_db
-from app.models.schemas import AnalyzeIn, AnalyzeStartOut, CaseExtractIn, Page, RunOut
+from app.models.schemas import (
+    AnalyzeIn,
+    AnalyzePlanIn,
+    AnalyzeStartOut,
+    CaseExtractIn,
+    Page,
+    RunOut,
+)
 from app.rag import phi
 from app.rag.case_snapshot import CaseSnapshot, extract_case_snapshot
 from app.repositories import runs as runs_repo
@@ -102,6 +109,11 @@ async def start_analysis(
             include_draft=body.includeDraft,
             case_snapshot=body.caseSnapshot,
             max_queries=body.maxQueries,
+            approved_plan=(
+                [problem.model_dump() for problem in body.approvedPlan]
+                if body.approvedPlan
+                else None
+            ),
             reasoning_effort=body.reasoningEffort,
             idempotency_key=idempotency_key,
         )
@@ -129,6 +141,11 @@ async def start_analysis(
             include_draft=body.includeDraft,
             case_snapshot=body.caseSnapshot,
             max_queries=body.maxQueries,
+            approved_plan=(
+                [problem.model_dump() for problem in body.approvedPlan]
+                if body.approvedPlan
+                else None
+            ),
             reasoning_effort=body.reasoningEffort,
             idempotency_key=None,
         )
@@ -183,6 +200,32 @@ async def extract_case(
     inference = get_inference_service()
     backend = analysis_service.LlmOnlyBackend(inference, provider, model)
     return await extract_case_snapshot(text, backend)
+
+
+@router.post("/analyze/plan")
+@limiter.limit("20/minute")
+async def analyze_plan_preview(
+    request: Request,
+    workspace_id: str,
+    body: AnalyzePlanIn,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict:
+    """Generate problems + sub-queries for doctor validation (no retrieval)."""
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    return await analysis_service.preview_plan(
+        db,
+        workspace_id=workspace_id,
+        message=body.message,
+        provider=body.provider,
+        model=body.model,
+        case_snapshot=body.caseSnapshot,
+        max_queries=body.maxQueries,
+        max_problems=body.maxProblems,
+    )
 
 
 @router.post("/analyze/{run_id}/cancel", response_model=RunOut)

@@ -3502,6 +3502,7 @@ async def analyze(
     case_snapshot: CaseSnapshot | None = None,
     compose: bool = True,
     glossary: list[dict] | None = None,
+    approved_plan: list[dict] | None = None,
 ):
     prompts = prompts or {}
     if is_smalltalk(text):
@@ -3536,32 +3537,68 @@ async def analyze(
     patient = CS.snapshot_context(snapshot) if snapshot else (fx["summary"] if fx else "not given")
     if lab_interpretations:
         patient += "\nLab interpretation:\n" + lab_text
-    if case_mode:
-        await emit("Planning the guideline questions")
-        plan, plan_source, plan_debug = await make_plan(
-            text,
-            flags,
-            snapshot,
-            backend,
-            max_problems,
-            prompts,
-            queries_per_problem,
-        )
+    if approved_plan:
+        # The doctor validated/edited the LLM's problems and sub-queries: use
+        # exactly those queries for retrieval (no second planning LLM call).
+        await emit("Using the doctor-approved search plan")
+        plan = []
+        for index, item in enumerate(approved_plan):
+            if not isinstance(item, dict):
+                continue
+            queries = [
+                str(query).strip()[:400]
+                for query in (item.get("queries") or [])
+                if str(query).strip()
+            ]
+            if not queries:
+                continue
+            title = short_title(
+                str(item.get("title") or f"Problem {index + 1}"), 140
+            )
+            plan.append(
+                {
+                    "title": title,
+                    "query": queries[0],
+                    "queries": queries,
+                    "facets": _facets_for(queries, None, prefix="approved"),
+                    "max_items": 6,
+                }
+            )
+        if not plan:
+            raise ValueError("The approved search plan has no queries")
+        plan_source = "doctor_approved"
+        plan_debug = {
+            "approved": True,
+            "problems": len(plan),
+            "queries": sum(len(problem["queries"]) for problem in plan),
+        }
     else:
-        await emit("Preparing the search")
-        plan, plan_debug = await question_plan(
-            text, backend, prompts, queries_per_problem
+        if case_mode:
+            await emit("Planning the guideline questions")
+            plan, plan_source, plan_debug = await make_plan(
+                text,
+                flags,
+                snapshot,
+                backend,
+                max_problems,
+                prompts,
+                queries_per_problem,
+            )
+        else:
+            await emit("Preparing the search")
+            plan, plan_debug = await question_plan(
+                text, backend, prompts, queries_per_problem
+            )
+            plan_source = "single_question"
+        plan = cap_total_queries(plan, max_total_queries)
+        llm_planned = (
+            "llm" in (plan_source or "")
+            if case_mode
+            else bool((plan_debug or {}).get("llm_queries"))
         )
-        plan_source = "single_question"
-    plan = cap_total_queries(plan, max_total_queries)
-    llm_planned = (
-        "llm" in (plan_source or "")
-        if case_mode
-        else bool((plan_debug or {}).get("llm_queries"))
-    )
-    if not llm_planned:
-        plan = add_empiric_facet(plan, queries_per_problem)
-    plan = GD.expand_plan(plan, glossary or [])
+        if not llm_planned:
+            plan = add_empiric_facet(plan, queries_per_problem)
+        plan = GD.expand_plan(plan, glossary or [])
     await emit(f"Retrieving guideline passages for {len(plan)} problem(s)")
     rets = await asyncio.gather(
         *[retrieve_problem(p, backend, max_chunks, min_score) for p in plan],
