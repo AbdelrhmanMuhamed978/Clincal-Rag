@@ -72,3 +72,28 @@ def test_chat_template_kwargs_400_falls_back_without_it(monkeypatch):
     assert "chat_template_kwargs" not in _FakeClient.payloads[1]
     assert meta["chat_template_kwargs_fallback"] is True
     assert meta["model"] == "medgemma-2"
+
+
+def test_external_payload_uses_requested_max_tokens_without_inflation():
+    from app.services.inference import build_external_payload
+
+    payload = build_external_payload(
+        model="qwen/qwen3.8-27b",
+        prompt="plan",
+        max_tokens=800,
+        temperature=0.0,
+        reasoning_effort=None,
+        disable_thinking=False,
+        max_tokens_cap=4096,
+    )
+    assert payload["max_tokens"] == 800
+    capped = build_external_payload(
+        model="m",
+        prompt="p",
+        max_tokens=9000,
+        temperature=0.0,
+        reasoning_effort=None,
+        disable_thinking=False,
+        max_tokens_cap=4096,
+    )
+    assert capped["max_tokens"] == 4096

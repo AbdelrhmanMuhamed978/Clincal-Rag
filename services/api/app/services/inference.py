@@ -76,7 +76,10 @@ def build_external_payload(
 ) -> dict[str, Any]:
     """OpenAI-compatible chat-completions payload shared by real calls and previews."""
     requested = max(1, int(max_tokens))
-    effective_max = min(int(max_tokens_cap), max(10000, requested * 3))
+    # Use the caller's budget (clamped by the global cap). Do not inflate small
+    # requests: providers with low output-tokens-per-minute limits (e.g. Groq
+    # qwen3.8-27b: 1000 OTPM) reject a 4096-token request with HTTP 429.
+    effective_max = min(int(max_tokens_cap), requested)
     payload: dict[str, Any] = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],

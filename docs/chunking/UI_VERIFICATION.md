@@ -319,3 +319,18 @@ Requested: after validating the problems/sub-queries, show the chunks retrieved 
    - Browser: question "Initial management of septic shock in adults" → **Generate plan** → **Validate search plan** → **Approve & retrieve chunks** → **Retrieved chunks per query** card (`LLM calls: 0`, 12/11/12 chunks per query, Back to plan / Continue to LLM answer) → **Continue to LLM answer** → run completes with **Clinical answer / BOTTOM LINE**; no page errors.
 
 Follow-up (same day): the plan card now labels each block explicitly — **Problem N** → **Problem title** input → **Sub-queries for this problem (n/max)** with the query inputs indented under a left border; the retrieval preview card also shows **Problem N** above each problem title. Verified in browser: `PROBLEM 1`, `Problem title`, `SUB-QUERIES FOR THIS PROBLEM`, `1/4`.
+
+
+## Addendum 12 (2026-12-29): `plan: rules` badge explained + External payload `max_tokens` fix
+
+Observed: plan preview card showed the badge `plan: rules` with a single deterministic problem "ARDS and hypoxaemic respiratory failure" even though an External LLM was selected.
+
+1. **Cause**
+   - API logs: `plan_llm_failed ... External LLM returned HTTP 429: Request too large for model qwen/qwen3.8-27b ... output tokens per minute (OTPM): Limit 1000, Requested 1397 ... reduce max_tokens`.
+   - `inference.build_external_payload` used `effective_max = min(max_tokens_cap, max(10000, requested * 3))`, so every External call asked for `max_tokens: 4096` regardless of the planning call's real budget. Groq counts reserved output tokens against the OTPM limit, so the request was rejected before generating anything.
+   - `pipeline` caught the failed planning call (`plan_llm_failed`) and fell back to the deterministic `rule_problems()` (regex: `ards|hypox|desaturat` → "ARDS and hypoxaemic respiratory failure"), which is what the `plan: rules` badge means: the plan came from rules, not the LLM.
+2. **Fix**
+   - `build_external_payload`: `effective_max = min(int(max_tokens_cap), requested)` (no 10000 floor, no ×3 inflation). Test `test_external_payload_uses_requested_max_tokens_without_inflation` (800 → 800; 9000 → 4096 cap).
+   - Targeted tests (`test_external_chat_template.py`, `test_dev_llm_inspector.py`, `test_query_planning.py`, `test_pipeline_flow.py`): 34 passed. Full backend suite: **600 passed, 12 xfailed, 1 failed** — only the pre-existing E5 dev-ratio invariant remains.
+3. **Live verification**
+   - Rebuilt `api` + `worker` with the GPU overlay; `POST /workspaces/24634ab7…/analyze/plan` with `qwen/qwen3.8-27b` → 200, `planSource: single_question`, `planDebug: {llm_queries: 4, fallback_used: False, llm_error: None}`, 4 LLM sub-queries under one problem; badge is no longer `plan: rules`.
