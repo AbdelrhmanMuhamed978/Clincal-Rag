@@ -179,6 +179,20 @@ def test_new_methods_skip_excluded_pages_and_dispatch_with_eligibility() -> None
         assert all(c["planStrategy"] == method for c in chunks)
 
 
+def test_flowchart_yes_no_labels_are_not_section_headings() -> None:
+    page = _page(
+        2,
+        "YES\nNO\nFIGURE 1: Initial Evaluation and Treatment of Community-Acquired Pneumonia\nStart antibiotics.",
+    )
+    units = page_chunkers.build_units(
+        [page], method="whole_page", plan=_plan(), count_tokens=_count, embedder_limit=350
+    )
+    assert units
+    assert all(u["section"] != "YES" for u in units)
+    assert units[0]["section"] is not None
+    assert units[0]["section"].startswith("FIGURE 1")
+
+
 def test_coerce_plan_accepts_manual_method_only() -> None:
     assert document_profile._fallback_plan().chunkerStrategy == "structure_v3"
     assert (

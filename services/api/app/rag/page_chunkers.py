@@ -15,6 +15,7 @@ synthesized table text, which is marked ``textSource="table_cells"``).
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -32,12 +33,28 @@ def _text_limits(plan: dict[str, Any], embedder_limit: int | None) -> tuple[int,
     return cap, target
 
 
+_FLOW_LABEL_RE = re.compile(r"^(?:yes|no|true|false)$", re.IGNORECASE)
+_FIGURE_CAPTION_LINE_RE = re.compile(
+    r"^(?:figure|fig\.?|algorithm|box)\s+\d+[A-Za-z]?\b", re.IGNORECASE
+)
+
+
 def _page_section(page: dict[str, Any]) -> str | None:
+    """First real heading on the page; flowchart YES/NO labels are ignored.
+
+    When a page has no heading (e.g. a full-page figure/algorithm), fall back
+    to its figure caption instead of a branch label such as "YES".
+    """
+    caption: str | None = None
     for raw in str(page.get("text") or "").splitlines():
         line = raw.strip()
-        if line and chunker.is_heading(line):
+        if not line or len(line) < 4 or _FLOW_LABEL_RE.match(line):
+            continue
+        if chunker.is_heading(line):
             return line[:200]
-    return None
+        if caption is None and _FIGURE_CAPTION_LINE_RE.match(line):
+            caption = line[:120]
+    return caption
 
 
 def _page_has_figure(page: dict[str, Any]) -> bool:
