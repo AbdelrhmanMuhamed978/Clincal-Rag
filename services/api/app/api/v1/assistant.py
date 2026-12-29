@@ -42,7 +42,6 @@ def _conversation_out(doc: dict[str, Any]) -> dict[str, Any]:
         "workspaceId": doc["workspaceId"],
         "title": doc.get("title"),
         "model": doc.get("model"),
-        "speedMode": doc.get("speedMode"),
         "reasoningEffort": doc.get("reasoningEffort"),
         "summary": doc.get("summary"),
         "tokenCount": doc.get("tokenCount", 0),
@@ -115,7 +114,6 @@ async def create_conversation(
         user_id=str(user["_id"]),
         title=body.title,
         model=body.model,
-        speed_mode=body.speedMode,
         reasoning_effort=body.reasoningEffort,
     )
     await audit.log_event(

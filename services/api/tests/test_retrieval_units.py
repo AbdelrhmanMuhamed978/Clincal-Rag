@@ -609,6 +609,41 @@ def _rerank_scores() -> dict[str, float]:
     }
 
 
+def test_reranker_disabled_skips_rerank_and_gate(monkeypatch: Any) -> None:
+    db = _trace_db()
+    monkeypatch.setattr(
+        analysis,
+        "get_settings",
+        lambda: _settings(
+            hybrid_search_enabled=False,
+            section_cap=0,
+            mmr_enabled=False,
+            parent_expansion=False,
+            retrieval_mode="finalist2",
+            reranker_enabled=False,
+        ),
+    )
+    inference = _Inference(_rerank_scores())
+    retriever = AtlasRetriever(
+        db=db,
+        inference=inference,
+        workspace_id="ws-1",
+        include_draft=False,
+        min_score=0.60,
+        top_k=2,
+    )
+    result = asyncio.run(retriever.retrieve("septic shock"))
+    assert inference.pairs == [], "rerank must not be called when disabled"
+    assert result["rerankFailed"] is False
+    assert result["gateZone"] == "pass"
+    assert result["gate"]["disabled"] is True
+    assert result["gate"]["reason"] == "reranker_disabled"
+    assert result["trace"]["stages"]["rerank"]["skipped"] is True
+    assert result["trace"]["stages"]["gate"]["disabled"] is True
+    assert len(result["chunks"]) == 2
+    assert result["chunks"][0]["chunk_id"] in {"c1", "c2", "c3", "c4", "c5", "c7"}
+
+
 def test_retrieval_trace_records_stages_scores_and_drop_reasons(
     monkeypatch: Any,
 ) -> None:

@@ -779,6 +779,7 @@ class AtlasRetriever:
                 "rerank_score": float(score),
             }
 
+        rerank_enabled = bool(getattr(settings, "reranker_enabled", True))
         if finalist2:
             candidate_limit = max(
                 1,
@@ -793,63 +794,89 @@ class AtlasRetriever:
             wk = int(getattr(settings, "weighted_rrf_k", 20))
             hard_reject = float(getattr(settings, "gate_hard_reject", 0.15))
             pass_threshold = float(getattr(settings, "gate_pass", 0.80))
-            pairs = [
-                (
-                    doc.get("embeddingText")
-                    or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
-                )[: settings.rerank_max_chars]
-                for doc in stage1
-            ]
-            try:
-                stage1_scores = await self.inference.rerank(
-                    query,
-                    pairs,
-                    reranker_id=getattr(settings, "reranker_profile", None),
-                )
-            except InferenceError as exc:
-                log.warning("rerank_failed_using_fusion_order", error=str(exc))
-                rerank_failed = True
-                stage1_scores = [0.0 for _ in stage1]
-            if rerank_failed:
-                gate_score = None
-                gate_zone = "gray"
-            else:
-                gate_score = (
-                    max(float(s) for s in stage1_scores[:top_n])
-                    if stage1_scores
-                    else 0.0
-                )
-                if gate_score < hard_reject:
-                    gate_zone = "hard_reject"
-                elif gate_score < pass_threshold:
+            if rerank_enabled:
+                pairs = [
+                    (
+                        doc.get("embeddingText")
+                        or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
+                    )[: settings.rerank_max_chars]
+                    for doc in stage1
+                ]
+                try:
+                    stage1_scores = await self.inference.rerank(
+                        query,
+                        pairs,
+                        reranker_id=getattr(settings, "reranker_profile", None),
+                    )
+                except InferenceError as exc:
+                    log.warning("rerank_failed_using_fusion_order", error=str(exc))
+                    rerank_failed = True
+                    stage1_scores = [0.0 for _ in stage1]
+                if rerank_failed:
+                    gate_score = None
                     gate_zone = "gray"
                 else:
-                    gate_zone = "pass"
-            gate_info = {
-                "zone": gate_zone,
-                "score": round(float(gate_score), 6) if gate_score is not None else None,
-                "hard_reject_threshold": hard_reject,
-                "pass_threshold": pass_threshold,
-                "stage1_top_n": top_n,
-                "candidate_limit": candidate_limit,
-                "weight": weight,
-                "k": wk,
-                "rerankFailed": rerank_failed,
-            }
-            trace["gate"] = gate_info
-            trace["stages"]["gate"] = {
-                "candidates": [
-                    {
-                        "id": str(stage1[i]["_id"]),
-                        "score": round(float(stage1_scores[i]), 6)
-                        if not rerank_failed
-                        else None,
-                    }
-                    for i in range(min(top_n, len(stage1)))
-                ],
-                "dropped": [],
-                **gate_info,
-            }
+                    gate_score = (
+                        max(float(s) for s in stage1_scores[:top_n])
+                        if stage1_scores
+                        else 0.0
+                    )
+                    if gate_score < hard_reject:
+                        gate_zone = "hard_reject"
+                    elif gate_score < pass_threshold:
+                        gate_zone = "gray"
+                    else:
+                        gate_zone = "pass"
+                gate_info = {
+                    "zone": gate_zone,
+                    "score": round(float(gate_score), 6)
+                    if gate_score is not None
+                    else None,
+                    "hard_reject_threshold": hard_reject,
+                    "pass_threshold": pass_threshold,
+                    "stage1_top_n": top_n,
+                    "candidate_limit": candidate_limit,
+                    "weight": weight,
+                    "k": wk,
+                    "rerankFailed": rerank_failed,
+                }
+                trace["gate"] = gate_info
+                trace["stages"]["gate"] = {
+                    "candidates": [
+                        {
+                            "id": str(stage1[i]["_id"]),
+                            "score": round(float(stage1_scores[i]), 6)
+                            if not rerank_failed
+                            else None,
+                        }
+                        for i in range(min(top_n, len(stage1)))
+                    ],
+                    "dropped": [],
+                    **gate_info,
+                }
+            else:
+                # RERANKER_ENABLED=false: no rerank call and no rerank-score gate.
+                gate_zone = "pass"
+                gate_score = None
+                gate_info = {
+                    "zone": gate_zone,
+                    "score": None,
+                    "disabled": True,
+                    "reason": "reranker_disabled",
+                    "hard_reject_threshold": hard_reject,
+                    "pass_threshold": pass_threshold,
+                    "stage1_top_n": top_n,
+                    "candidate_limit": candidate_limit,
+                    "weight": weight,
+                    "k": wk,
+                    "rerankFailed": False,
+                }
+                trace["gate"] = gate_info
+                trace["stages"]["gate"] = {
+                    "candidates": [],
+                    "dropped": [],
+                    **gate_info,
+                }
             if gate_zone == "hard_reject":
                 trace["stages"]["rerank"] = {
                     "candidates": [],
@@ -874,7 +901,7 @@ class AtlasRetriever:
                 str(doc["_id"]): index + 1
                 for index, doc in enumerate(stage1)
             }
-            if rerank_failed:
+            if not rerank_enabled or rerank_failed:
                 scored = [
                     (doc, float(scores[str(doc["_id"])])) for doc in stage1
                 ]
@@ -908,6 +935,7 @@ class AtlasRetriever:
                 "dropped": [],
                 "rerankFailed": rerank_failed,
                 "threshold": None,
+                "skipped": not rerank_enabled,
                 "weighted": {
                     "weight": weight,
                     "k": wk,
@@ -915,30 +943,36 @@ class AtlasRetriever:
                 },
             }
         else:
-            pairs = [
-                (
-                    doc.get("embeddingText")
-                    or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
-                )[: settings.rerank_max_chars]
-                for doc in ordered
-            ]
-            try:
-                rerank_scores = await self.inference.rerank(
-                    query, pairs, reranker_id=getattr(settings, "reranker_profile", None)
-                )
-            except InferenceError as exc:
-                # A reranker outage must not blank the whole corpus for the user;
-                # rank by reciprocal-rank fusion until the reranker recovers.
-                log.warning("rerank_failed_using_fusion_order", error=str(exc))
-                rerank_scores = [
-                    1.0 - index / max(len(ordered), 1)
-                    for index in range(len(ordered))
+            if rerank_enabled:
+                pairs = [
+                    (
+                        doc.get("embeddingText")
+                        or ((doc.get("section") or "") + "\n" + doc.get("text", ""))
+                    )[: settings.rerank_max_chars]
+                    for doc in ordered
                 ]
-                rerank_failed = True
+                try:
+                    rerank_scores = await self.inference.rerank(
+                        query,
+                        pairs,
+                        reranker_id=getattr(settings, "reranker_profile", None),
+                    )
+                except InferenceError as exc:
+                    # A reranker outage must not blank the whole corpus for the user;
+                    # rank by reciprocal-rank fusion until the reranker recovers.
+                    log.warning("rerank_failed_using_fusion_order", error=str(exc))
+                    rerank_scores = [
+                        1.0 - index / max(len(ordered), 1)
+                        for index in range(len(ordered))
+                    ]
+                    rerank_failed = True
+                else:
+                    rerank_failed = False
             else:
+                rerank_scores = [float(scores[str(doc["_id"])]) for doc in ordered]
                 rerank_failed = False
 
-            rerank_threshold = 0.0 if rerank_failed else (
+            rerank_threshold = 0.0 if (rerank_failed or not rerank_enabled) else (
                 self.min_score if min_score is None else min_score
             )
             for doc, score in zip(ordered, rerank_scores, strict=True):
@@ -961,6 +995,7 @@ class AtlasRetriever:
                 "dropped": rerank_dropped,
                 "rerankFailed": rerank_failed,
                 "threshold": float(rerank_threshold),
+                "skipped": not rerank_enabled,
             }
 
         results, dedupe_dropped = _dedupe_evidence_trace(results)
@@ -1254,7 +1289,6 @@ async def prepare_run(
     include_draft: bool | None = None,
     test_case_id: str | None = None,
     case_snapshot: CaseSnapshot | None = None,
-    speed_mode: str = "moderate",
     reasoning_effort: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -1283,7 +1317,6 @@ async def prepare_run(
         llm_text=llm_text,
         phi_redactions=redactions,
         case_snapshot=case_snapshot.model_dump() if case_snapshot else None,
-        speed_mode=speed_mode,
         reasoning_effort=reasoning_effort,
         idempotency_key=idempotency_key,
     )
@@ -1331,7 +1364,6 @@ async def run_analysis(
     max_total_queries = max(1, min(int(retrieval.get("maxTotalQueries") or 24), 60))
     max_problems = int(retrieval.get("maxProblems", 8))
     include_draft = bool(run.get("includeDraft") or retrieval.get("includeDraft", False))
-    speed = models.speed_profile(run.get("speedMode"))
     try:
         model_profile = await models.get_model(
             get_settings(), model, provider=provider
@@ -1342,13 +1374,9 @@ async def run_analysis(
         else:
             raise AppError(str(exc)) from exc
     reasoning_effort = models.normalize_reasoning(
-        model_profile, run.get("reasoningEffort"), speed
+        model_profile, run.get("reasoningEffort")
     )
-    top_k = max(1, min(top_k, speed.topK))
-    max_chunks = max(1, min(max_chunks, speed.maxChunks))
-    max_queries_per_problem = max(1, min(max_queries_per_problem, speed.maxQueriesPerProblem))
-    max_total_queries = max(1, min(max_total_queries, speed.maxTotalQueries))
-    max_problems = max(1, min(max_problems, speed.maxProblems))
+    top_k = max(1, min(top_k, 20))
     try:
         case_snapshot = (
             CaseSnapshot.model_validate(run["caseSnapshot"])
@@ -1397,8 +1425,6 @@ async def run_analysis(
         include_draft=include_draft,
         min_score=min_score,
         top_k=top_k,
-        num_candidates=speed.vectorCandidates,
-        candidate_limit=speed.candidateLimit,
     )
     backend = AnalysisBackend(
         retriever=retriever,
@@ -1421,7 +1447,7 @@ async def run_analysis(
             max_chunks=max_chunks,
             min_score=min_score,
             case_snapshot=case_snapshot,
-            compose=speed.composeAnswer,
+            compose=True,
             glossary=await guidelines_service.workspace_entries(db, workspace_id),
         )
     except Exception as exc:
@@ -1475,7 +1501,6 @@ async def run_analysis(
         "runId": run_id,
         "provider": provider,
         "model": model,
-        "speedMode": speed.id,
         "reasoningEffort": reasoning_effort,
         "modelProfile": model_profile.model_dump(),
         "usage": usage,

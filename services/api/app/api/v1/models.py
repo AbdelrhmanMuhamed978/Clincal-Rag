@@ -9,7 +9,6 @@ from app.core.deps import get_current_user, require_workspace_access
 from app.db.mongo import get_db
 from app.rag.model_registry import (
     COLAB_MODEL_ID,
-    SPEED_PROFILES,
     catalog_error,
     colab_profile,
     get_models,
@@ -57,7 +56,6 @@ async def list_models(
         default_model = selected_model
     return {
         "models": [profile.model_dump() for profile in models],
-        "speeds": [speed.model_dump() for speed in SPEED_PROFILES.values()],
         "defaultModel": default_model,
         "selectedModel": selected_model,
         "provider": provider,

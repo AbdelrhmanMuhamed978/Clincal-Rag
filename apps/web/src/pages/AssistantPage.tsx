@@ -42,7 +42,6 @@ export function AssistantPage() {
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [input, setInput] = useState("");
   const [model, setModel] = useState("");
-  const [speedMode, setSpeedMode] = useState("moderate");
   const [reasoningEffort, setReasoningEffort] = useState("");
   const [webSearch, setWebSearch] = useState(false);
   const [sending, setSending] = useState(false);
@@ -195,7 +194,6 @@ export function AssistantPage() {
           message: text,
           provider: activeProvider,
           model: activeProvider !== "colab" ? selectedModel : undefined,
-          speedMode,
           reasoningEffort:
             activeProvider !== "colab" ? reasoningEffort || undefined : undefined,
           webSearch,
@@ -365,10 +363,6 @@ export function AssistantPage() {
                 <span>Messages</span>
                 <span>{messages.length}</span>
               </div>
-              <div className="flex justify-between">
-                <span>Speed</span>
-                <span className="capitalize">{speedMode}</span>
-              </div>
             </CardContent>
           </Card>
 
@@ -428,11 +422,6 @@ export function AssistantPage() {
                     {item.name}
                   </option>
                 ))}
-              </select>
-              <select className="input h-8 w-28 text-xs" value={speedMode} onChange={(e) => setSpeedMode(e.target.value)}>
-                <option value="quick">Quick</option>
-                <option value="moderate">Moderate</option>
-                <option value="thinker">Thinker</option>
               </select>
               <select
                 className="input h-8 w-28 text-xs"

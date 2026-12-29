@@ -463,7 +463,6 @@ async def _stream_chat(
         provider=body.get("provider"),
         model=body.get("model"),
     )
-    speed = model_registry.speed_profile(body.get("speedMode"))
     try:
         model_profile = await model_registry.get_model(
             settings, model_id, provider=provider
@@ -483,7 +482,7 @@ async def _stream_chat(
             updates["name"] = health["model"]
         model_profile = model_profile.model_copy(update=updates)
     reasoning = model_registry.normalize_reasoning(
-        model_profile, body.get("reasoningEffort"), speed
+        model_profile, body.get("reasoningEffort")
     )
     conversation: dict[str, Any] | None = None
     if not conversation_id:
@@ -493,7 +492,6 @@ async def _stream_chat(
             user_id=user_id,
             title=message,
             model=model_profile.id,
-            speed_mode=speed.id,
             reasoning_effort=reasoning,
         )
         conversation_id = str(conversation["_id"])
@@ -510,7 +508,6 @@ async def _stream_chat(
             "id": conversation_id,
             "title": conversation.get("title"),
             "model": model_profile.id,
-            "speedMode": speed.id,
             "reasoningEffort": reasoning,
         },
     )
@@ -554,9 +551,7 @@ async def _stream_chat(
         workspace_id=workspace_id,
         include_draft=False,
         min_score=0.30,
-        top_k=speed.topK,
-        num_candidates=speed.vectorCandidates,
-        candidate_limit=speed.candidateLimit,
+        top_k=int(settings.top_k),
     )
     backend = AnalysisBackend(
         retriever=retriever,
@@ -722,7 +717,7 @@ async def _stream_chat(
             ),
         ],
         retrieval_text,
-        speed.maxQueriesPerProblem,
+        int(settings.max_queries_per_problem),
     )
     queries = [guideline_rag.expand_query(query, glossary) for query in raw_queries]
     problem = {
@@ -734,7 +729,7 @@ async def _stream_chat(
     }
     try:
         retrieval = await pipeline.retrieve_problem(
-            problem, backend, speed.maxChunks, 0.30
+            problem, backend, int(settings.max_chunks), 0.30
         )
     except Exception as exc:
         yield _event("error", {"detail": f"Retrieval failed: {exc}"})
@@ -754,17 +749,9 @@ async def _stream_chat(
             or 0
         )
         citations = pipeline.assign_run_citations([answer_message])
-        if speed.composeAnswer:
-            answer_fields = await pipeline.compose_answer(
-                [answer_message], None, backend, case_mode=False, patient_context=pinned
-            )
-        else:
-            answer_fields = pipeline._deterministic_answer(
-                [answer_message],
-                None,
-                case_mode=False,
-                patient_context=pinned,
-            )
+        answer_fields = await pipeline.compose_answer(
+            [answer_message], None, backend, case_mode=False, patient_context=pinned
+        )
     except Exception as exc:
         yield _event("error", {"detail": f"Answer generation failed: {exc}"})
         return
@@ -872,7 +859,6 @@ async def _stream_chat(
             "provider": provider,
             "model": model_profile.id,
             "modelName": model_profile.name,
-            "speedMode": speed.id,
             "reasoningEffort": reasoning,
             "seconds": elapsed,
             "verified": verified,
@@ -893,7 +879,6 @@ async def _stream_chat(
             "contextTokens": context_tokens,
             "contextWindow": active_window,
             "model": model_profile.id,
-            "speedMode": speed.id,
             "reasoningEffort": reasoning,
         },
     )

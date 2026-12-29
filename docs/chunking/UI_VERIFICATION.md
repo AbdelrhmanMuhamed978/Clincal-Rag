@@ -213,3 +213,26 @@ Requested: run only the embedder + reranker as a Docker container on the GPU ins
    - Consultant dry-run through the API: 200 in 7.8 s, **12 chunks, gate pass, `llmCalls: 0`, embed 4 / rerank 4**, post-draft `ok`.
    - `api` and `inference` both report healthy in `docker ps`; base `docker compose config` still validates (CPU-only path unchanged).
    - Tests: `test_env_example.py` + `test_dev_llm_inspector.py` + `test_page_by_page_chunking.py` → 35 passed. Full backend suite: **559 passed, 12 xfailed, 2 failed** (same two known excluded cases: missing `transformers` for the tokenizer test; pre-existing E5 dev-ratio invariant). The layout guard `test_embedder_profiles.py::test_inference_image_copies_the_canonical_registry` was updated to assert the new GPU overlay (`infra/docker-compose.gpu.yml`, `context: ..`) instead of the removed base-compose inference service.
+
+
+## Addendum 7 (2026-12-29): Reranker turned off + speed mode removed
+
+Requested: turn the reranker off and remove the speed mode (Quick / Moderate / Thinker).
+
+1. **Reranker off**
+   - New setting `RERANKER_ENABLED` (`config.py`, default `true`; `.env.example` documents it; live `.env` sets `false`). `RERANKER_PROFILE` stays configured (`bge_reranker_large`) but is unused while disabled.
+   - `AtlasRetriever.retrieve` (`services/analysis.py`): when disabled it does **not** call `inference.rerank` and does **not** compute the 3-zone gate. Finalist 2 keeps the weighted-RRF order (RRF score used as the displayed score); the legacy branch skips the rerank call and threshold. Result carries `gateZone="pass"`, `gate={"zone": "pass", "disabled": true, "reason": "reranker_disabled", ...}`, `rerankFailed=false`, `degraded=false`; trace records `stages.rerank.skipped=true` and `stages.gate.disabled=true`.
+   - `GET .../dev/llm-inspector/status` now returns `rerankerEnabled`; the inspector header shows `reranker: off` when disabled.
+2. **Speed mode removed**
+   - `rag/model_registry.py`: removed `SpeedProfile`, `SPEED_PROFILES`, `speed_profile`; `normalize_reasoning(profile, requested)` now defaults to `low` (or the first supported effort) with no speed-based priority list.
+   - Removed `speedMode` from `AnalyzeIn`, `AssistantChatIn`, `ConversationCreateIn`; `create_run` / `create_conversation` no longer take/store it; `analysis.py` and `assistant.py` use published-config/settings values directly (maxProblems 8, maxQueriesPerProblem 4, maxTotalQueries 24, maxChunks 12, topK 12, vector candidates 300 / limit 80 from settings; composer always on); `/models` no longer returns `speeds`.
+   - Dev inspector backend/frontend: `speedMode` removed from both dry-run bodies and tabs; `retrievalConfig` no longer includes `speedMode`.
+   - Frontend: removed Speed selector from Ask and Assistant, speed badge from Ask result, Speed row from Assistant info card, Speed mode selects from both inspector tabs; `SpeedProfile` / `speeds` / `speedMode` types removed.
+3. **Tests**
+   - Updated `test_labs_registry.py` (reasoning fallback without speed profiles); added `test_reranker_disabled_skips_rerank_and_gate` in `test_retrieval_units.py` (rerank never called, gate disabled/pass, RRF order kept, trace `skipped=true`).
+   - Full backend suite: **560 passed, 12 xfailed, 2 failed** (same two known excluded cases: missing `transformers`; E5 dev-ratio invariant). Ruff clean; `tsc --noEmit` clean; 11 Vitest pass.
+4. **Live verification**
+   - Live `.env` has `RERANKER_ENABLED=false`; `api`, `worker`, `web` rebuilt/recreated with the GPU overlay (inference container unchanged).
+   - `GET .../dev/llm-inspector/status` → `rerankerEnabled: false`; `GET .../models` has no `speeds` key.
+   - Consultant dry-run (ICU corpus, "Initial management of septic shock in adults"): **embed 4 / rerank 0**, 12 chunks, `gateZone: "pass"`, `gate.disabled: true`, post-draft `ok` (semantic_gate/summary/composer prompts), `llmCalls: 0`. Assistant dry-run: **embed 3 / rerank 0**, 12 chunks, gate pass.
+   - Browser: Ask page shows only Reasoning (no Speed), Assistant has no speed selector/row, Inspector shows `reranker: off` and no Speed mode selects. No console/page errors.

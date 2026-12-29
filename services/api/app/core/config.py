@@ -109,6 +109,9 @@ class Settings(BaseSettings):
     # None means: resolve from the active reranker profile calibrated_min_score.
     # An explicit MIN_RERANK env value always overrides the profile.
     reranker_profile: str = "bge_reranker_large"
+    # false = skip the reranker call (and its 3-zone gate): retrieval keeps the
+    # hybrid-search + weighted-RRF order. Default true (reranker enabled).
+    reranker_enabled: bool = True
     min_rerank: float | None = None
     top_k: int = 12
     max_chunks: int = 12

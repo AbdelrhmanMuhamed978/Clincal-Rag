@@ -15,7 +15,6 @@ async def create_conversation(
     user_id: str,
     title: str,
     model: str | None,
-    speed_mode: str,
     reasoning_effort: str | None,
 ) -> dict[str, Any]:
     conversation = {
@@ -24,7 +23,6 @@ async def create_conversation(
         "userId": user_id,
         "title": title[:160] or "New conversation",
         "model": model,
-        "speedMode": speed_mode,
         "reasoningEffort": reasoning_effort,
         "summary": "",
         "tokenCount": 0,

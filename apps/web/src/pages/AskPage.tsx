@@ -86,7 +86,6 @@ export function AskPage() {
   const [provider, setProvider] = useState<ProviderName | "">("");
   const [model, setModel] = useState("");
   const [includeDraft, setIncludeDraft] = useState(false);
-  const [speedMode, setSpeedMode] = useState("moderate");
   const [reasoningEffort, setReasoningEffort] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -202,7 +201,6 @@ export function AskPage() {
         model: selectedProvider !== "colab" ? selectedModel : undefined,
         includeDraft,
         caseSnapshot: payload.caseSnapshot ?? undefined,
-        speedMode,
         reasoningEffort: reasoningEffort || undefined,
         idempotencyKey: requestKey(),
       }),
@@ -354,19 +352,6 @@ export function AskPage() {
                 </select>
               </div>
             )}
-            <div className="min-w-36">
-              <Label htmlFor="speed">Speed</Label>
-              <select
-                id="speed"
-                className="input"
-                value={speedMode}
-                onChange={(event) => setSpeedMode(event.target.value)}
-              >
-                <option value="quick">Quick</option>
-                <option value="moderate">Moderate</option>
-                <option value="thinker">Thinker</option>
-              </select>
-            </div>
             <div className="min-w-36">
               <Label htmlFor="reasoning">Reasoning</Label>
               <select
@@ -602,7 +587,6 @@ function ResultView({
             <Badge tone="neutral">config v{result.configVersion}</Badge>
           )}
           <Badge tone="neutral">pipeline {result.version}</Badge>
-          {result.speedMode && <Badge tone="neutral">speed: {result.speedMode}</Badge>}
           {result.reasoningEffort && (
             <Badge tone="neutral">reasoning: {result.reasoningEffort}</Badge>
           )}

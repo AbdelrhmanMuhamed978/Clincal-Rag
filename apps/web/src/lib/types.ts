@@ -487,22 +487,8 @@ export interface ModelProfile {
   enabled: boolean;
 }
 
-export interface SpeedProfile {
-  id: string;
-  name: string;
-  description: string;
-  maxQueriesPerProblem: number;
-  maxTotalQueries: number;
-  vectorCandidates: number;
-  candidateLimit: number;
-  topK: number;
-  maxChunks: number;
-  reasoningEffort: string;
-}
-
 export interface ModelCatalog {
   models: ModelProfile[];
-  speeds: SpeedProfile[];
   defaultModel: string | null;
   selectedModel?: string | null;
   provider?: string;
@@ -528,7 +514,6 @@ export interface Conversation {
   workspaceId: string;
   title: string;
   model?: string | null;
-  speedMode?: string;
   reasoningEffort?: string | null;
   summary?: string;
   tokenCount?: number;
@@ -644,7 +629,6 @@ export interface AnalyzeResult {
   labInterpretation?: LabInterpretation[];
   evidenceSummary?: Record<string, unknown>;
   usage?: UsageSummary;
-  speedMode?: string;
   reasoningEffort?: string | null;
   modelProfile?: ModelProfile | null;
   summary?: string;

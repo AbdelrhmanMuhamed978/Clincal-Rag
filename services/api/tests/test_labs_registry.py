@@ -1,4 +1,3 @@
-from app.core.config import Settings
 from app.rag import case_snapshot as CS
 from app.rag import labs, model_registry
 from app.rag.case_snapshot import CaseSnapshot, PatientSnapshot
@@ -60,17 +59,13 @@ def test_lab_normalization_handles_platelets_and_hemoglobin_units():
     assert abs(labs.creatinine - 2.04) < 0.1
 
 
-def test_speed_profiles_and_reasoning_fallback():
-    quick = model_registry.speed_profile("quick")
-    thinker = model_registry.speed_profile("thinker")
-    assert quick.maxChunks < thinker.maxChunks
-    assert quick.composeAnswer is False
+def test_reasoning_fallback_without_speed_profiles():
     profile = model_registry.ModelProfile(
         id="discovered-model",
         name="Discovered Model",
         reasoningEfforts=["low", "high", "max"],
     )
-    reasoning = model_registry.normalize_reasoning(profile, None, quick)
+    reasoning = model_registry.normalize_reasoning(profile, None)
     assert reasoning == "low"
 
 

@@ -521,7 +521,6 @@ class AnalyzeIn(APIModel):
     provider: ProviderName | None = None
     model: str | None = None
     caseSnapshot: CaseSnapshot | None = None
-    speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
     reasoningEffort: str | None = None
     idempotencyKey: str | None = Field(default=None, max_length=120)
 
@@ -542,7 +541,6 @@ class AssistantChatIn(APIModel):
     message: str = Field(min_length=1)
     provider: ProviderName | None = None
     model: str | None = None
-    speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
     reasoningEffort: str | None = None
     webSearch: bool = False
 
@@ -550,7 +548,6 @@ class AssistantChatIn(APIModel):
 class ConversationCreateIn(APIModel):
     title: str = Field(default="New conversation", max_length=160)
     model: str | None = None
-    speedMode: Literal["quick", "moderate", "thinker"] = "moderate"
     reasoningEffort: str | None = None
 
 

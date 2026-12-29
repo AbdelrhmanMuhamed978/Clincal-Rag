@@ -70,6 +70,7 @@ interface InspectorStatus {
   embeddingModel: string;
   embeddingDim: number;
   rerankerProfile: string;
+  rerankerEnabled?: boolean;
   retrievalMode: string;
   assistantEnabled: boolean;
   chunkSemanticBatchSize: number;
@@ -1332,7 +1333,6 @@ function ConsultantTab({
 }) {
   const [message, setMessage] = useState("");
   const [mode, setMode] = useState<"question" | "case">("question");
-  const [speedMode, setSpeedMode] = useState("moderate");
   const [includeDraft, setIncludeDraft] = useState(false);
   const [mockPlan, setMockPlan] = useState("");
   const [mockDraft, setMockDraft] = useState("");
@@ -1343,7 +1343,6 @@ function ConsultantTab({
       post<ConsultantResult>(`/workspaces/${workspaceId}/dev/llm-inspector/consultant/dry-run`, {
         message,
         mode,
-        speedMode,
         includeDraft,
         mockPlan: mockPlan.trim() || undefined,
         mockDraft: mockDraft.trim() || undefined,
@@ -1371,7 +1370,7 @@ function ConsultantTab({
               placeholder="e.g. Initial management of septic shock in adults"
             />
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="inspector-consultant-mode">Mode</Label>
               <select
@@ -1382,19 +1381,6 @@ function ConsultantTab({
               >
                 <option value="question">question</option>
                 <option value="case">case</option>
-              </select>
-            </div>
-            <div>
-              <Label htmlFor="inspector-consultant-speed">Speed mode</Label>
-              <select
-                id="inspector-consultant-speed"
-                className="input"
-                value={speedMode}
-                onChange={(event) => setSpeedMode(event.target.value)}
-              >
-                <option value="quick">quick</option>
-                <option value="moderate">moderate</option>
-                <option value="thinker">thinker</option>
               </select>
             </div>
             <div className="flex items-end">
@@ -1569,7 +1555,6 @@ function AssistantTab({
   const [historyRaw, setHistoryRaw] = useState("");
   const [memoryRaw, setMemoryRaw] = useState("");
   const [webSearch, setWebSearch] = useState(false);
-  const [speedMode, setSpeedMode] = useState("moderate");
   const [result, setResult] = useState<AssistantResult | null>(null);
 
   const mutation = useMutation<AssistantResult, unknown, void>({
@@ -1584,7 +1569,6 @@ function AssistantTab({
         history: history.length ? history : undefined,
         memoryFacts: memoryFacts.length ? memoryFacts : undefined,
         webSearch,
-        speedMode,
       });
     },
     onSuccess: (data) => {
@@ -1640,19 +1624,6 @@ function AssistantTab({
             </div>
           </div>
           <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <Label htmlFor="inspector-assistant-speed">Speed mode</Label>
-              <select
-                id="inspector-assistant-speed"
-                className="input"
-                value={speedMode}
-                onChange={(event) => setSpeedMode(event.target.value)}
-              >
-                <option value="quick">quick</option>
-                <option value="moderate">moderate</option>
-                <option value="thinker">thinker</option>
-              </select>
-            </div>
             <label className="flex items-center gap-2 pb-2 text-xs font-medium text-slate-700">
               <input
                 type="checkbox"
@@ -1809,7 +1780,11 @@ export function DevLlmInspectorPage() {
           <Badge tone="neutral">
             embedding: {status.embeddingModel} ({status.embeddingDim}-d)
           </Badge>
-          <Badge tone="neutral">reranker: {status.rerankerProfile}</Badge>
+          {status.rerankerEnabled === false ? (
+            <Badge tone="warning">reranker: off</Badge>
+          ) : (
+            <Badge tone="neutral">reranker: {status.rerankerProfile}</Badge>
+          )}
           <Badge tone="neutral">retrieval: {status.retrievalMode}</Badge>
           {flag("verifier", status.verifierEnabled)}
           {flag("semantic gate", status.semanticGateEnabled)}

@@ -17,9 +17,11 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 
 > **Current running configuration (Dec 2026):**
 > - **Retrieval:** Finalist 2 — `qwen3_embedding_0_6b` (Qwen3-Embedding-0.6B, **1024-d**) +
->   `bge_reranker_large`, weighted RRF (`w=0.6, k=20`, rerank top 20) and a 3-zone
->   top-5 bge relevance gate (`<0.15` reject, `0.15–0.80` gray, `≥0.80` pass), hybrid
->   search on (`chunks_vector` + `chunks_search`).
+>   weighted RRF (`w=0.6, k=20`), hybrid search on (`chunks_vector` + `chunks_search`).
+>   **Reranker is currently OFF** (`RERANKER_ENABLED=false`): the bge reranker call and
+>   its 3-zone top-5 gate (`<0.15` reject, `0.15–0.80` gray, `≥0.80` pass) are skipped
+>   and retrieval keeps the RRF order. Set `RERANKER_ENABLED=true` to re-enable the
+>   reranker + gate. (Speed mode — Quick/Moderate/Thinker — has been removed.)
 > - **Local GPU inference:** `services/inference/server.py` — embedder + reranker only
 >   (CUDA, `USE_VLLM=false`, no local LLM). Runs in the optional GPU Docker container
 >   (`infra/docker-compose.gpu.yml`, port 8100) or host-native on `127.0.0.1:8100`.
@@ -308,7 +310,7 @@ Upload PDF (POST /workspaces/{ws}/documents)
   -> ARQ index_document_task -> indexing.index_document()   services/indexing.py
        - accepted, non-parent, evidence-eligible chunks only
        - /embed (Qwen3-Embedding-0.6B, mode=document, 1024-d) -> chunks_vector
-  -> Ask: Finalist 2 retrieve + bge rerank + 3-zone gate -> LLM draft -> verify
+  -> Ask: Finalist 2 retrieve (+ bge rerank + 3-zone gate when RERANKER_ENABLED=true) -> LLM draft -> verify
 ```
 
 ### 1. Parsing (`services/documents.py: parse_document` + `rag/pdf_repair.py`)
@@ -456,7 +458,7 @@ calls are allowed for retrieval previews and counted. Every response carries
 | Semantic enrichment | `POST .../documents/{id}/semantic-prompts` | Eligible chunks, batch split (`SEMANTIC_BATCH_SIZE`), passages and one prompt per batch (preview only; works even when semantic enrichment is OFF). |
 | Chunk QA | `POST .../documents/{id}/chunk-qa-prompt` | Deterministic QA stats, the 12-chunk sample, the QA prompt and the deterministic fallback issues. |
 | Case snapshot | `POST .../snapshot-prompt` | Redacted case text, deterministic patient extraction, the snapshot prompt and payload. |
-| Consultant | `POST .../consultant/dry-run` | Query-plan prompt, retrieval trace per problem (queries, facets, gate zone, gate/trace JSON, retrieved chunks, context text, parent-context flags), answer prompt, deterministic stub or pasted mock draft, verifier outcome, semantic-gate/summary/composer prompts. Supports `question`/`case` modes, speed modes and optional mock plan JSON. |
+| Consultant | `POST .../consultant/dry-run` | Query-plan prompt, retrieval trace per problem (queries, facets, gate zone, gate/trace JSON, retrieved chunks, context text, parent-context flags), answer prompt, deterministic stub or pasted mock draft, verifier outcome, semantic-gate/summary/composer prompts. Supports `question`/`case` modes and optional mock plan JSON. |
 | Assistant | `POST .../assistant/dry-run` | Tool-routing preview (never executed), query expansion, retrieval trace, answer prompt, general-fallback prompt, memory/pinned facts, compaction preview. |
 
 Each prompt card switches between the raw prompt, the PHI-redacted text that would
@@ -473,8 +475,8 @@ used in production (`document_profile.build_profile_prompt`,
 Notes:
 - The upload preview is the only inspector action that writes to the DB; delete the
   preview document from **Documents** when you are done (it has `planSource=fallback`).
-- Consultant/Assistant dry-runs call the local embedding/reranker server so retrieval
-  is real; everything else is pure Python.
+- Consultant/Assistant dry-runs call the local embedding server (and the reranker when
+  `RERANKER_ENABLED=true`) so retrieval is real; everything else is pure Python.
 - Code: `services/api/app/api/v1/dev_llm_inspector.py`,
   `apps/web/src/pages/DevLlmInspectorPage.tsx`. Tests:
   `services/api/tests/test_dev_llm_inspector.py` (404 gating, `DryRunBlocked` guard,
@@ -606,10 +608,10 @@ separately; Docker is required for those.
 | `GROQ_BASE_URL`, `GROQ_API_KEY` | Optional direct Groq provider (live: `GROQ_API_KEY` empty; Groq is used through External) |
 | `EMBEDDING_PROFILE`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Live Finalist 2: `qwen3_embedding_0_6b`, `Qwen/Qwen3-Embedding-0.6B`, `1024` (must match `chunks_vector`) |
 | `EMBEDDING_INCLUDE_HEADER`, `EMBEDDING_HEADER_CONTENT` | `false` (header stored, not embedded), `basic` |
-| `RERANKER_PROFILE`, `MIN_RERANK` | `bge_reranker_large`, `0.30` |
+| `RERANKER_PROFILE`, `RERANKER_ENABLED`, `MIN_RERANK` | `bge_reranker_large`; **`RERANKER_ENABLED=false` in live `.env`** (rerank call + gate skipped, RRF order used; default `true`); `0.30` |
 | `SEMANTIC_IN_VECTOR`, `SEMANTIC_IN_TEXT_INDEX` | Both `false` (vectors/text index stay verbatim) |
 | `RETRIEVAL_MODE`, `WEIGHTED_RRF_WEIGHT`, `WEIGHTED_RRF_K`, `RERANK_CANDIDATE_LIMIT` | Finalist 2: `finalist2`, `0.6`, `20`, `20` |
-| `GATE_STAGE1_TOP_N`, `GATE_HARD_REJECT`, `GATE_PASS` | 3-zone top-5 bge gate: `5`, `0.15`, `0.80` |
+| `GATE_STAGE1_TOP_N`, `GATE_HARD_REJECT`, `GATE_PASS` | 3-zone top-5 bge gate (only when `RERANKER_ENABLED=true`): `5`, `0.15`, `0.80` |
 | `HYBRID_SEARCH_ENABLED`, `VECTOR_INDEX_NAME`, `TEXT_INDEX_NAME` | `true`, `chunks_vector`, `chunks_search` |
 | `MIN_RERANK`, `TOP_K`, `MAX_CHUNKS`, `QUERIES_PER_PROBLEM`, `MAX_QUERIES_PER_PROBLEM`, `MAX_TOTAL_QUERIES`, `MAX_PROBLEMS` | RAG defaults (live + published configs: `0.30`, `12`, `12`, `8`, `4`, `24`, `8`); published workspace config can override |
 | `MMR_ENABLED`, `MMR_LAMBDA`, `SECTION_CAP`, `RERANK_MAX_CHARS` | Post-rerank diversity/truncation: `true`, `0.7`, `3`, `4000` |

@@ -209,6 +209,7 @@ async def inspector_status(
         "embeddingModel": settings.embedding_model,
         "embeddingDim": settings.embedding_dim,
         "rerankerProfile": settings.reranker_profile,
+        "rerankerEnabled": bool(settings.reranker_enabled),
         "retrievalMode": settings.retrieval_mode,
         "assistantEnabled": bool(settings.assistant_enabled),
         "chunkSemanticBatchSize": int(settings.semantic_batch_size),
@@ -706,7 +707,6 @@ class ConsultantDryRunIn(BaseModel):
     mockPlan: str | None = None
     mockDraft: str | None = None
     reasoningEffort: str | None = None
-    speedMode: str | None = "moderate"
 
 
 def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
@@ -911,34 +911,29 @@ async def consultant_dry_run(
     config = (config_doc or {}).get("config") or default_config()
     prompts = config.get("prompts") or {}
     retrieval_cfg = config.get("retrieval") or {}
-    speed = models.speed_profile(body.speedMode)
-    max_problems = min(
+    max_problems = (
         body.maxProblems
         if body.maxProblems is not None
-        else int(retrieval_cfg.get("maxProblems") or settings.max_problems),
-        speed.maxProblems,
+        else int(retrieval_cfg.get("maxProblems") or settings.max_problems)
     )
-    queries_per_problem = min(
+    queries_per_problem = (
         body.queriesPerProblem
         if body.queriesPerProblem is not None
         else int(
             retrieval_cfg.get("maxQueriesPerProblem")
             or retrieval_cfg.get("queriesPerProblem")
             or settings.max_queries_per_problem
-        ),
-        speed.maxQueriesPerProblem,
+        )
     )
-    max_total_queries = min(
-        int(retrieval_cfg.get("maxTotalQueries") or settings.max_total_queries),
-        speed.maxTotalQueries,
+    max_total_queries = int(
+        retrieval_cfg.get("maxTotalQueries") or settings.max_total_queries
     )
-    max_chunks = min(
+    max_chunks = (
         body.maxChunks
         if body.maxChunks is not None
-        else int(retrieval_cfg.get("maxChunks") or settings.max_chunks),
-        speed.maxChunks,
+        else int(retrieval_cfg.get("maxChunks") or settings.max_chunks)
     )
-    top_k = min(int(retrieval_cfg.get("topK") or settings.top_k), speed.topK)
+    top_k = int(retrieval_cfg.get("topK") or settings.top_k)
     min_score = float(
         body.minScore
         if body.minScore is not None
@@ -956,8 +951,7 @@ async def consultant_dry_run(
         "topK": top_k,
         "minRerank": min_score,
         "includeDraft": include_draft,
-        "speedMode": speed.id,
-        "composeAnswer": bool(speed.composeAnswer),
+        "composeAnswer": True,
         "configVersion": (config_doc or {}).get("version"),
         "configSource": "published" if config_doc else "in-memory default (not persisted)",
     }
@@ -1144,8 +1138,6 @@ async def consultant_dry_run(
             include_draft=include_draft,
             min_score=min_score,
             top_k=top_k,
-            num_candidates=speed.vectorCandidates,
-            candidate_limit=speed.candidateLimit,
         )
         backend = _RetrievalBackend(retriever)
         problem_summaries: list[dict[str, Any]] = []
@@ -1307,7 +1299,7 @@ async def consultant_dry_run(
                         "maxTokens": 600,
                     }
                 )
-                if speed.composeAnswer and not lookup_mode:
+                if not lookup_mode:
                     snapshot_text = (
                         CS.snapshot_context(snapshot)
                         or "No structured case context was confirmed."
@@ -1399,7 +1391,6 @@ class AssistantDryRunIn(BaseModel):
     webSearch: bool = False
     provider: str | None = None
     model: str | None = None
-    speedMode: str | None = "moderate"
     reasoningEffort: str | None = None
 
 
@@ -1419,7 +1410,6 @@ async def assistant_dry_run(
     )
     reasoning_effort = body.reasoningEffort or settings.external_llm_reasoning_effort or "low"
     message = body.message.strip()
-    speed = models.speed_profile(body.speedMode)
     history: list[dict[str, Any]] = []
     pinned = ""
     if body.conversationId:
@@ -1506,7 +1496,7 @@ async def assistant_dry_run(
                 ),
             ],
             retrieval_text,
-            speed.maxQueriesPerProblem,
+            int(settings.max_queries_per_problem),
         )
         queries = [
             guideline_rag.expand_query(query, glossary) for query in raw_queries
@@ -1524,14 +1514,12 @@ async def assistant_dry_run(
             workspace_id=workspace_id,
             include_draft=False,
             min_score=0.30,
-            top_k=speed.topK,
-            num_candidates=speed.vectorCandidates,
-            candidate_limit=speed.candidateLimit,
+            top_k=int(settings.top_k),
         )
         backend = _RetrievalBackend(retriever)
         try:
             ret = await pipeline.retrieve_problem(
-                problem, backend, speed.maxChunks, 0.30
+                problem, backend, int(settings.max_chunks), 0.30
             )
         except Exception as exc:  # noqa: BLE001
             ret = {

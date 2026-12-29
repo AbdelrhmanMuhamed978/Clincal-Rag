@@ -6,7 +6,6 @@ static profile is only a fallback when the provider is unreachable.
 """
 from __future__ import annotations
 
-import json
 import re
 import time
 from typing import Any
@@ -45,71 +44,6 @@ class ModelProfile(BaseModel):
     apiBase: str | None = None
     source: str = "provider"
     enabled: bool = True
-
-
-class SpeedProfile(BaseModel):
-    id: str
-    name: str
-    description: str
-    maxQueriesPerProblem: int
-    maxTotalQueries: int
-    maxProblems: int
-    vectorCandidates: int
-    candidateLimit: int
-    topK: int
-    maxChunks: int
-    reasoningEffort: str
-    composeAnswer: bool = True
-    critiquePass: bool = False
-
-
-SPEED_PROFILES: dict[str, SpeedProfile] = {
-    "quick": SpeedProfile(
-        id="quick",
-        name="Quick",
-        description="Fastest: fewer planned queries and lower reasoning, but keeps the same evidence depth and verifier.",
-        maxQueriesPerProblem=2,
-        maxTotalQueries=8,
-        maxProblems=4,
-        vectorCandidates=300,
-        candidateLimit=80,
-        topK=12,
-        maxChunks=12,
-        reasoningEffort="low",
-        composeAnswer=False,
-    ),
-    "moderate": SpeedProfile(
-        id="moderate",
-        name="Moderate",
-        description="Default: facet queries, reranking and a structured verified answer.",
-        maxQueriesPerProblem=4,
-        maxTotalQueries=24,
-        maxProblems=8,
-        vectorCandidates=300,
-        candidateLimit=80,
-        topK=12,
-        maxChunks=12,
-        reasoningEffort="low",
-    ),
-    "thinker": SpeedProfile(
-        id="thinker",
-        name="Thinker",
-        description="Most thorough: more queries and evidence, higher reasoning, optional critique.",
-        maxQueriesPerProblem=6,
-        maxTotalQueries=40,
-        maxProblems=10,
-        vectorCandidates=450,
-        candidateLimit=120,
-        topK=16,
-        maxChunks=16,
-        reasoningEffort="high",
-        critiquePass=True,
-    ),
-}
-
-
-def speed_profile(value: str | None) -> SpeedProfile:
-    return SPEED_PROFILES.get((value or "moderate").lower(), SPEED_PROFILES["moderate"])
 
 
 _CATALOG_ERRORS: dict[str, str | None] = {"external": None, "groq": None}
@@ -391,30 +325,19 @@ async def get_model(
 
 
 def normalize_reasoning(
-    profile: ModelProfile, requested: str | None, speed: SpeedProfile
+    profile: ModelProfile, requested: str | None
 ) -> str | None:
     efforts = profile.reasoningEfforts or []
     if not efforts:
         return None
     value = (requested or "").strip().lower()
     if value in {"", "auto", "default", "medium"}:
-        candidate = speed.reasoningEffort
-        if candidate == "default":
-            candidate = "low"
-        if candidate in efforts:
-            return candidate
-        return efforts[0]
+        return "low" if "low" in efforts else efforts[0]
     if value == "xhigh" and "xhigh" not in efforts:
         value = "max" if "max" in efforts else "high"
     if value in efforts:
         return value
-    if speed.id == "quick":
-        priorities = ("minimal", "low", "medium", "high", "max", "xhigh", "none")
-    elif speed.id == "thinker":
-        priorities = ("xhigh", "max", "high", "medium", "low", "minimal", "none")
-    else:
-        priorities = ("low", "medium", "high", "max", "xhigh", "minimal", "none")
-    for candidate in priorities:
+    for candidate in ("low", "medium", "high", "max", "xhigh", "minimal", "none"):
         if candidate in efforts:
             return candidate
     return efforts[0]
