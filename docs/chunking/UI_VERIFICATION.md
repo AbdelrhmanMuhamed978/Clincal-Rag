@@ -260,3 +260,24 @@ Requested: (1) stop forcing a fixed number of queries — let the LLM decide how
    - Browser: Documents card shows `parsed` + **Choose chunking method**; plan page shows **Chunking method** selector with the four options, page-by-page checkbox and **Chunk document**; Ask page shows **Max queries**.
    - API method rebuilds on the same temp doc: `whole_page` → 3 chunks, all `pageStart == pageEnd == page`; `related_pages` → 1 chunk spanning pages 1–3; `tokenizer` → 2 chunks with a cross-page window; `structure_v3` → 7 chunks (cross-page units as before). All `metadata.planStrategy` matched the selected method; document status `review`; temp doc deleted afterwards.
    - Live Ask (`POST /workspaces/{ws}/analyze` with `maxQueries: 2`): run done, `plan_debug = {llm_queries: 1, fallback_used: false, max_queries: 2}`, plan queries = 1 (the LLM's own single query, no deterministic padding), evidence covered 1/1.
+
+
+## Addendum 9 (2026-12-29): Real Qwen3 tokenizer in the API image — whole page / related pages per chunk
+
+Requested: add `transformers` (tokenizer only, no torch) and make `whole_page` keep a whole page in one chunk and `related_pages` keep related pages in one chunk.
+
+1. **Tokenizer**
+   - `transformers==4.57.6` added to `services/api/requirements.txt` and `services/api/pyproject.toml`; API image rebuilt (no torch installed in the API image — verified `import torch` fails while `AutoTokenizer` works).
+   - `embed_tokens._read_max_seq_length` now accepts `tokenizer.model_max_length` up to 131072 (Qwen3 reports 131072) instead of falling back to 350 when >4096; huge placeholders (e.g. 1e30) still fall back.
+   - `chunking.chunk_document` caps the effective limit at the active embedder profile's `document_max_seq_length` (Qwen3 `qwen3_embedding_0_6b`: 32768 — the same value the inference server sets as `model.max_seq_length`), while counting with the real tokenizer.
+   - GPU overlay now mounts the Hugging Face cache into `api` and `worker` too (`${HF_CACHE_DIR:-model_cache}:/root/.cache/huggingface`), so the tokenizer loads from the shared cache without network.
+2. **Effect on chunking**
+   - `whole_page`: a normal page fits in one chunk (1079-char page ≈ 280 real tokens ≪ 32768 limit) — one chunk per page; only a page above `embedder_limit − 48` tokens would split within the page.
+   - `related_pages`: consecutive pages of the same section merge into one chunk up to the 32768 limit (whole section / related pages in one chunk).
+   - `structure_v3` target/max (220/500) and `tokenizer` windows (target 220) are unchanged; `overLimit` flags now use real token counts.
+3. **Tests**
+   - Added `test_whole_page_keeps_page_whole_at_profile_limit`, `test_related_pages_groups_pages_at_profile_limit`, `test_tokenizer_large_model_max_length_is_accepted` to `tests/test_page_chunkers.py`.
+   - Full suite with `transformers` installed in the test container: **578 passed, 12 xfailed, 1 failed** — only the pre-existing E5 dev-ratio invariant remains (`test_check_embedder_truncation` now passes because the tokenizer is available).
+4. **Live verification**
+   - API container: `get_token_counter("Qwen/Qwen3-Embedding-0.6B").info()` → `source: transformers.AutoTokenizer(Qwen/Qwen3-Embedding-0.6B) / tokenizer.model_max_length`, `maxSeqLength: 131072`, `estimated: False`; profile limit 32768 → effective chunker limit 32768; `torch` not installed.
+   - Temp 3-page PDF (1079 / 1024 / 793 chars per page) uploaded → parsed → chunked: `whole_page` → **3 chunks, one per page** (`pages 1–1`, `2–2`, `3–3`); `related_pages` → **1 chunk spanning pages 1–3** (2898 chars). Temp doc deleted.

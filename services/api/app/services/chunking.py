@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.rag import chunker, embed_tokens, evidence_eligibility, rec_adapters
-from app.rag.embedder_profiles import embedding_identity
+from app.rag.embedder_profiles import embedding_identity, get_embedder_profile
 from app.repositories import content
 from app.repositories.common import new_id, now
 from app.services import guidelines as guidelines_service
@@ -178,13 +178,25 @@ async def chunk_document(
         # Size units against the real embedder tokenizer and its max_seq_length
         # so no embedding input is silently truncated.
         counter = embed_tokens.get_token_counter(settings.embedding_model)
+        # The inference server sets model.max_seq_length from the profile; cap
+        # the chunker at the same declared limit (e.g. Qwen3 32768) instead of
+        # the tokenizer's own 131072.
+        try:
+            profile_limit = int(
+                get_embedder_profile(
+                    getattr(settings, "embedding_profile", None)
+                ).document_max_seq_length
+            )
+        except Exception:
+            profile_limit = int(counter.max_seq_length)
+        embedder_limit = max(32, min(int(counter.max_seq_length), profile_limit))
         candidates = chunker.chunk_pages(
             pages,
             max_tokens=max_tokens,
             plan=plan,
             document=document,
             count_tokens=counter.count,
-            embedder_limit=counter.max_seq_length,
+            embedder_limit=embedder_limit,
         )
     else:
         candidates = chunker.chunk_pages(pages, max_tokens=max_tokens, plan=plan)

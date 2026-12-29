@@ -193,6 +193,61 @@ def test_flowchart_yes_no_labels_are_not_section_headings() -> None:
     assert units[0]["section"].startswith("FIGURE 1")
 
 
+def test_whole_page_keeps_page_whole_at_profile_limit() -> None:
+    long_text = " ".join(
+        f"Norepinephrine is recommended as the first-line vasopressor in septic shock scenario {i}."
+        for i in range(1, 25)
+    )
+    page = _page(1, long_text)
+    units = page_chunkers.build_units(
+        [page],
+        method="whole_page",
+        plan=_plan(),
+        count_tokens=_count,
+        embedder_limit=32768,
+    )
+    children = [u for u in units if u["unitType"] == "child"]
+    assert len(children) == 1, "a whole page fits in one chunk at the profile limit"
+    assert children[0]["pageStart"] == children[0]["pageEnd"] == 1
+    assert children[0]["text"] == long_text
+
+
+def test_related_pages_groups_pages_at_profile_limit() -> None:
+    pages = [
+        _page(1, "Initial Management\nStart norepinephrine as first-line vasopressor."),
+        _page(2, "Continue fluid resuscitation and reassess lactate within two hours."),
+        _page(3, "Measure serum lactate at presentation."),
+    ]
+    units = page_chunkers.build_units(
+        pages,
+        method="related_pages",
+        plan=_plan(chunkerStrategy="related_pages"),
+        count_tokens=_count,
+        embedder_limit=32768,
+    )
+    children = [u for u in units if u["unitType"] == "child"]
+    assert len(children) == 1
+    assert children[0]["pageStart"] == 1
+    assert children[0]["pageEnd"] == 3
+
+
+def test_tokenizer_large_model_max_length_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.rag import embed_tokens
+
+    class _FakeTokenizer:
+        model_max_length = 131072
+
+    def _no_config(*args: Any, **kwargs: Any) -> str:
+        raise OSError("no sentence_bert_config.json")
+
+    monkeypatch.setattr(embed_tokens, "_hf_hub_download", _no_config)
+    limit, source = embed_tokens._read_max_seq_length(
+        "Qwen/Qwen3-Embedding-0.6B", _FakeTokenizer()
+    )
+    assert limit == 131072
+    assert source == "tokenizer.model_max_length"
+
+
 def test_coerce_plan_accepts_manual_method_only() -> None:
     assert document_profile._fallback_plan().chunkerStrategy == "structure_v3"
     assert (

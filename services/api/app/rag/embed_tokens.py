@@ -94,7 +94,9 @@ def _read_max_seq_length(
         candidate = int(getattr(tokenizer, "model_max_length", 0) or 0)
     except (TypeError, ValueError):
         candidate = 0
-    if 8 <= candidate <= 4096:
+    # Real long-context tokenizers report their context size here (Qwen3:
+    # 131072). Values above 131072 are placeholders such as 1e30.
+    if 8 <= candidate <= 131072:
         return candidate, "tokenizer.model_max_length"
     return DEFAULT_MAX_SEQ_LENGTH, "assumed fallback"
 

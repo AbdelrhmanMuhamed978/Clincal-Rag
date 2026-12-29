@@ -41,10 +41,15 @@ services:
   api:
     environment:
       COLAB_BASE_URL: http://inference:8000
+    volumes:
+      # Tokenizer cache for real chunk token counts (same cache as inference).
+      - ${HF_CACHE_DIR:-model_cache}:/root/.cache/huggingface
 
   worker:
     environment:
       COLAB_BASE_URL: http://inference:8000
+    volumes:
+      - ${HF_CACHE_DIR:-model_cache}:/root/.cache/huggingface
 
 volumes:
   model_cache:

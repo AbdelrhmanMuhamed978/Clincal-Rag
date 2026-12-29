@@ -16,3 +16,5 @@ redis>=5,<7
 email-validator>=2.2,<3
 aiosmtplib>=3,<4
 aiofiles>=24,<25
+# Tokenizer only (no torch): real chunk token counts + model limits in embed_tokens.
+transformers==4.57.6
