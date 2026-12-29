@@ -36,7 +36,7 @@ Rules:
 - For HIV with advanced disease or a low CD4 count, include opportunistic infection prophylaxis (for example cotrimoxazole), TB screening, ART initiation or timing, and CD4 alternatives when relevant.
 - Include antiplatelet or anticoagulant management when the patient takes such drugs and has a bleeding risk.
 - Titles are short and contain no age words.
-- For each problem return 1 to {max_queries} focused search queries. You decide the number from the distinct clinical facets needed (for example diagnosis, severity, treatment, dosing, monitoring, safety, special population, timing). Do not just repeat the question.
+- For each problem return the focused search queries YOU decide are needed: between 1 and {max_queries}, one per distinct clinical facet that matters (for example diagnosis, severity, treatment, dosing, monitoring, safety, special population, timing). Do NOT pad to the maximum and do NOT repeat the question; use fewer queries when fewer facets are needed.
 - Also return facets aligned with those queries: [{{"name":"short facet name","query":"one of the queries","required":true}}].
 - Queries must keep the diagnosis, population, severity, and the exact decision needed. Never replace the case with a generic phrase such as "what is the most appropriate action".
 - Queries must not contain patient identifiers.
@@ -51,8 +51,8 @@ Output ONLY JSON in this form and nothing else:
 {{"problems":[{{"title":"...","queries":["..."],"facets":[{{"name":"treatment","query":"...","required":true}}],"maxItems":6}}]}}
 """
 
-QUERY_PLAN_PROMPT = """Rewrite the clinician's message into 1 to {max_queries} distinct search queries for a clinical practice guideline database.
-Use one query per facet that matters (for example diagnosis, treatment, dosing, monitoring, safety, special population).
+QUERY_PLAN_PROMPT = """Write the search queries needed to answer the clinician's message using a clinical practice guideline database.
+Decide yourself how many queries are needed: between 1 and {max_queries}, one per distinct facet that matters (for example diagnosis, treatment, dosing, monitoring, safety, special population). Use fewer when fewer facets matter and never pad to the maximum; do not just repeat the question.
 Fix typos and expand abbreviations, but keep the clinical topic and any patient group. Never make the query generic.
 Return ONLY JSON: {{"queries":["..."],"facets":[{{"name":"treatment","query":"...","required":true}}]}}
 
@@ -1133,16 +1133,21 @@ def _merge_plan(
     llm: list[dict],
     rules: list[dict],
     n: int,
+    max_queries: int | None = None,
 ) -> list[dict]:
     merged: list[dict] = []
     seen_queries: set[str] = set()
     seen_families: set[str] = set()
+    query_limit = max_queries if max_queries is not None else 8
 
     def merge_into(existing: dict, problem: dict) -> None:
         existing_queries = existing.setdefault("queries", [])
         existing_keys = {_norm(query) for query in existing_queries}
         for query in problem.get("queries") or []:
-            if _norm(query) not in existing_keys and len(existing_queries) < 8:
+            if (
+                _norm(query) not in existing_keys
+                and len(existing_queries) < query_limit
+            ):
                 existing_queries.append(query)
                 existing_keys.add(_norm(query))
         existing_facets = existing.setdefault("facets", [])
@@ -1150,13 +1155,12 @@ def _merge_plan(
         for facet in problem.get("facets") or []:
             if (
                 _norm(facet.get("query", "")) not in existing_facet_keys
-                and len(existing_facets) < 8
+                and len(existing_facets) < query_limit
             ):
                 existing_facets.append(facet)
                 existing_facet_keys.add(_norm(facet.get("query", "")))
 
-    def add(problem: dict) -> None:
-        query_keys = {_norm(q) for q in problem.get("queries") or [problem.get("query", "")]}
+    def find_existing(problem: dict) -> dict | None:
         family = _family(_primary(problem.get("title", "")))
         title_stems = _stems(_primary(problem.get("title", ""))) - TITLE_STOP
         existing = None
@@ -1175,8 +1179,15 @@ def _merge_plan(
                 if overlap >= 0.6:
                     existing = item
                     break
+        return existing
+
+    def add(problem: dict, *, merge: bool = True) -> None:
+        query_keys = {_norm(q) for q in problem.get("queries") or [problem.get("query", "")]}
+        family = _family(_primary(problem.get("title", "")))
+        existing = find_existing(problem)
         if existing is not None:
-            merge_into(existing, problem)
+            if merge:
+                merge_into(existing, problem)
             return
         if query_keys & seen_queries:
             return
@@ -1185,10 +1196,17 @@ def _merge_plan(
         if family:
             seen_families.add(family)
 
-    for problem in explicit + llm + rules:
+    # LLM problems + an explicit question are merged together (LLM queries win
+    # up to the user's max); rule-generated problems only add topics that are
+    # not already covered so they never pad an LLM problem with fixed queries.
+    for problem in explicit + llm:
         add(problem)
         if len(merged) >= n:
             break
+    for problem in rules:
+        if len(merged) >= n:
+            break
+        add(problem, merge=False)
     return merged
 
 
@@ -1395,7 +1413,7 @@ async def make_plan(
             )
         ]
 
-    plan = _merge_plan(explicit, llm, rules, n)
+    plan = _merge_plan(explicit, llm, rules, n, max_queries)
     source_parts = []
     if explicit:
         source_parts.append("question")
@@ -3430,12 +3448,30 @@ async def question_plan(text, backend, prompts=None, max_queries=6):
             reasoning_tokens=meta.get("reasoning_tokens"),
         )
     problem = question_problem(text, max_queries=max_queries)
-    queries = _sanitize_queries(
-        list(llm_queries) + list(problem["queries"]), problem["title"], max_queries
+    llm_clean = (
+        _sanitize_queries(
+            [str(query) for query in llm_queries],
+            problem["title"],
+            max_queries,
+        )
+        if llm_queries
+        else []
     )
-    problem["queries"] = queries
-    problem["query"] = queries[0]
-    problem["facets"] = _facets_for(queries, raw_facets, prefix="query")
+    if llm_clean:
+        # The LLM decides how many queries it needs (1..max_queries); do not
+        # pad with deterministic queries when the rewrite succeeded.
+        problem["queries"] = llm_clean
+        problem["query"] = llm_clean[0]
+        problem["facets"] = _facets_for(llm_clean, raw_facets, prefix="query")
+        fallback_used = False
+    else:
+        queries = _sanitize_queries(
+            list(problem["queries"]), problem["title"], max_queries
+        )
+        problem["queries"] = queries
+        problem["query"] = queries[0] if queries else problem["query"]
+        problem["facets"] = _facets_for(queries, None, prefix="query")
+        fallback_used = True
     for index, facet in enumerate(problem["facets"]):
         facet["required"] = index == 0
     if problem["facets"]:
@@ -3445,6 +3481,7 @@ async def question_plan(text, backend, prompts=None, max_queries=6):
         "llm_chars": len(raw),
         "llm_error": rewrite_error,
         "llm_queries": len(llm_queries),
+        "fallback_used": fallback_used,
         "max_queries": max_queries,
         "llm_meta": meta,
     }
@@ -3517,7 +3554,13 @@ async def analyze(
         )
         plan_source = "single_question"
     plan = cap_total_queries(plan, max_total_queries)
-    plan = add_empiric_facet(plan, queries_per_problem)
+    llm_planned = (
+        "llm" in (plan_source or "")
+        if case_mode
+        else bool((plan_debug or {}).get("llm_queries"))
+    )
+    if not llm_planned:
+        plan = add_empiric_facet(plan, queries_per_problem)
     plan = GD.expand_plan(plan, glossary or [])
     await emit(f"Retrieving guideline passages for {len(plan)} problem(s)")
     rets = await asyncio.gather(

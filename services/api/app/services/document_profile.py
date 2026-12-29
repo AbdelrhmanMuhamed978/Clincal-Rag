@@ -254,16 +254,26 @@ def _clean_layout(value: Any) -> str:
     return text if text in {"single-column", "two-column", "mixed"} else ""
 
 
+CHUNKER_METHODS = frozenset(
+    {"structure_v3", "whole_page", "related_pages", "tokenizer"}
+)
+
+
 def _coerce_plan(
-    value: Any, page_count: int, *, page_by_page: bool = False
+    value: Any,
+    page_count: int,
+    *,
+    page_by_page: bool = False,
+    chunker_strategy: str | None = None,
 ) -> ChunkingPlan:
     """Build the fixed deterministic plan; the LLM may only pick exclusions.
 
     Any chunk-splitting fields in the reply (strategy, maxTokens, minTokens,
     overlapTokens, preserveTables, detectHeadings) are ignored so the LLM can
-    never alter how structure_v3 cuts text. ``page_by_page`` is a human
-    deterministic choice passed explicitly by the manual profile endpoints;
-    the LLM profile parser never sets it (defaults to False).
+    never alter how structure_v3 cuts text. ``page_by_page`` and
+    ``chunker_strategy`` are human deterministic choices passed explicitly by
+    the manual profile endpoints; the LLM profile parser never sets them
+    (defaults: structure_v3, pageByPage False).
     """
     data = value if isinstance(value, dict) else {}
     excluded: list[int] = []
@@ -274,6 +284,9 @@ def _coerce_plan(
             continue
         if 1 <= number <= page_count:
             excluded.append(number)
+    method = str(chunker_strategy or CHUNKER_STRATEGY).strip().lower()
+    if method not in CHUNKER_METHODS:
+        method = CHUNKER_STRATEGY
     return ChunkingPlan(
         strategy="page_bounded",
         maxTokens=CHUNK_MAX_TOKENS,
@@ -284,11 +297,11 @@ def _coerce_plan(
         detectHeadings=True,
         notes=str(data.get("notes") or "")[:300],
         gradeSystem=_clean_grade_system(data.get("gradeSystem")),
-        chunkerStrategy=CHUNKER_STRATEGY,
+        chunkerStrategy=method,
         targetTokens=CHUNK_TARGET_TOKENS,
         embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
         parentExpansion=PARENT_EXPANSION,
-        pageByPage=bool(page_by_page),
+        pageByPage=bool(page_by_page) and method == "structure_v3",
     )
 
 

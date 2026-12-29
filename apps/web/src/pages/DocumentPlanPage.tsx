@@ -67,6 +67,9 @@ export function DocumentPlanPage() {
   const [gradeSystem, setGradeSystem] = useState("");
   const [notes, setNotes] = useState("");
   const [pageByPage, setPageByPage] = useState(false);
+  const [chunkerStrategy, setChunkerStrategy] = useState<
+    "structure_v3" | "whole_page" | "related_pages" | "tokenizer"
+  >("structure_v3");
   const [error, setError] = useState("");
 
   const documentQuery = useQuery<DocumentItem>({
@@ -112,6 +115,12 @@ export function DocumentPlanPage() {
     setGradeSystem(profile.plan.gradeSystem || "");
     setNotes(profile.plan.notes || "");
     setPageByPage(Boolean(profile.plan.pageByPage));
+    const method = profile.plan.chunkerStrategy;
+    setChunkerStrategy(
+      method === "whole_page" || method === "related_pages" || method === "tokenizer"
+        ? method
+        : "structure_v3",
+    );
   }, [profile, document]);
 
   useEffect(() => {
@@ -166,6 +175,7 @@ export function DocumentPlanPage() {
     gradeSystem: gradeSystem || "",
     notes,
     pageByPage,
+    chunkerStrategy,
   });
 
   const saveMutation = useMutation({
@@ -202,7 +212,6 @@ export function DocumentPlanPage() {
   const planSource = profile?.planSource || document?.planSource || "none";
   const parsedTitle =
     document?.title || suggested.title || profile?.metadata.title || document?.fileName || "";
-  const chunkerStrategy = profile?.plan.chunkerStrategy || "structure_v3";
   const targetTokens = profile?.plan.targetTokens ?? 220;
   const maxTokens = profile?.plan.maxTokens ?? 500;
   const headerContent = profile?.plan.embeddingHeaderContent || "basic";
@@ -450,8 +459,35 @@ export function DocumentPlanPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
+                <div>
+                  <Label htmlFor="chunkerStrategy">Chunking method</Label>
+                  <select
+                    id="chunkerStrategy"
+                    className="input"
+                    value={chunkerStrategy}
+                    onChange={(event) =>
+                      setChunkerStrategy(
+                        event.target.value as
+                          | "structure_v3"
+                          | "whole_page"
+                          | "related_pages"
+                          | "tokenizer",
+                      )
+                    }
+                    disabled={busy}
+                  >
+                    <option value="structure_v3">structure_v3 — recommendation / child / table / parent units</option>
+                    <option value="whole_page">whole_page — one chunk per page (split within the page if too long)</option>
+                    <option value="related_pages">related_pages — merge consecutive pages of the same section</option>
+                    <option value="tokenizer">tokenizer — sliding token windows across pages</option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Deterministic and table/figure aware: tables become their own chunks and
+                    figure captions stay intact. Pick the method, then click{" "}
+                    {document?.chunkStats?.total ? "Rebuild chunks" : "Chunk document"}.
+                  </p>
+                </div>
                 <div className="grid gap-x-8 md:grid-cols-2">
-                  <FixedRow label="Strategy" value={pageByPage ? `${chunkerStrategy} · page by page` : chunkerStrategy} />
                   <FixedRow label="Target tokens" value={String(targetTokens)} />
                   <FixedRow label="Max tokens" value={String(maxTokens)} />
                   <FixedRow label="Embedding context header" value={headerContent} />
@@ -460,27 +496,28 @@ export function DocumentPlanPage() {
                   <FixedRow label="Chunk text" value="Verbatim (never rewritten)" />
                   <FixedRow label="LLM chunking control" value="None" />
                 </div>
-                <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
-                  <input
-                    id="pageByPage"
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={pageByPage}
-                    onChange={(event) => setPageByPage(event.target.checked)}
-                    disabled={busy}
-                  />
-                  <div>
-                    <Label htmlFor="pageByPage" className="mb-0">
-                      Chunk page by page
-                    </Label>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Pages become a hard boundary: every chunk stays inside one page (long pages
-                      are split within the page). Headings, tables and recommendation units are
-                      still detected per page. Default off keeps the current structure_v3
-                      chunking. Save or Rebuild chunks after changing it.
-                    </p>
+                {chunkerStrategy === "structure_v3" && (
+                  <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                    <input
+                      id="pageByPage"
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={pageByPage}
+                      onChange={(event) => setPageByPage(event.target.checked)}
+                      disabled={busy}
+                    />
+                    <div>
+                      <Label htmlFor="pageByPage" className="mb-0">
+                        Chunk page by page
+                      </Label>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Pages become a hard boundary: every chunk stays inside one page (long pages
+                        are split within the page). Headings, tables and recommendation units are
+                        still detected per page. Applies to structure_v3 only.
+                      </p>
+                    </div>
                   </div>
-                </div>
+                )}
                 <p className="flex items-start gap-1.5 text-xs text-slate-500">
                   <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   The cut rules are fixed in code. The LLM profile can only change metadata,
@@ -539,8 +576,8 @@ export function DocumentPlanPage() {
                     onClick={() => chunkMutation.mutate()}
                     disabled={busy || chunkMutation.isPending}
                   >
-                    {chunkMutation.isPending ? <Spinner /> : <Scissors className="h-4 w-4" />} Rebuild
-                    chunks with deterministic chunker
+                    {chunkMutation.isPending ? <Spinner /> : <Scissors className="h-4 w-4" />}{" "}
+                    {document?.chunkStats?.total ? "Rebuild chunks" : "Chunk document"}
                   </Button>
                 </div>
                 <p className="text-xs text-slate-400">

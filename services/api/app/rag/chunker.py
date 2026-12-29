@@ -23,6 +23,8 @@ CHUNKER_VERSION = "2"
 # when plan["chunkerStrategy"] == "structure_v3".
 CHUNKER_VERSION_V3 = "3"
 STRUCTURE_V3_STRATEGIES = frozenset({"structure_v3", "structure", "v3"})
+# Alternative tokenizer-sized page chunkers (page_chunkers.py).
+PAGE_CHUNKER_METHODS = frozenset({"whole_page", "related_pages", "tokenizer"})
 PAGE_BOUNDED_V2_STRATEGY = "page_bounded_v2"
 BOILERPLATE_BAND_RATIO = 0.12
 BOILERPLATE_MIN_PAGES = 3
@@ -1009,6 +1011,21 @@ def chunk_pages(
     chunker_strategy = (
         str(plan.get("chunkerStrategy") or PAGE_BOUNDED_V2_STRATEGY).strip().lower()
     )
+    if chunker_strategy in PAGE_CHUNKER_METHODS:
+        from app.rag import evidence_eligibility, page_chunkers
+
+        units = page_chunkers.build_units(
+            pages,
+            method=chunker_strategy,
+            plan=plan,
+            document=document,
+            count_tokens=count_tokens,
+            embedder_limit=embedder_limit,
+        )
+        evidence_eligibility.annotate_units(units, pages)
+        if return_stack:
+            return units, structure.SectionStack.coerce(section_stack)
+        return units
     if chunker_strategy in STRUCTURE_V3_STRATEGIES:
         from app.rag import chunk_units
 

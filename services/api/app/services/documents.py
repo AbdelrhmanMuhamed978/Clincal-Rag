@@ -105,7 +105,6 @@ async def parse_document(
         data = await files.read_bytes(document["storageKey"])
         pdf = pymupdf.open(stream=data, filetype="pdf")
         page_count = pdf.page_count
-        plan: dict[str, Any] | None = None
         try:
             pages = extract_pages_from_pdf(pdf, document_id=document_id)
 
@@ -117,7 +116,7 @@ async def parse_document(
             )
             if progress:
                 await progress(40, f"Extracted {len(pages)} pages")
-                await progress(45, "Profiling document and planning chunking")
+                await progress(45, "Profiling document")
 
             manual_plan = (
                 document.get("chunkingPlan")
@@ -125,7 +124,6 @@ async def parse_document(
                 else None
             )
             if manual_plan:
-                plan = manual_plan
                 document["planSource"] = "manual"
             elif inference is not None:
                 try:
@@ -136,34 +134,24 @@ async def parse_document(
                         pages=pages,
                         inference=inference,
                     )
-                    plan = profile["plan"]
                     document["planSource"] = profile["planSource"]
                 except Exception:
                     log.exception(
                         "document_profile_unexpected_failure",
                         document_id=document_id,
                     )
-                    plan = None
         finally:
             pdf.close()
 
+        # Parsing stops here: pages are extracted and the document is profiled
+        # (metadata/scope/exclusions), but chunking is NOT automatic. The user
+        # selects the chunking method and triggers POST .../chunk explicitly.
         await content.set_document_status(
             db,
             workspace_id=workspace_id,
             document_id=document_id,
-            status="chunking",
+            status="parsed",
             pageCount=page_count,
-        )
-        await chunking.chunk_document(
-            db,
-            document=document,
-            pages=pages,
-            plan=plan,
-            progress=progress,
-            inference=inference,
-        )
-        await content.set_document_status(
-            db, workspace_id=workspace_id, document_id=document_id, status="review"
         )
         return {"pages": len(pages), "pageCount": page_count}
     except Exception:

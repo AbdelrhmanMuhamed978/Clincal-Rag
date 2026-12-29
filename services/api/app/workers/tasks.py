@@ -10,7 +10,8 @@ from app.core.telemetry import setup_telemetry
 from app.db.indexes import ensure_regular_indexes
 from app.db.migrations import ensure_schema
 from app.db.mongo import close_client, get_db, wait_for_mongo
-from app.repositories import content, runs as runs_repo
+from app.repositories import content
+from app.repositories import runs as runs_repo
 from app.services import analysis, audit, documents, jobs, retention
 from app.services.inference import get_inference_service
 
@@ -255,9 +256,6 @@ async def parse_document_task(ctx: dict[str, Any], job_id: str) -> None:
                     "pageCount": int(result.get("pageCount") or 0),
                 },
             )
-        await _maybe_enqueue_semantic(
-            ctx, workspace_id=workspace_id, document_id=document_id
-        )
     except asyncio.CancelledError:
         await _handle_canceled(ctx, job, job_id)
         raise

@@ -236,3 +236,27 @@ Requested: turn the reranker off and remove the speed mode (Quick / Moderate / T
    - `GET .../dev/llm-inspector/status` → `rerankerEnabled: false`; `GET .../models` has no `speeds` key.
    - Consultant dry-run (ICU corpus, "Initial management of septic shock in adults"): **embed 4 / rerank 0**, 12 chunks, `gateZone: "pass"`, `gate.disabled: true`, post-draft `ok` (semantic_gate/summary/composer prompts), `llmCalls: 0`. Assistant dry-run: **embed 3 / rerank 0**, 12 chunks, gate pass.
    - Browser: Ask page shows only Reasoning (no Speed), Assistant has no speed selector/row, Inspector shows `reranker: off` and no Speed mode selects. No console/page errors.
+
+
+## Addendum 8 (2026-12-29): LLM-decided query count (user max) + manual chunking methods after parsing
+
+Requested: (1) stop forcing a fixed number of queries — let the LLM decide how many queries it needs, with only a user-set maximum; (2) add tokenizer-window, whole-page and related-pages chunking methods alongside `structure_v3`, table/figure aware; (3) parse should not auto-chunk — the user selects the chunking method after parsing. Confirmed choices: all three new methods, "Parse + profile, no chunk", max queries per problem, keep top-12 per query.
+
+1. **Query planning**
+   - `AnalyzeIn.maxQueries` (1–20, optional) added; Ask form has a **Max queries** input (default 4) sent with `/analyze`; `prepare_run`/`create_run` store `maxQueries` on the run; `run_analysis` uses it as the per-problem upper bound (and raises the total-query cap to `max(config, maxQueries × maxProblems)` capped at 120).
+   - `pipeline.question_plan`: when the LLM returns queries they are used **only** (sanitized and capped at max) — no deterministic padding; `question_problem` deterministic queries are used only when the rewrite fails/returns empty. `QUERY_PLAN_PROMPT`/`PLAN_PROMPT` instruct the LLM to choose 1..max queries without padding.
+   - `_merge_plan(..., max_queries)`: merged query/facet lists cap at `max_queries`; rule-generated problems only add topics not already covered (they never append fixed queries to an LLM problem). `add_empiric_facet` runs only when the plan was not LLM-generated.
+2. **Chunking methods + parse workflow**
+   - `parse_document` now extracts pages and runs the LLM profile, then stops with status `parsed` (no `chunk_document` call, no semantic enqueue). `chunk_only` (`POST .../chunk`) remains the explicit chunking step.
+   - New `rag/page_chunkers.py`: `whole_page` (one chunk per page, split within the page when over the tokenizer cap), `related_pages` (merge consecutive pages of the same section while ≤ cap), `tokenizer` (sentence-aligned sliding windows across pages with optional `overlapTokens`). All use the embedder tokenizer limit, emit `child`/`table` units (`chunkerVersion="3"`), keep tables as separate `table` units with `tableContext`/`tableBBox`/`tableRows`, never split figure captions and flag `figureAdjacent`. `chunker.chunk_pages` dispatches new methods; `chunk_document` sizes them with the token counter and sets `metadata.planStrategy = method`.
+   - `ChunkingPlan.chunkerStrategy` / `DocumentProfileUpdate.chunkerStrategy` accept `structure_v3 | whole_page | related_pages | tokenizer`; manual PATCH profile/chunking-plan persists + audits it (`pageByPage` only allowed with structure_v3); LLM profile parsing cannot set the method.
+   - UI: parsed badge + "Choose chunking method" action on Documents; `DocumentPlanPage` method selector + "Chunk document"/"Rebuild chunks" (page-by-page checkbox only for structure_v3); Ask "Max queries" input.
+3. **Tests**
+   - New `tests/test_page_chunkers.py` (8 tests: whole page + table unit, long-page split, related pages grouping/heading boundary, tokenizer cross-page verbatim windows, excluded pages + dispatch + eligibility, `_coerce_plan` manual-only method, PATCH profile persistence/audit, parse stops at `parsed` with zero chunks).
+   - New `tests/test_query_planning.py` (5 tests: LLM-only queries, deterministic fallback on empty LLM, cap at max, `_merge_plan` no rule padding + cap, `maxQueries` bounds).
+   - Full backend suite: **573 passed, 12 xfailed, 2 failed** (same two known excluded cases: missing `transformers`; E5 dev-ratio invariant). Ruff clean; `tsc --noEmit` clean; 11 Vitest pass.
+4. **Live verification**
+   - Temp 3-page PDF uploaded to ICU workspace → `POST .../parse` done → document status **`parsed`**, `chunkStats.total = 0`, no chunks, profile present (`planSource=llm`, method `structure_v3`).
+   - Browser: Documents card shows `parsed` + **Choose chunking method**; plan page shows **Chunking method** selector with the four options, page-by-page checkbox and **Chunk document**; Ask page shows **Max queries**.
+   - API method rebuilds on the same temp doc: `whole_page` → 3 chunks, all `pageStart == pageEnd == page`; `related_pages` → 1 chunk spanning pages 1–3; `tokenizer` → 2 chunks with a cross-page window; `structure_v3` → 7 chunks (cross-page units as before). All `metadata.planStrategy` matched the selected method; document status `review`; temp doc deleted afterwards.
+   - Live Ask (`POST /workspaces/{ws}/analyze` with `maxQueries: 2`): run done, `plan_debug = {llm_queries: 1, fallback_used: false, max_queries: 2}`, plan queries = 1 (the LLM's own single query, no deterministic padding), evidence covered 1/1.

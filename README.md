@@ -28,9 +28,13 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 > - **LLM generation:** External OpenAI-compatible provider pointed at Groq
 >   (`https://api.groq.com/openai/v1`); models are discovered live from `/v1/models`
 >   and saved per workspace (`openai/gpt-oss-120b` in the main workspaces).
-> - **Chunking:** 100% deterministic `structure_v3` (target 220, max 500 tokens,
->   `basic` context header, parent expansion off). LLM only proposes document
->   metadata/scope/excluded pages/grade labels — never chunk boundaries or text.
+> - **Chunking:** 100% deterministic, method chosen manually after parsing:
+>   `structure_v3` (default; target 220, max 500 tokens, `basic` context header,
+>   parent expansion off, optional page-by-page toggle), plus `whole_page`,
+>   `related_pages` and `tokenizer` (all table/figure aware). Parsing extracts
+>   pages + LLM profile only — it does **not** auto-chunk. LLM only proposes
+>   document metadata/scope/excluded pages/grade labels — never chunk boundaries
+>   or text.
 > - **Semantic enrichment:** optional async LLM summary job, **off by default**
 >   (`CHUNK_SEMANTIC_ENABLED=false`); running jobs can be canceled from the
 >   Documents page.
@@ -51,7 +55,7 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 | Database | MongoDB Atlas Local (dev) / Atlas or self-managed MongoDB + `mongot` (prod) |
 | Jobs | ARQ + Redis (`parse`, `profile`, `chunk`, `chunk_qa`, `semantic` optional, `index`, `analyze`; jobs can be canceled) |
 | PDF | PyMuPDF (parsing + deterministic repair + table/figure extraction) |
-| Chunking | Deterministic `structure_v3` units (`rec` / `child` / `table` / `parent`), real embedder tokenizer sizing |
+| Chunking | Deterministic methods selected after parsing: `structure_v3` (`rec`/`child`/`table`/`parent`), `whole_page`, `related_pages`, `tokenizer`; real embedder tokenizer sizing; table/figure aware |
 | Auth | Backend JWT: Argon2id + rotating refresh cookie |
 | Inference | Local/Colab inference server (`/embed`, `/rerank`, optional `/generate`); External OpenAI-compatible LLM (e.g. Groq) for generation, models discovered live from `/v1/models` |
 | Tests | pytest, ruff, mypy, TypeScript, Vitest, Vite build |
@@ -68,7 +72,7 @@ React SPA (apps/web)
             configs, rules, tests, runs, jobs, audit_events
             chunks_vector ($vectorSearch, 1024-d) + chunks_search ($search)
        -> ARQ worker + Redis
-            parse -> profile -> chunk -> (semantic optional/off) -> index -> analyze
+            parse -> profile -> [user picks chunking method] -> chunk -> (semantic optional/off) -> index -> analyze
        -> Inference server (services/inference/server.py; GPU container via infra/docker-compose.gpu.yml, port 8100)
             /embed  (Qwen3-Embedding-0.6B, 1024-d)
             /rerank (bge-reranker-large, sigmoid scores)
@@ -134,8 +138,8 @@ docker compose --env-file .env -f infra/docker-compose.yml run --rm bootstrap
 Open http://localhost:5173 → **Create account** (local dev auto-verifies email). Then:
 
 1. Workspace → **Settings** → provider **External** → **Refresh models** → pick a model (e.g. `openai/gpt-oss-120b`) → Save.
-2. **Documents** → upload a PDF → wait for parse → profile → deterministic chunks → **Review chunks** → accept → **Index accepted chunks**.
-3. **Consultant** → ask a question or paste a case.
+2. **Documents** → upload a PDF → **Parse document** (extracts pages + LLM profile, no auto-chunk) → **Choose chunking method** → pick `structure_v3` / `whole_page` / `related_pages` / `tokenizer` → **Chunk document** → **Review chunks** → accept → **Index accepted chunks**.
+3. **Consultant** → ask a question or paste a case. Set **Max queries** (1–20, default 4) to cap how many search queries the LLM may write per problem; the LLM itself decides how many it needs (1..max).
 
 ### Stop
 
@@ -332,13 +336,15 @@ Upload PDF (POST /workspaces/{ws}/documents)
 
 - `_metadata(pages)` deterministically derives title candidates, TOC, empty pages, page count, layout hint and `hasTables`.
 - `_sample_pages(pdf, metadata)` selects up to 6 pages: pages 1–2 as a 4,000-char title block, plus up to 4 spread pages (TOC pages and 25%/50%/75% positions, 900 chars each).
-- The LLM prompt (`PROFILE_PROMPT`) asks for strict JSON with: suggested `title`/`society`/`year`, `documentScope`, `excludePages`, `gradeSystem` hint, `layout`, `hasTables`, `confidence`, `risks`. It **cannot** set chunk boundaries or sizes: `_coerce_plan` always returns the deterministic `structure_v3` plan (`chunkerStrategy=structure_v3`, `targetTokens=220`, `maxTokens=500`, `embeddingHeaderContent=basic`, `parentExpansion=false`).
+- The LLM prompt (`PROFILE_PROMPT`) asks for strict JSON with: suggested `title`/`society`/`year`, `documentScope`, `excludePages`, `gradeSystem` hint, `layout`, `hasTables`, `confidence`, `risks`. It **cannot** set chunk boundaries, sizes or the chunking method: `_coerce_plan` always returns deterministic defaults (`chunkerStrategy=structure_v3`, `targetTokens=220`, `maxTokens=500`, `embeddingHeaderContent=basic`, `parentExpansion=false`); only the manual profile/chunking-plan endpoints pass `chunkerStrategy` / `pageByPage`.
 - Guardrails: placeholder/filename titles are rejected; titles capped at 500 chars; custom grade labels are preserved (`_clean_grade_system`, e.g. `IDSA (I/II)`); LLM-suggested `excludePages` pass `chunking.guard_exclude_pages` — a page with ≥2 recommendation matches is **not** excluded unless the plan is `manual` (human decision).
 - Resilience: transient HTTP 429 rate limits retry up to 3 times honouring `retry-after` / `try again in Xs`; non-429 errors fall back immediately. If an earlier `llm` plan exists it is retained with `profileStale=true`; otherwise the document gets a deterministic fallback plan (`planSource="fallback"`, `planError` recorded, non-blocking — chunking still runs).
 
-### 3. Chunking — deterministic `structure_v3` (`services/chunking.py` + `rag/chunker.py` + `rag/chunk_units.py`)
+### 3. Chunking — deterministic methods (`services/chunking.py` + `rag/chunker.py` + `rag/chunk_units.py` + `rag/page_chunkers.py`)
 
-`chunking.chunk_document` applies plan defaults from settings (`chunkerStrategy=structure_v3`, `targetTokens=220`, `embeddingHeaderContent=basic`, `boilerplateBandRatio=0.12`, `boilerplateMinPages=3`, `boilerplatePageRatio=0.30`), clamps `maxTokens` to `100..500`, guards `excludePages`, then calls `chunker.chunk_pages(...)`, which delegates to `chunk_units.build_units(...)` when the strategy is `structure_v3`.
+**Workflow:** parsing (`parse_document`) extracts pages and runs the LLM profile, then stops with document status `parsed` — it does **not** chunk. The user picks the chunking method on *Profile & chunking* (or `PATCH .../profile` with `chunkerStrategy`) and clicks **Chunk document** (`POST .../chunk`), which runs `chunk_only` → `chunking.chunk_document`.
+
+`chunking.chunk_document` applies plan defaults from settings (`chunkerStrategy=structure_v3`, `targetTokens=220`, `embeddingHeaderContent=basic`, `boilerplateBandRatio=0.12`, `boilerplateMinPages=3`, `boilerplatePageRatio=0.30`), clamps `maxTokens` to `100..500`, guards `excludePages`, then calls `chunker.chunk_pages(...)`, which dispatches by `chunkerStrategy`: `structure_v3` → `chunk_units.build_units(...)`; `whole_page` / `related_pages` / `tokenizer` → `page_chunkers.build_units(...)`. All four are tokenizer-sized against the embedder limit, produce `chunkerVersion="3"` units (`child` text / `table` units, no parent units for the page chunkers), and are annotated by the evidence-eligibility classifier. Chunk `metadata.planStrategy` records the method.
 
 **Token sizing uses the real embedder tokenizer** (`rag/embed_tokens.py`): `get_token_counter(settings.embedding_model)` loads the model tokenizer and reads `max_seq_length` from `sentence_bert_config.json` (the value SentenceTransformers actually truncates at; fallback is a conservative `ceil(chars / 3)` estimate). Each unit's text budget is `embedder_limit − header reserve` (reserve = token count of the chunk's computed `contextHeader`; +24 tokens for `structured` headers), so header + chunk text never exceeds the embedder limit and is never silently truncated at embed time. Note: the API container image does not install `transformers`, so in the current Docker stack the tokenizer load fails and the counter uses the fallback with `max_seq_length=350` assumed (`ceil(chars / 3)` tokens); the `qwen3_embedding_0_6b` profile itself declares `document_max_seq_length=32768`, dim 1024.
 
@@ -375,6 +381,14 @@ Upload PDF (POST /workspaces/{ws}/documents)
 - When enabled, `chunk_units.build_units(..., page_by_page=True)` cuts each non-excluded page independently with the same `structure_v3` rules: same `rec` / `child` / `table` / `parent` units, same heading detection and tables, same `chunkerVersion="3"` and retrieval/indexing pipeline. Document-wide boilerplate detection and the recommendation grade adapter are computed once over all pages and reused per page; section labels carry forward to continuation pages (labels only, never text); parent keys are remapped per page.
 - Every unit has `pageStart == pageEnd == page`, `page` equals that page, and unit text is a verbatim substring of the page text. Long pages split at paragraph/sentence boundaries within the page. `excludePages` still applies. Chunk `metadata.planStrategy = "page_by_page"` and `metadata.pageByPage = true`; the plan keeps `chunkerStrategy="structure_v3"`.
 - Rebuilding replaces all chunks of the document (status returns to `review`, chunks `pending` → accept → index).
+
+**Alternative methods (`whole_page`, `related_pages`, `tokenizer` — `rag/page_chunkers.py`)**
+
+All three are deterministic, table/figure aware and sized with the real tokenizer counter (`embedder_limit − 48-token header reserve`): tables are excluded from page text (when `preserveTables`) and emitted as their own `table` units with `tableBBox`/`tableRows`/`tableContext`; figure captions are never split (splitting is at sentence/paragraph boundaries) and figure pages set `flags.figureAdjacent`.
+
+- **`whole_page`** — one chunk per page (page-local, `pageStart == pageEnd`). A page longer than the token cap is split within the page at sentence/paragraph boundaries. `boundaryReason="page"`.
+- **`related_pages`** — consecutive pages that share the same heading/section are merged into one chunk while the combined text fits the token cap; a new heading or the cap starts a new group. Multi-page chunks carry `pageStart..pageEnd` and `boundaryReason="section_group"`; oversized single pages are split within the page (`"size"`).
+- **`tokenizer`** — sliding windows over the document text stream (cross-page allowed) packed at sentence boundaries toward `targetTokens` with optional `overlapTokens`; each unit records `pageStart`/`pageEnd` from its offsets and `boundaryReason="token_window"`.
 
 **Context header**
 

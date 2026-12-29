@@ -1289,6 +1289,7 @@ async def prepare_run(
     include_draft: bool | None = None,
     test_case_id: str | None = None,
     case_snapshot: CaseSnapshot | None = None,
+    max_queries: int | None = None,
     reasoning_effort: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -1317,6 +1318,7 @@ async def prepare_run(
         llm_text=llm_text,
         phi_redactions=redactions,
         case_snapshot=case_snapshot.model_dump() if case_snapshot else None,
+        max_queries=max_queries,
         reasoning_effort=reasoning_effort,
         idempotency_key=idempotency_key,
     )
@@ -1360,9 +1362,18 @@ async def run_analysis(
         or retrieval.get("queriesPerProblem")
         or 4
     )
-    max_queries_per_problem = max(1, min(max_queries_per_problem, 10))
+    max_queries_per_problem = max(1, min(max_queries_per_problem, 20))
     max_total_queries = max(1, min(int(retrieval.get("maxTotalQueries") or 24), 60))
     max_problems = int(retrieval.get("maxProblems", 8))
+    # Per-request user limit: the LLM decides how many queries it needs per
+    # problem (1..maxQueries); it is only an upper bound.
+    requested_max_queries = run.get("maxQueries")
+    if requested_max_queries is not None:
+        max_queries_per_problem = max(1, min(int(requested_max_queries), 20))
+        max_total_queries = max(
+            max_total_queries,
+            min(max_queries_per_problem * max_problems, 120),
+        )
     include_draft = bool(run.get("includeDraft") or retrieval.get("includeDraft", False))
     try:
         model_profile = await models.get_model(

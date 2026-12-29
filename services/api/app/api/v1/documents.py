@@ -421,10 +421,16 @@ async def update_document_profile(
         if body.pageByPage is not None
         else bool(existing_plan.get("pageByPage"))
     )
+    method = (
+        body.chunkerStrategy
+        if body.chunkerStrategy is not None
+        else str(existing_plan.get("chunkerStrategy") or "structure_v3")
+    )
     plan = document_profile._coerce_plan(
         {"excludePages": exclude_pages, "gradeSystem": grade_system, "notes": notes},
         int(document.get("pageCount") or 0) or 10_000,
         page_by_page=page_by_page,
+        chunker_strategy=method,
     )
     profile["documentId"] = document_id
     profile.setdefault("metadata", {})
@@ -470,6 +476,7 @@ async def update_document_profile(
             "gradeSystem": plan.gradeSystem,
             "scope": bool(profile["documentScope"]),
             "pageByPage": plan.pageByPage,
+            "chunkerStrategy": plan.chunkerStrategy,
         },
     )
     return DocumentProfileOut(**profile)
@@ -514,6 +521,7 @@ async def update_chunking_plan(
         },
         int(document.get("pageCount") or 0) or 10_000,
         page_by_page=bool(body.pageByPage),
+        chunker_strategy=body.chunkerStrategy,
     ).model_dump()
     plan_payload.update(deterministic)
     profile["plan"] = plan_payload
@@ -536,6 +544,7 @@ async def update_chunking_plan(
         details={
             "planSource": "manual",
             "pageByPage": bool(plan_payload.get("pageByPage")),
+            "chunkerStrategy": plan_payload.get("chunkerStrategy"),
         },
     )
     return DocumentProfileOut(**profile)

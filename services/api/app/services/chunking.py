@@ -169,10 +169,12 @@ async def chunk_document(
         plan.get("chunkerStrategy") or chunker.PAGE_BOUNDED_V2_STRATEGY
     ).strip().lower()
     structure_v3 = strategy in chunker.STRUCTURE_V3_STRATEGIES
+    page_method = strategy in chunker.PAGE_CHUNKER_METHODS
+    token_sized = structure_v3 or page_method
     max_tokens = int(plan.get("maxTokens") or settings.chunk_max_tokens)
     # PubMedBERT and the BGE reranker are both capped at 512 tokens.
     max_tokens = max(100, min(max_tokens, 500))
-    if structure_v3:
+    if token_sized:
         # Size units against the real embedder tokenizer and its max_seq_length
         # so no embedding input is silently truncated.
         counter = embed_tokens.get_token_counter(settings.embedding_model)
@@ -247,14 +249,16 @@ async def chunk_document(
         text = chunk["text"]
         text_hash = chunker.content_hash(text)
         page_by_page = bool(plan.get("pageByPage"))
+        if strategy in chunker.PAGE_CHUNKER_METHODS:
+            plan_strategy = strategy
+        elif page_by_page:
+            plan_strategy = "page_by_page"
+        else:
+            plan_strategy = plan.get("strategy", "page_bounded")
         metadata = {
             "verbatim": True,
             "chunker": "deterministic",
-            "planStrategy": (
-                "page_by_page"
-                if page_by_page
-                else plan.get("strategy", "page_bounded")
-            ),
+            "planStrategy": plan_strategy,
             "planSource": document.get("planSource"),
         }
         if page_by_page:
@@ -378,7 +382,7 @@ async def chunk_document(
     )
     await content.insert_chunks(db, docs)
     active_version = (
-        chunker.CHUNKER_VERSION_V3 if structure_v3 else chunker.CHUNKER_VERSION
+        chunker.CHUNKER_VERSION_V3 if token_sized else chunker.CHUNKER_VERSION
     )
     await content.set_active_chunker_version(
         db,

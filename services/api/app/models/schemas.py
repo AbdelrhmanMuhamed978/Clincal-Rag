@@ -153,7 +153,13 @@ class ChunkingPlan(APIModel):
     gradeSystem: str = ""
     # Adopted C4 defaults: structure_v3, target 220, max 500, basic header,
     # parent expansion off. Deterministic; not LLM-controlled.
-    chunkerStrategy: Literal["page_bounded_v2", "structure_v3"] = "structure_v3"
+    chunkerStrategy: Literal[
+        "page_bounded_v2",
+        "structure_v3",
+        "whole_page",
+        "related_pages",
+        "tokenizer",
+    ] = "structure_v3"
     targetTokens: int = Field(default=220, ge=50, le=500)
     embeddingHeaderContent: Literal["basic", "structured"] = "basic"
     parentExpansion: bool = False
@@ -263,6 +269,9 @@ class DocumentProfileUpdate(APIModel):
     gradeSystem: str | None = None
     notes: str | None = Field(default=None, max_length=500)
     pageByPage: bool | None = None
+    chunkerStrategy: Literal[
+        "structure_v3", "whole_page", "related_pages", "tokenizer"
+    ] | None = None
 
 
 class PageOut(APIModel):
@@ -521,6 +530,7 @@ class AnalyzeIn(APIModel):
     provider: ProviderName | None = None
     model: str | None = None
     caseSnapshot: CaseSnapshot | None = None
+    maxQueries: int | None = Field(default=None, ge=1, le=20)
     reasoningEffort: str | None = None
     idempotencyKey: str | None = Field(default=None, max_length=120)
 

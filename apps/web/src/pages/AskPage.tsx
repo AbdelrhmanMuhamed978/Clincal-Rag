@@ -87,6 +87,7 @@ export function AskPage() {
   const [model, setModel] = useState("");
   const [includeDraft, setIncludeDraft] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState("");
+  const [maxQueries, setMaxQueries] = useState("4");
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState<CaseSnapshot | null>(null);
@@ -201,6 +202,7 @@ export function AskPage() {
         model: selectedProvider !== "colab" ? selectedModel : undefined,
         includeDraft,
         caseSnapshot: payload.caseSnapshot ?? undefined,
+        maxQueries: maxQueries.trim() ? Number(maxQueries) : undefined,
         reasoningEffort: reasoningEffort || undefined,
         idempotencyKey: requestKey(),
       }),
@@ -367,6 +369,18 @@ export function AskPage() {
                   </option>
                 ))}
               </select>
+            </div>
+            <div className="min-w-28">
+              <Label htmlFor="max-queries">Max queries</Label>
+              <Input
+                id="max-queries"
+                type="number"
+                min={1}
+                max={20}
+                value={maxQueries}
+                onChange={(event) => setMaxQueries(event.target.value)}
+                title="Upper bound on the number of search queries per problem. The LLM decides how many it needs (1..max)."
+              />
             </div>
             <label className="flex items-center gap-2 pb-2 text-xs text-slate-600">
               <input

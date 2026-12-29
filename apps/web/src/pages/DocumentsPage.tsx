@@ -136,7 +136,7 @@ export function DocumentsPage() {
       setSupersedes("");
       if (fileRef.current) fileRef.current.value = "";
       queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
-      toast.success("Uploaded. Parsing and chunking started.");
+      toast.success("Uploaded. Parsing started.");
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Upload failed"),
   });
@@ -244,7 +244,7 @@ export function DocumentsPage() {
     <div>
       <PageHeader
         title="Documents"
-        description="Upload guideline PDFs. Parsing, chunking and embedding run as background jobs."
+        description="Upload guideline PDFs. Parse first, choose a chunking method, then review and index."
         actions={
           <Button
             variant="outline"
@@ -723,13 +723,27 @@ export function DocumentsPage() {
                     !document.indexError &&
                     (document.status === "uploaded" || document.status === "failed") && (
                     <Button size="sm" onClick={() => parse.mutate(document.id)} disabled={parse.isPending}>
-                      <Zap className="h-3.5 w-3.5" /> Parse &amp; chunk
+                      <Zap className="h-3.5 w-3.5" /> Parse document
                     </Button>
                   )}
                   {!busy && document.indexError && !document.superseded && !document.supersededBy && (
                     <Button size="sm" onClick={() => index.mutate(document.id)} disabled={index.isPending}>
                       <Zap className="h-3.5 w-3.5" /> Retry indexing
                     </Button>
+                  )}
+                  {!busy && document.status === "parsed" && !document.superseded && !document.supersededBy && (
+                    <>
+                      <Button asChild size="sm">
+                        <Link to={`/w/${workspaceId}/documents/${document.id}/plan`}>
+                          <ListChecks className="h-3.5 w-3.5" /> Choose chunking method
+                        </Link>
+                      </Button>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/w/${workspaceId}/documents/${document.id}/view`}>
+                          <Eye className="h-3.5 w-3.5" /> View source
+                        </Link>
+                      </Button>
+                    </>
                   )}
                   {!busy && (document.status === "review" || document.status === "indexed") && (
                     <>

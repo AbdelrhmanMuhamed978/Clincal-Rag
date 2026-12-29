@@ -23,6 +23,7 @@ export function Badge({
 const statusTone: Record<string, Tone> = {
   uploaded: "neutral",
   parsing: "info",
+  parsed: "info",
   chunking: "warning",
   review: "success",
   indexing: "warning",

@@ -22,6 +22,7 @@ async def create_run(
     llm_text: str | None = None,
     phi_redactions: dict[str, int] | None = None,
     case_snapshot: dict[str, Any] | None = None,
+    max_queries: int | None = None,
     reasoning_effort: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -34,6 +35,7 @@ async def create_run(
         "llmText": llm_text if llm_text is not None else input_text,
         "phiRedactions": phi_redactions or {},
         "caseSnapshot": case_snapshot,
+        "maxQueries": max_queries,
         "reasoningEffort": reasoning_effort,
         "configVersion": None,
         "provider": provider,

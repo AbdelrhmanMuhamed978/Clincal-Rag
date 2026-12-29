@@ -58,7 +58,7 @@ export interface ChunkingPlan {
   detectHeadings: boolean;
   notes: string;
   gradeSystem?: string;
-  chunkerStrategy?: "page_bounded_v2" | "structure_v3";
+  chunkerStrategy?: "page_bounded_v2" | "structure_v3" | "whole_page" | "related_pages" | "tokenizer";
   targetTokens?: number;
   embeddingHeaderContent?: "basic" | "structured";
   parentExpansion?: boolean;
@@ -74,6 +74,7 @@ export interface DocumentProfileUpdate {
   gradeSystem?: string | null;
   notes?: string | null;
   pageByPage?: boolean;
+  chunkerStrategy?: "structure_v3" | "whole_page" | "related_pages" | "tokenizer";
 }
 
 export interface DocumentProfile {
