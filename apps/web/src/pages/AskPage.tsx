@@ -1846,6 +1846,9 @@ function RetrievalPreviewCard({
         </p>
         {preview.problems.map((problem, pIndex) => (
           <div key={pIndex} className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Problem {pIndex + 1}
+            </div>
             <div className="text-sm font-semibold text-slate-800">{problem.title}</div>
             {problem.queries.map((item, qIndex) => (
               <div
@@ -1977,17 +1980,10 @@ function PlanValidationCard({
             key={pIndex}
             className="rounded-lg border border-slate-200 bg-white p-3"
           >
-            <div className="mb-2 flex items-center gap-2">
-              <Input
-                value={problem.title}
-                onChange={(event) =>
-                  update(pIndex, (item) => {
-                    item.title = event.target.value;
-                  })
-                }
-                disabled={busy}
-                aria-label={`Problem ${pIndex + 1} title`}
-              />
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Problem {pIndex + 1}
+              </div>
               {problems.length > 1 && (
                 <Button
                   variant="ghost"
@@ -2000,47 +1996,75 @@ function PlanValidationCard({
                 </Button>
               )}
             </div>
-            <div className="space-y-2">
-              {problem.queries.map((query, qIndex) => (
-                <div key={qIndex} className="flex items-center gap-2">
-                  <Input
-                    value={query}
-                    onChange={(event) =>
-                      update(pIndex, (item) => {
-                        item.queries[qIndex] = event.target.value;
-                      })
-                    }
-                    disabled={busy}
-                    placeholder="Search query…"
-                    aria-label={`Problem ${pIndex + 1} query ${qIndex + 1}`}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      update(pIndex, (item) => {
-                        item.queries.splice(qIndex, 1);
-                      })
-                    }
-                    disabled={busy || problem.queries.length <= 1}
-                    title="Remove query"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
+            <div className="mb-3">
+              <Label
+                htmlFor={`problem-title-${pIndex}`}
+                className="text-[11px] text-slate-500"
+              >
+                Problem title
+              </Label>
+              <Input
+                id={`problem-title-${pIndex}`}
+                value={problem.title}
+                className="font-semibold"
+                onChange={(event) =>
                   update(pIndex, (item) => {
-                    item.queries.push("");
+                    item.title = event.target.value;
                   })
                 }
-                disabled={busy || problem.queries.length >= maxQueries}
-              >
-                + Add query
-              </Button>
+                disabled={busy}
+                aria-label={`Problem ${pIndex + 1} title`}
+              />
+            </div>
+            <div className="border-l-2 border-sky-100 pl-3">
+              <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Sub-queries for this problem
+                <Badge tone="neutral">
+                  {problem.queries.length}/{maxQueries}
+                </Badge>
+              </div>
+              <div className="space-y-2">
+                {problem.queries.map((query, qIndex) => (
+                  <div key={qIndex} className="flex items-center gap-2">
+                    <Input
+                      value={query}
+                      onChange={(event) =>
+                        update(pIndex, (item) => {
+                          item.queries[qIndex] = event.target.value;
+                        })
+                      }
+                      disabled={busy}
+                      placeholder="Search query…"
+                      aria-label={`Problem ${pIndex + 1} query ${qIndex + 1}`}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        update(pIndex, (item) => {
+                          item.queries.splice(qIndex, 1);
+                        })
+                      }
+                      disabled={busy || problem.queries.length <= 1}
+                      title="Remove query"
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    update(pIndex, (item) => {
+                      item.queries.push("");
+                    })
+                  }
+                  disabled={busy || problem.queries.length >= maxQueries}
+                >
+                  + Add query
+                </Button>
+              </div>
             </div>
           </div>
         ))}

@@ -317,3 +317,5 @@ Requested: after validating the problems/sub-queries, show the chunks retrieved 
 4. **Live verification**
    - `POST /analyze/retrieve` with 2 queries: 200, `retrieval {topK: 12, minRerank: 0.3, includeDraft: false, llmCalls: 0}`, query 1 → 12 chunks, query 2 → 7 chunks with label `Surviving Sepsis Campaign 2026 (FINAL)`, sections, pages, RRF scores.
    - Browser: question "Initial management of septic shock in adults" → **Generate plan** → **Validate search plan** → **Approve & retrieve chunks** → **Retrieved chunks per query** card (`LLM calls: 0`, 12/11/12 chunks per query, Back to plan / Continue to LLM answer) → **Continue to LLM answer** → run completes with **Clinical answer / BOTTOM LINE**; no page errors.
+
+Follow-up (same day): the plan card now labels each block explicitly — **Problem N** → **Problem title** input → **Sub-queries for this problem (n/max)** with the query inputs indented under a left border; the retrieval preview card also shows **Problem N** above each problem title. Verified in browser: `PROBLEM 1`, `Problem title`, `SUB-QUERIES FOR THIS PROBLEM`, `1/4`.
