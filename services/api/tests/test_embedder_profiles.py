@@ -211,6 +211,6 @@ def test_inference_image_copies_the_canonical_registry() -> None:
         root / "services" / "inference" / "Dockerfile.dockerignore"
     ).read_text(encoding="utf-8")
     assert "!services/api/app/rag/embedder_profiles.py" in dockerignore
-    compose = (root / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    compose = (root / "infra" / "docker-compose.gpu.yml").read_text(encoding="utf-8")
     assert "dockerfile: services/inference/Dockerfile" in compose
-    assert "context: ../.." in compose
+    assert "context: .." in compose

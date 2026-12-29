@@ -1,0 +1,50 @@
+# Optional GPU overlay: runs the embedder + reranker in a Docker container on the
+# GPU (no LLM / no vLLM) and points api/worker at it.
+#
+#   docker compose --env-file .env -f infra/docker-compose.yml \
+#     -f infra/docker-compose.gpu.yml up -d --build
+#
+# Without this file the base stack stays CPU-only and api/worker use the
+# host-native server at host.docker.internal:8100 (or the fake server).
+services:
+  inference:
+    build:
+      context: ..
+      dockerfile: services/inference/Dockerfile
+    gpus: all
+    restart: unless-stopped
+    environment:
+      # Same shared token as api/worker COLAB_TOKEN (Compose sets that from
+      # LOCAL_INFERENCE_TOKEN too).
+      INFERENCE_TOKEN: ${LOCAL_INFERENCE_TOKEN:-change-me}
+      # Embeddings + reranking only; never load vLLM / an LLM in this container.
+      USE_VLLM: "false"
+      MAX_LOADED_MODELS: ${MAX_LOADED_MODELS:-2}
+      HF_HOME: /root/.cache/huggingface
+    ports:
+      - "127.0.0.1:8100:8000"
+    volumes:
+      # Default: named Docker volume (portable for a team). Set HF_CACHE_DIR in
+      # .env to bind-mount an existing Hugging Face cache instead.
+      - ${HF_CACHE_DIR:-model_cache}:/root/.cache/huggingface
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import os, urllib.request; req = urllib.request.Request('http://localhost:8000/health', headers={'X-Inference-Token': os.environ['INFERENCE_TOKEN']}); urllib.request.urlopen(req, timeout=5)\"",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
+  api:
+    environment:
+      COLAB_BASE_URL: http://inference:8000
+
+  worker:
+    environment:
+      COLAB_BASE_URL: http://inference:8000
+
+volumes:
+  model_cache:

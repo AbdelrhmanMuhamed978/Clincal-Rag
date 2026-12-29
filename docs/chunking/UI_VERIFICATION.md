@@ -192,3 +192,24 @@ Requested: an option to chunk documents page by page, tried as Option A (page-sc
    - Unchecked the box + rebuilt in the browser: plan `pageByPage=false`; **7 chunks with cross-page units back** (`rec` p1–2, `child` p1–3), `planStrategy="page_bounded"` — current behavior preserved when off.
    - Browser session: 30 API calls all 200/202, **0 console errors, 0 page errors, 0 failed requests**. Screenshot `25_page_by_page_plan.png`.
    - Cleanup: temp document deleted via API (200); the 6 curated corpus documents are unchanged. (An unrelated `cap-clinical-pathway-final-online.pdf` appeared in the workspace outside this test and was left untouched.)
+
+
+## Addendum 6 (2026-12-29): GPU embedder/reranker as an optional compose overlay + simplified README
+
+Requested: run only the embedder + reranker as a Docker container on the GPU instead of the manual host server, keep the current stack untouched otherwise, make the README run instructions simple, and snapshot the pre-change state with a tag.
+
+1. **Snapshot**: working tree was clean at `568f3da`; annotated tag `local-inference` created at that commit (Git rejects spaces in ref names, so "Local inferance" became `local-inference`).
+2. **Compose / image**
+   - New optional overlay `infra/docker-compose.gpu.yml`: `inference` service (build context repo root, `services/inference/Dockerfile`, `gpus: all`, `restart: unless-stopped`, `USE_VLLM=false`, `MAX_LOADED_MODELS=${MAX_LOADED_MODELS:-2}`, `INFERENCE_TOKEN=${LOCAL_INFERENCE_TOKEN}`, `127.0.0.1:8100:8000`, token-authenticated `/health` healthcheck, cache volume `${HF_CACHE_DIR:-model_cache}` → `/root/.cache/huggingface`) plus `COLAB_BASE_URL=http://inference:8000` overrides for `api` and `worker`.
+   - Base `infra/docker-compose.yml` no longer carries the stale vLLM-based `inference` service or `model_cache` volume; it stays CPU-only and still defaults to `host.docker.internal:8100`.
+   - New `services/inference/Dockerfile`: `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` + `sentence-transformers==4.1.0`, `transformers==4.57.6`, `fastapi`, `uvicorn`, `pydantic`, `httpx`; no vLLM, no LLM. Previous vLLM image kept as `services/inference/Dockerfile.vllm`.
+   - `.env.example`: added optional `HF_CACHE_DIR=` (empty default → named volume; added to `INFRA_ONLY_KEYS` in `test_env_example.py`), updated token/URL comments for the overlay. `services/inference/README.md` refreshed (removed the stale "Legacy" banner).
+3. **README**: Quick start rewritten to three simple steps (create `.env` with 3 secrets → start stack with GPU overlay or base stack → sign in and use it) plus stop command; "Inference server options" now A = Docker GPU overlay (recommended), B = host-native, C = Colab, with corrected token/URL wiring (`COLAB_DOCKER_BASE_URL`, not `COLAB_BASE_URL`, for containers).
+4. **Live verification**
+   - Stopped the host-native `server.py` (PID 15620, port 8100 freed). Built `clinical-rag-inference` (base image pull ~5 min, 12.6 GB; image build ~2 min) and started `docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml up -d inference api worker`.
+   - Live `.env` sets `HF_CACHE_DIR=D:/clinical-rag-platform/.cache/huggingface` (local-only, not committed) so the container reused the existing weights without re-downloading.
+   - `clinical-rag-inference-1` healthy; `/health` → `device=cuda`, `use_vllm=false`, `max_loaded_models=2`. `torch 2.9.1+cu128 cuda_available True` inside the container; `nvidia-smi` in container: RTX 3050 Laptop 4 GB, 2,876 MiB used while loading.
+   - From the `api` container (`COLAB_BASE_URL=http://inference:8000`): embed `qwen3_embedding_0_6b` → 1×1024 in 35.8 s (first load), rerank `bge_reranker_large` → `[0.0001, 0.0439]` in 45.6 s (first load). `/health` then lists loaded `qwen3_embedding_0_6b` + `bge_reranker_large`, `peak_vram_mb=2428.72`.
+   - Consultant dry-run through the API: 200 in 7.8 s, **12 chunks, gate pass, `llmCalls: 0`, embed 4 / rerank 4**, post-draft `ok`.
+   - `api` and `inference` both report healthy in `docker ps`; base `docker compose config` still validates (CPU-only path unchanged).
+   - Tests: `test_env_example.py` + `test_dev_llm_inspector.py` + `test_page_by_page_chunking.py` → 35 passed. Full backend suite: **559 passed, 12 xfailed, 2 failed** (same two known excluded cases: missing `transformers` for the tokenizer test; pre-existing E5 dev-ratio invariant). The layout guard `test_embedder_profiles.py::test_inference_image_copies_the_canonical_registry` was updated to assert the new GPU overlay (`infra/docker-compose.gpu.yml`, `context: ..`) instead of the removed base-compose inference service.

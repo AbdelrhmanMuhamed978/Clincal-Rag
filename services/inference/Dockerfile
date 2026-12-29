@@ -1,19 +1,31 @@
-# GPU image. vLLM provides CUDA/PyTorch; sentence-transformers is added for
-# sentence-transformers profiles and CrossEncoder rerankers. For CPU-only
-# generation set USE_VLLM=false and OLLAMA_BASE_URL to a host Ollama instance.
+# Lightweight GPU image: embedder + reranker only (no vLLM, no local LLM).
+# Text generation stays on the External LLM provider.
 #
-# Build context is the repository root so the image can copy the single
-# canonical profile registry from services/api/app/rag/embedder_profiles.py
-# (no duplicate copy lives under services/inference). Build with:
+# Build context is the repository root so the image copies the single
+# canonical profile registry from services/api/app/rag/embedder_profiles.py.
 #   docker build -f services/inference/Dockerfile -t clinical-rag-inference .
-FROM vllm/vllm-openai:latest
+# Or through the GPU compose overlay:
+#   docker compose --env-file .env -f infra/docker-compose.yml \
+#     -f infra/docker-compose.gpu.yml up -d --build inference
+#
+# The old vLLM-based image (optional local /generate) is kept as Dockerfile.vllm.
+FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    HF_HOME=/root/.cache/huggingface \
+    USE_VLLM=false
 
 WORKDIR /app
 
-RUN python -m pip install --no-cache-dir fastapi "uvicorn[standard]" "sentence-transformers>=3.3,<6" "httpx>=0.28,<1"
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir \
+        "fastapi>=0.115,<1" \
+        "uvicorn[standard]>=0.34,<1" \
+        "pydantic>=2.10,<3" \
+        "httpx>=0.28,<1" \
+        "transformers==4.57.6" \
+        "sentence-transformers==4.1.0"
 
 COPY services/inference/server.py /app/server.py
 COPY services/api/app/rag/embedder_profiles.py /app/api/app/rag/embedder_profiles.py

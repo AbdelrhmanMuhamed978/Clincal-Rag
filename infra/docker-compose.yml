@@ -115,27 +115,8 @@ services:
         condition: service_healthy
     restart: "no"
 
-  inference:
-    build:
-      context: ../..
-      dockerfile: services/inference/Dockerfile
-    profiles: ["gpu"]
-    gpus: all
-    environment:
-      INFERENCE_TOKEN: ${INFERENCE_TOKEN:-change-me}
-      USE_VLLM: ${USE_VLLM:-true}
-      LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-pritamdeka/S-PubMedBert-MS-MARCO}
-      RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-large}
-      EMBEDDING_PROFILE: ${EMBEDDING_PROFILE:-pubmedbert_msmarco}
-      RERANKER_PROFILE: ${RERANKER_PROFILE:-bge_reranker_large}
-      MAX_LOADED_MODELS: ${MAX_LOADED_MODELS:-2}
-      GPU_MEMORY_UTILIZATION: ${GPU_MEMORY_UTILIZATION:-0.8}
-      MAX_MODEL_LEN: ${MAX_MODEL_LEN:-8192}
-    ports:
-      - "127.0.0.1:8100:8000"
-    volumes:
-      - model_cache:/root/.cache/huggingface
+# The GPU embedder/reranker container lives in infra/docker-compose.gpu.yml
+# (optional overlay: docker compose -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml up -d).
 
 volumes:
   mongo_db:
@@ -143,4 +124,3 @@ volumes:
   mongo_mongot:
   redis_data:
   uploads:
-  model_cache:

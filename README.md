@@ -20,8 +20,9 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 >   `bge_reranker_large`, weighted RRF (`w=0.6, k=20`, rerank top 20) and a 3-zone
 >   top-5 bge relevance gate (`<0.15` reject, `0.15–0.80` gray, `≥0.80` pass), hybrid
 >   search on (`chunks_vector` + `chunks_search`).
-> - **Local GPU inference:** `services/inference/server.py` on host `127.0.0.1:8100`
->   (CUDA, `USE_VLLM=false` — embeddings + reranking only, no local LLM).
+> - **Local GPU inference:** `services/inference/server.py` — embedder + reranker only
+>   (CUDA, `USE_VLLM=false`, no local LLM). Runs in the optional GPU Docker container
+>   (`infra/docker-compose.gpu.yml`, port 8100) or host-native on `127.0.0.1:8100`.
 > - **LLM generation:** External OpenAI-compatible provider pointed at Groq
 >   (`https://api.groq.com/openai/v1`); models are discovered live from `/v1/models`
 >   and saved per workspace (`openai/gpt-oss-120b` in the main workspaces).
@@ -66,7 +67,7 @@ React SPA (apps/web)
             chunks_vector ($vectorSearch, 1024-d) + chunks_search ($search)
        -> ARQ worker + Redis
             parse -> profile -> chunk -> (semantic optional/off) -> index -> analyze
-       -> Local GPU inference server (services/inference/server.py, 127.0.0.1:8100)
+       -> Inference server (services/inference/server.py; GPU container via infra/docker-compose.gpu.yml, port 8100)
             /embed  (Qwen3-Embedding-0.6B, 1024-d)
             /rerank (bge-reranker-large, sigmoid scores)
             /health, /unload, optional /generate (only when USE_VLLM=true)
@@ -78,225 +79,126 @@ The inference server is a **stateless model server**. It has no MongoDB, no PDF 
 
 ---
 
-## Quick start (current setup: Docker stack + host GPU server + External LLM)
+## Quick start
 
-This is how the platform runs today (Windows + Docker Desktop WSL2 + NVIDIA RTX 3050 4 GB + Groq via External OpenAI-compatible provider).
+**What you need:** Docker Desktop (WSL2 backend), an API key for an OpenAI-compatible LLM provider (e.g. Groq), and — for local embeddings/reranking — an NVIDIA GPU. No GPU? Start the base stack and point it at a remote/Colab inference tunnel (see [Inference server options](#inference-server-options)).
 
-### Prerequisites
-
-- Docker Desktop (WSL2 backend) with `docker compose`
-- Python 3.12 virtualenv for the host GPU inference server (current setup: `D:\clinical-rag-platform\.venvs\inference` with CUDA PyTorch, `sentence-transformers`, `transformers`, `huggingface_hub`, `uvicorn`, `fastapi`)
-- An API key for an OpenAI-compatible LLM provider (current: Groq key in `EXTERNAL_LLM_API_KEY`; free tier is 8K tokens/minute — see Troubleshooting)
-
-### 1. Configure `.env`
+### 1. Create `.env`
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Generate a strong JWT secret and put it in `.env`:
+Set only the secrets:
+
+- `JWT_SECRET` — random 48+ chars: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+- `EXTERNAL_LLM_API_KEY` — your provider key
+- `LOCAL_INFERENCE_TOKEN` — any random shared token (the same generator works)
+
+Everything else in `.env.example` already matches the Finalist 2 setup (Qwen3-Embedding-0.6B 1024-d + bge-reranker-large, `RETRIEVAL_MODE=finalist2`, `VERIFIER_ENABLED=false` research mode), and every variable is documented there with its default.
+
+### 2. Start the stack
+
+**With an NVIDIA GPU** — the embedder + reranker run in one Docker container on the GPU; every other container stays CPU:
 
 ```powershell
-python -c "import secrets; print(secrets.token_urlsafe(48))"
+docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml up -d --build
 ```
 
-`.env.example` documents every used variable with its current live value and code fallback. For the current Finalist 2 setup, the important values are:
-
-```env
-# Secrets (set your own values)
-JWT_SECRET=<48+ random chars>
-EXTERNAL_LLM_API_KEY=<your Groq / OpenAI-compatible API key>
-LOCAL_INFERENCE_TOKEN=<random shared token for the local GPU server>
-
-# LLM generation: External OpenAI-compatible -> Groq (model chosen per workspace in Settings)
-LLM_PROVIDER=external
-EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1
-EXTERNAL_LLM_TIMEOUT_SECONDS=420
-EXTERNAL_LLM_MAX_TOKENS=4096
-EXTERNAL_LLM_DISABLE_THINKING=false
-GROQ_API_KEY=
-
-# Local GPU inference server (host native, port 8100)
-COLAB_BASE_URL=http://127.0.0.1:8100        # containers use COLAB_DOCKER_BASE_URL=http://host.docker.internal:8100
-COLAB_TIMEOUT_SECONDS=600
-USE_VLLM=false
-
-# Finalist 2 embeddings + reranker (must match the vector index dimension)
-EMBEDDING_PROFILE=qwen3_embedding_0_6b
-EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B
-EMBEDDING_DIM=1024
-RERANKER_PROFILE=bge_reranker_large
-MIN_RERANK=0.30
-
-# Finalist 2 retrieval + 3-zone top-5 gate
-RETRIEVAL_MODE=finalist2
-HYBRID_SEARCH_ENABLED=true
-WEIGHTED_RRF_WEIGHT=0.6
-WEIGHTED_RRF_K=20
-RERANK_CANDIDATE_LIMIT=20
-GATE_STAGE1_TOP_N=5
-GATE_HARD_REJECT=0.15
-GATE_PASS=0.80
-
-# Deterministic structure_v3 chunking; semantic enrichment off for now
-CHUNKER_STRATEGY=structure_v3
-CHUNK_TARGET_TOKENS=220
-CHUNK_MAX_TOKENS=500
-EMBEDDING_HEADER_CONTENT=basic
-EMBEDDING_INCLUDE_HEADER=false
-PARENT_EXPANSION=false
-NON_EVIDENCE_POLICY=exclude
-CHUNK_SEMANTIC_ENABLED=false
-
-# Safety: set true for real clinical use (the local research .env currently runs false)
-VERIFIER_ENABLED=true
-VERIFIER_LOCKED=true
-MIN_QUOTE_MATCH=0.88
-PHI_REDACTION_ENABLED=true
-INFERENCE_MODE=hybrid
-```
-
-Token wiring (important):
-
-- The host inference server authenticates requests with `INFERENCE_TOKEN`.
-- Docker containers send `COLAB_TOKEN`, but Docker Compose **overrides** container `COLAB_TOKEN` with **`LOCAL_INFERENCE_TOKEN`** from `.env` (`COLAB_TOKEN: ${LOCAL_INFERENCE_TOKEN:-change-me}`) and overrides container `COLAB_BASE_URL` with `COLAB_DOCKER_BASE_URL` (default `http://host.docker.internal:8100`).
-- Keep `LOCAL_INFERENCE_TOKEN` (and `INFERENCE_TOKEN` if you start `server.py` directly) equal to the token the host server was started with. The current host launcher (`start_server.py`) reads `LOCAL_INFERENCE_TOKEN` from `.env` and sets `INFERENCE_TOKEN`, `USE_VLLM=false`, `PORT=8100` and `HF_HOME` for `services/inference/server.py`.
-
-### 2. Pull MongoDB Atlas Local
-
-```powershell
-docker pull mongodb/mongodb-atlas-local:preview
-```
-
-The image contains `mongod` + `mongot`, so `$vectorSearch` and `createSearchIndex` work locally. It is for development/testing only (single node, no HA). Connection string used inside Compose: `mongodb://root:change-me@mongo:27017/?authSource=admin&directConnection=true`.
-
-### 3. Start the Docker stack
+**Without an NVIDIA GPU** — base stack only (no GPU container):
 
 ```powershell
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build
 ```
 
-Services and URLs:
+Then run an inference server on port 8100 (host-native CPU/CUDA server or a Colab tunnel — see [Inference server options](#inference-server-options)).
 
-| URL | Service |
-|---|---|
-| http://localhost:5173 | React app (Vite dev server in container, proxies `/api` to API) |
-| http://localhost:8000/docs | FastAPI OpenAPI |
-| http://localhost:8000/health | API health (`mongo`, `redis`) |
-| http://localhost:8025 | Mailpit (verification/reset emails) |
-| localhost:27017 | MongoDB Atlas Local |
-| localhost:6380 | Redis (mapped host port; containers use `redis://redis:6379/0`) |
-| http://127.0.0.1:8100 | Local GPU inference server on the host (started in step 4) |
-
-The one-shot `bootstrap` service creates ordinary indexes and the `chunks_vector` (1024-d) / `chunks_search` indexes. If it fails because `mongot` was not ready yet, run it again:
+First start pulls images; the GPU path also downloads the embedding + reranker weights into the `model_cache` Docker volume (or set `HF_CACHE_DIR=<host cache path>` in `.env` to reuse an existing Hugging Face cache). The one-shot `bootstrap` service creates MongoDB indexes automatically; if `mongot` was not ready yet, run it again:
 
 ```powershell
 docker compose --env-file .env -f infra/docker-compose.yml run --rm bootstrap
 ```
 
-### 4. Start the local GPU inference server (host, port 8100)
+| URL | What |
+|---|---|
+| http://localhost:5173 | App (React) |
+| http://localhost:8000/docs | API docs |
+| http://localhost:8000/health | API health |
+| http://localhost:8025 | Mailpit (verification/reset emails) |
+| http://127.0.0.1:8100 | Embedder + reranker (GPU container or host server) |
 
-The server is stateless and loads models lazily on first request (`MAX_LOADED_MODELS=2`, LRU eviction). The current live setup loads `qwen3_embedding_0_6b` and `bge_reranker_large` on CUDA.
+### 3. Sign in and use it
 
-PowerShell example (adjust paths to your venv):
+Open http://localhost:5173 → **Create account** (local dev auto-verifies email). Then:
+
+1. Workspace → **Settings** → provider **External** → **Refresh models** → pick a model (e.g. `openai/gpt-oss-120b`) → Save.
+2. **Documents** → upload a PDF → wait for parse → profile → deterministic chunks → **Review chunks** → accept → **Index accepted chunks**.
+3. **Consultant** → ask a question or paste a case.
+
+### Stop
 
 ```powershell
-$env:INFERENCE_TOKEN = "<same value as LOCAL_INFERENCE_TOKEN in .env>"
-$env:USE_VLLM = "false"          # embeddings + reranking only; no local LLM
-$env:PORT = "8100"
-$env:HF_HOME = "D:\clinical-rag-platform\.cache\huggingface"
-D:\clinical-rag-platform\.venvs\inference\Scripts\python.exe services\inference\server.py
+docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml down
 ```
 
-Alternatively run it through a small launcher script that reads `LOCAL_INFERENCE_TOKEN` from `.env`, sets `INFERENCE_TOKEN`, `USE_VLLM=false`, `PORT=8100`, `HF_HOME`, and starts `services/inference/server.py` with uvicorn on `127.0.0.1:8100` (the current deployment uses this pattern).
+Add `-v` to also wipe MongoDB, Redis, uploads and the model cache. If you started without the GPU overlay, omit `-f infra/docker-compose.gpu.yml`.
 
-Verify it is up (from the host):
-
-```powershell
-curl.exe -H "X-Inference-Token: <LOCAL_INFERENCE_TOKEN>" http://127.0.0.1:8100/health
-```
-
-Expected: `"device":"cuda"`, `"use_vllm":false`, `"llm_model":"external"`, and `"loaded_models"` listing `qwen3_embedding_0_6b` and `bge_reranker_large` after first use. From inside containers the same server is reachable at `http://host.docker.internal:8100`.
-
-### 5. Create an account and sign in
-
-Open http://localhost:5173 and register. In local development `.env` has `REQUIRE_EMAIL_VERIFICATION=false` and `AUTO_VERIFY_EMAIL=true`, so new accounts are verified immediately. If you set `REQUIRE_EMAIL_VERIFICATION=true`, open the verification link in Mailpit (http://localhost:8025).
-
-### 6. Pick the LLM provider and model per workspace
-
-1. Open the workspace -> **Settings** (or the **Ask** page provider control).
-2. Provider: **External** (already configured to Groq via `EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1`).
-3. Click **Refresh models** — the app calls the provider's live `GET /v1/models` (cached 5 min) and lists chat models only (audio/TTS/guard models filtered out). With the current Groq key this returns `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `allam-2-7b`.
-4. Select **`openai/gpt-oss-120b`** and save. There is no hardcoded fallback model; if discovery fails the UI shows an explicit unconfigured/error state. The selected provider/model is persisted per workspace and recorded on every run.
-
-### 7. Use the workflow
-
-```text
-Upload PDF
-  -> parse (PyMuPDF + deterministic repair + tables/figures)   [ARQ parse job]
-  -> LLM document profile (metadata, scope, excludePages, grade hint only; 429 retry)
-  -> deterministic structure_v3 chunking (rec / child / table / parent units)
-  -> review / accept chunks (or bulk accept)
-  -> index accepted evidence chunks (Qwen3 1024-d embeddings -> chunks_vector)
-  -> Ask -> plan -> Finalist 2 retrieve -> rerank -> 3-zone gate -> draft -> verify
-```
-
-- Semantic enrichment (`CHUNK_SEMANTIC_ENABLED=false`) is optional and off by default; when enabled it runs as a separate non-blocking ARQ job after chunking and never rewrites chunk text.
-- Long-running jobs (parse/chunk/profile/index and semantic when enabled) show progress on the document card and have a **Cancel** button (`POST /api/v1/workspaces/{ws}/jobs/{job_id}/cancel`). Semantic enrichment is non-blocking: Review chunks, Profile & exclusions, Metadata, Index and Delete stay enabled while it runs.
-- Metadata edited after upload (**Documents -> Metadata**) is copied to every chunk at once, so citation labels, draft/superseded handling and retrieval filters change without re-embedding. A failed indexing run records its error; provider outages (429/5xx/timeout) are marked retryable and can be retried from the document card.
-- See [How parsing and chunking work (technical)](#how-parsing-and-chunking-work-technical) for what each step does in code and what the document-card counts mean.
-
-The **Ask** screen shows:
-
-- verified recommendations
-- exact quotes
-- source label, section, page and strength
-- DRAFT badges when draft guidelines are explicitly enabled
-- patient-specific rule notes
-- rejected statements separately
-- “not covered” problems
-- warnings and disclaimer
+> The live research `.env` runs `VERIFIER_ENABLED=false` (deterministic quote verifier bypassed). Set `VERIFIER_ENABLED=true` and restart `api` + `worker` for real clinical use; see [Safety model](#safety-model).
 
 ---
 
 ## Inference server options
 
-### A. Host-native GPU server (current live setup)
+The API always reaches the inference server through `COLAB_BASE_URL` + `COLAB_TOKEN`. Inside Docker Compose, `COLAB_BASE_URL` comes from `COLAB_DOCKER_BASE_URL` and `COLAB_TOKEN` from `LOCAL_INFERENCE_TOKEN`. Three ways to run it:
 
-Run `services/inference/server.py` on the host with a CUDA venv and `USE_VLLM=false` (step 4 above). This serves embeddings and reranking only; text generation goes to the External LLM provider. Endpoints (all require `X-Inference-Token`):
+### A. Docker GPU container (recommended)
+
+`infra/docker-compose.gpu.yml` is an optional overlay that adds one `inference` service — **embedder + reranker only** (`USE_VLLM=false`, no vLLM, no LLM) — with `gpus: all`, and automatically points `api`/`worker` at `http://inference:8000`:
+
+```powershell
+docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml up -d --build
+```
+
+- Image: `services/inference/Dockerfile` (`pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` + `sentence-transformers==4.1.0`, `transformers==4.57.6`), built from the repo root so it copies the canonical `embedder_profiles.py`.
+- Token: the container's `INFERENCE_TOKEN` is set from `LOCAL_INFERENCE_TOKEN`, the same value `api`/`worker` send as `COLAB_TOKEN` — no extra wiring.
+- Port `127.0.0.1:8100` is published for diagnostics; the healthcheck calls `GET /health` with the token.
+- Models load lazily on first request (`MAX_LOADED_MODELS=2` → `qwen3_embedding_0_6b` + `bge_reranker_large` fit in 4 GB VRAM). Weights go into the `model_cache` volume unless `HF_CACHE_DIR` points at an existing cache.
+- Verify from the host: `curl.exe -H "X-Inference-Token: <LOCAL_INFERENCE_TOKEN>" http://127.0.0.1:8100/health` → `"device":"cuda"`, `"use_vllm":false`.
+- Do **not** run the host-native server at the same time (4 GB VRAM cannot hold two copies of the models).
+- Requires an NVIDIA GPU with Docker Desktop WSL2 backend (or `nvidia-container-toolkit` on Linux).
+
+### B. Host-native GPU server (alternative)
+
+Run `services/inference/server.py` on the host with a CUDA Python venv and `USE_VLLM=false`, then start the base stack (without the GPU overlay) — containers reach it at `host.docker.internal:8100`:
+
+```powershell
+$env:INFERENCE_TOKEN = "<same value as LOCAL_INFERENCE_TOKEN>"
+$env:USE_VLLM = "false"
+$env:PORT = "8100"
+$env:HF_HOME = "<your Hugging Face cache folder>"
+python services\inference\server.py
+```
+
+On a 4 GB RTX 3050 Laptop GPU keep `USE_VLLM=false` so vLLM never competes with the embedder + reranker for VRAM.
+
+### C. Colab notebook (remote GPU alternative)
+
+Upload/clone the repo to Colab, open `services/inference/ClinicalRAG_Inference.ipynb`, set a strong `INFERENCE_TOKEN`, run the cells, then set `COLAB_DOCKER_BASE_URL=https://your-tunnel.trycloudflare.com` in `.env` (containers) or `COLAB_BASE_URL` (host-run API) with matching `LOCAL_INFERENCE_TOKEN` / `COLAB_TOKEN`.
+
+### Endpoints
+
+All endpoints require `X-Inference-Token`:
 
 | Endpoint | Body | Returns |
 |---|---|---|
 | `GET /health` | — | `device`, `use_vllm`, `loaded_models`, `max_loaded_models`, `max_model_len`, `peak_vram_mb` |
-| `POST /embed` | `{ "texts": [...], "mode": "query"\|"document", "embedder_id": "qwen3_embedding_0_6b" }` | `{ vectors, dim, embedder_id, model, revision, mode, peak_vram_mb }` |
+| `POST /embed` | `{ "texts": [...], "mode": "query"|"document", "embedder_id": "qwen3_embedding_0_6b" }` | `{ vectors, dim, embedder_id, model, revision, mode, peak_vram_mb }` |
 | `POST /rerank` | `{ "query": "...", "documents": [...], "reranker_id": "bge_reranker_large" }` | `{ scores, reranker_id, model, revision, score_activation, peak_vram_mb }` |
-| `POST /unload` | `{ "kind": "embedder"\|"reranker"\|"all", "id": "..." }` | unloads models to free VRAM |
-| `POST /generate` | `{ "prompt": "...", "max_new_tokens": ... }` | only available when `USE_VLLM=true` and vLLM is installed |
+| `POST /unload` | `{ "kind": "embedder"|"reranker"|"all", "id": "..." }` | unloads models to free VRAM |
+| `POST /generate` | `{ "prompt": "...", "max_new_tokens": ... }` | only with the vLLM image (`services/inference/Dockerfile.vllm`) and `USE_VLLM=true` |
 
 - Profiles come from `services/api/app/rag/embedder_profiles.py` (embedders: `pubmedbert_msmarco` 768-d, `bge_large_en_v1_5`, `medembed_large_v0_1`, `medcpt` 768-d, `bge_m3`, `qwen3_embedding_0_6b` 1024-d, `bmretriever_410m`; rerankers: `bge_reranker_large` calibrated `0.30`, `medcpt_cross_encoder`, `bge_reranker_v2_m3`).
-- Models load lazily on first request naming them; `MAX_LOADED_MODELS=2` keeps at most two resident (LRU eviction).
-- Reranker scores are returned already activated (`sigmoid` for `bge_reranker_large`, single activation — not double sigmoid).
-- On a 4 GB RTX 3050 Laptop GPU, run with `USE_VLLM=false` (as the current launcher does) so vLLM never competes with the embedder + reranker for VRAM.
-
-### B. Docker GPU inference profile
-
-```powershell
-docker compose --env-file .env -f infra/docker-compose.yml --profile gpu up -d --build
-```
-
-Set in `.env`:
-
-```env
-COLAB_BASE_URL=http://inference:8000
-LOCAL_INFERENCE_TOKEN=the-same-INFERENCE_TOKEN
-USE_VLLM=true
-```
-
-The compose `inference` service maps `127.0.0.1:8100 -> 8000` and reads `INFERENCE_TOKEN`, `EMBEDDING_PROFILE`, `RERANKER_PROFILE`, `MAX_LOADED_MODELS`, etc. Needs an NVIDIA GPU with 12–16 GB VRAM if you also enable vLLM generation (`USE_VLLM=true`).
-
-### C. Colab notebook (remote GPU alternative)
-
-Upload/clone the repo to Colab, open `services/inference/ClinicalRAG_Inference.ipynb`, set a strong `INFERENCE_TOKEN`, run the cells, and point `COLAB_BASE_URL` at the printed tunnel URL with matching `COLAB_TOKEN` (or `LOCAL_INFERENCE_TOKEN` in Docker).
+- Models load lazily on first request naming them; `MAX_LOADED_MODELS=2` keeps at most two resident (LRU eviction). Reranker scores are returned already activated (`sigmoid` for `bge_reranker_large`, single activation — not double sigmoid).
 
 ---
 
@@ -699,7 +601,7 @@ separately; Docker is required for those.
 | `UPLOAD_DIR`, `MAX_UPLOAD_MB` | PDF storage (`./data/uploads`; Compose uses `/data/uploads` volume), `50` |
 | `LLM_PROVIDER` | Fallback provider when a workspace has no saved choice: `colab`, `external` (live), or `groq` |
 | `INFERENCE_MODE` | `hybrid` (external LLM allowed, live) or `on_prem` (external blocked) |
-| `COLAB_BASE_URL`, `COLAB_TOKEN`, `COLAB_TIMEOUT_SECONDS` | Local/Colab inference server URL/token/timeout (`http://127.0.0.1:8100`, `600`; containers reach it via `COLAB_DOCKER_BASE_URL=http://host.docker.internal:8100` and `LOCAL_INFERENCE_TOKEN`) |
+| `COLAB_BASE_URL`, `COLAB_TOKEN`, `COLAB_TIMEOUT_SECONDS` | Inference server URL/token/timeout (`http://127.0.0.1:8100`, `600`). In Compose, `COLAB_BASE_URL` comes from `COLAB_DOCKER_BASE_URL` (default `http://host.docker.internal:8100`; the GPU overlay sets `http://inference:8000`) and `COLAB_TOKEN` from `LOCAL_INFERENCE_TOKEN` |
 | `EXTERNAL_LLM_*` | External OpenAI-compatible provider: live `EXTERNAL_LLM_BASE_URL=https://api.groq.com/openai/v1`, timeout `420`, max tokens `4096`, `EXTERNAL_LLM_DISABLE_THINKING=false` (auto-retries without `chat_template_kwargs` on HTTP 400) |
 | `GROQ_BASE_URL`, `GROQ_API_KEY` | Optional direct Groq provider (live: `GROQ_API_KEY` empty; Groq is used through External) |
 | `EMBEDDING_PROFILE`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Live Finalist 2: `qwen3_embedding_0_6b`, `Qwen/Qwen3-Embedding-0.6B`, `1024` (must match `chunks_vector`) |
@@ -723,7 +625,7 @@ separately; Docker is required for those.
 | `RETENTION_RUNS_DAYS`, `RETENTION_JOBS_DAYS`, `RETENTION_CONVERSATIONS_DAYS`, `RETENTION_AUDIT_DAYS` | `365`, `90`, `365`, `2555` |
 | `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | `false`, `clinical-rag`, empty (needs the `otel` extra) |
 | `DEV_LLM_INSPECTOR_ENABLED` | Dev-only LLM prompt inspector page (dry-run previews, zero LLM calls): `false` in `.env.example`; honored only when `ENV` is non-production |
-| `INFERENCE_TOKEN`, `LOCAL_INFERENCE_TOKEN`, `COLAB_DOCKER_BASE_URL`, `USE_VLLM`, `MAX_LOADED_MODELS`, `GPU_MEMORY_UTILIZATION`, `MAX_MODEL_LEN` | Inference server / Compose wiring: token must match across API and server; live server runs `USE_VLLM=false`, `MAX_LOADED_MODELS=2`, `MAX_MODEL_LEN=8192` |
+| `INFERENCE_TOKEN`, `LOCAL_INFERENCE_TOKEN`, `COLAB_DOCKER_BASE_URL`, `HF_CACHE_DIR`, `USE_VLLM`, `MAX_LOADED_MODELS`, `GPU_MEMORY_UTILIZATION`, `MAX_MODEL_LEN` | Inference server / Compose wiring: token must match across API and server (`LOCAL_INFERENCE_TOKEN` is the shared one; the GPU overlay uses it for the container); `HF_CACHE_DIR` optionally bind-mounts an existing Hugging Face cache instead of the `model_cache` volume; server runs `USE_VLLM=false`, `MAX_LOADED_MODELS=2` |
 
 ---
 
@@ -876,7 +778,7 @@ Check that `chunks_vector` exists, `EMBEDDING_DIM` matches the active `EMBEDDING
 The document card shows the provider error. Outages (HTTP 429/5xx, timeout, connection error) are marked retryable; **Retry indexing** re-embeds only the chunks that are not indexed yet.
 
 **Inference server 401 / `Invalid inference token`**
-The token must match on all three sides: host `server.py` uses `INFERENCE_TOKEN` (the launcher reads `LOCAL_INFERENCE_TOKEN` from `.env`), containers send `COLAB_TOKEN` which Compose sets from `LOCAL_INFERENCE_TOKEN`. A stale `COLAB_TOKEN` in `.env` is ignored inside Docker Compose. Run Compose from the repo root with `--env-file .env` (e.g. `docker compose --env-file .env -f infra/docker-compose.yml up -d api worker web`); without it `${LOCAL_INFERENCE_TOKEN}` interpolation falls back to `change-me` and every embed/rerank call returns 401.
+The token must match on all three sides: the inference server uses `INFERENCE_TOKEN`, containers send `COLAB_TOKEN`, and both are set from `LOCAL_INFERENCE_TOKEN` by Compose (the GPU overlay sets the `inference` container's `INFERENCE_TOKEN` from it; a host-native server needs `INFERENCE_TOKEN=<LOCAL_INFERENCE_TOKEN>`). A stale `COLAB_TOKEN` in `.env` is ignored inside Docker Compose. Run Compose from the repo root with `--env-file .env` (e.g. `docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml up -d api worker inference`); without it `${LOCAL_INFERENCE_TOKEN}` interpolation falls back to `change-me` and every embed/rerank call returns 401. If you use the GPU overlay, also make sure the host-native server is stopped (it would hold the same port / VRAM).
 
 **External LLM option disabled / model list empty**
 Set `EXTERNAL_LLM_API_KEY` in `.env` and restart `api`/`worker`, then click **Refresh models** in workspace Settings. Model lists come from the provider's live `/v1/models`; there is no static fallback. The browser never sees the key.
