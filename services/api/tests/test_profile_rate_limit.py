@@ -1,8 +1,6 @@
 """Document profiler retries transient Groq 429 TPM windows, not hard errors."""
 from __future__ import annotations
 
-import pytest
-
 from app.services import document_profile
 from app.services.inference import InferenceError
 

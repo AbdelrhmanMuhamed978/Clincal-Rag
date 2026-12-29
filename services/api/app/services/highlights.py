@@ -205,7 +205,12 @@ def _highlight_cached(
         seen: set[tuple[float, float, float, float]] = set()
         for rect in matches:
             pdf_rect = _to_pdf_rect(rect, page)
-            key = tuple(round(value, 2) for value in pdf_rect)
+            key = (
+                round(pdf_rect[0], 2),
+                round(pdf_rect[1], 2),
+                round(pdf_rect[2], 2),
+                round(pdf_rect[3], 2),
+            )
             if key in seen:
                 continue
             seen.add(key)

@@ -4,7 +4,7 @@ version = "2.0.0"
 description = "Clinical RAG Platform v2 - FastAPI backend"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi>=0.115,<1",
+  "fastapi[standard,mcp]>=0.169.0,<1",
   "uvicorn[standard]>=0.34,<1",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.7,<3",

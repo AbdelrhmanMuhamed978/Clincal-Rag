@@ -11,22 +11,31 @@ services/api (FastAPI, port 8000)
   ├─ /api/v1/workspaces/*      documents, chunks, config, rules, tests
   ├─ /api/v1/workspaces/*/analyze
   ├─ /api/v1/workspaces/*/jobs/*
+  ├─ /api/v1/workspaces/*/treatment-plans, /drug-dose-rules, /drugs/*
+  ├─ /mcp                      native FastMCP server (10 read-only tools, JWT)
   ├─ ARQ enqueue + Mongo persistence
   ▼
 MongoDB Atlas Local / Atlas
-  ├─ users, workspaces, memberships, refresh_tokens, email_tokens
-  ├─ documents, document_pages, chunks (+ embedding)
-  ├─ configs, rules, test_cases, runs, jobs, workspace_settings
-  ├─ chunks_vector  ($vectorSearch, 768 dims, cosine)
-  └─ chunks_search  (optional Atlas Search for hybrid retrieval)
+  ├─ clinical_rag: users, workspaces, memberships, refresh_tokens, email_tokens
+  │    documents, document_pages, chunks (+ embedding)
+  │    configs, rules, test_cases, runs, jobs, workspace_settings
+  │    conversations, messages, conversation_memory, proposals, audit_events,
+  │    treatment_plans
+  │    chunks_vector  ($vectorSearch, EMBEDDING_DIM dims, cosine; 1024 for qwen3_embedding_0_6b)
+  │    chunks_search  (Atlas Search BM25 for hybrid retrieval)
+  └─ clinical_drugs (separate DB, DRUG_KB_ENABLED):
+       drug_entities, drug_products, drug_monographs, drug_section_chunks,
+       drug_dose_rules, drug_interactions, disease_plans, drug_calculators_meta,
+       drug_ingest_manifest
+       drug_sections_vector (1024-d) + drug_sections_search (BM25)
   ▲
   │  parse/chunk/index/analyze jobs
 services/api worker (ARQ + Redis)
   │
   ▼
-services/inference (Colab or local GPU/CPU)
-  ├─ POST /embed      PubMedBERT
-  ├─ POST /rerank     BGE reranker
+services/inference/server.py (local GPU) or Colab notebook
+  ├─ POST /embed      qwen3_embedding_0_6b (1024-d) or PubMedBERT (768-d) profile
+  ├─ POST /rerank     bge_reranker_large
   ├─ POST /generate   Qwen3-4B via vLLM or Ollama
   └─ GET  /health
 ```
@@ -48,15 +57,36 @@ services/inference (Colab or local GPU/CPU)
 2. The worker loads the published config, workspace inference settings, reviewed rules, and the input text.
 3. `facts.py` extracts values, derived scores, flags and medication classes deterministically.
 4. The LLM plans problems and queries. Rule-detected problems are merged in so none are silently dropped. Plans that are not grounded in the case are discarded.
-5. For each problem:
-   - embed the query with Colab `/embed`
-   - `$vectorSearch` on `chunks` with filters: `workspaceId`, `indexStatus=indexed`, and `guidelineStatus=final` unless drafts are explicitly enabled
-   - optional Atlas Search lexical retrieval + reciprocal rank fusion
-   - Colab `/rerank`
-   - draft with the selected generation provider
-6. `pipeline.py` verifies: verbatim quote, numbers, support ratio, strength escalation, qualifiers/negation/conditions, topic match.
-7. Verified items, rejected items, not-covered problems, warnings and timings are persisted in `runs.result`.
+5. For each problem (dual plane when `DRUG_KB_ENABLED=true`):
+   - the plan carries editable `subQueries`, each tagged with a route:
+     `guideline_rag`, `drug_section_rag`, `drug_dosing`, `ddi_check`,
+     `local_product`, `checklist`, `calculator`;
+   - guideline route: embed the query, `$vectorSearch` on `chunks` with filters
+     `workspaceId`, `indexStatus=indexed`, `guidelineStatus=final` unless drafts
+     are explicitly enabled, optional Atlas Search BM25, weighted RRF, `/rerank`;
+   - drug routes: hybrid search on `clinical_drugs.drug_section_chunks`
+     (weighted RRF 0.6/0.4), approved-dose-rule profile, DDI pair table + LXP
+     cross-check, local products, 5MCC checklist, deterministic calculators;
+     results are typed fields (`guidelineEvidence`, `drugSectionEvidence`,
+     `drugSafetyChecks`, `checklistItems`, `calculatorResults`, `localProducts`)
+     and are never merged into guideline evidence;
+   - draft with the selected generation provider.
+6. `pipeline.py` verifies: verbatim quote, numbers/units, support ratio ≥ 0.75,
+   drug/route/frequency/duration atoms, scope/negation/condition rules, ordered
+   strength scale, topic match. `plan_verifier.py` separately verifies drug/plan
+   outputs (canonical entity ids, dose provenance, interactions, 5MCC
+   separation, blocked safety gates, rule review state).
+7. Verified items, rejected items, not-covered problems, typed drug fields,
+   `gateStatus` (e.g. `reranker_disabled_uncalibrated` when reranking is off),
+   warnings and timings are persisted in `runs.result`.
 8. The UI polls `GET /analyze/{runId}` (or consumes SSE at `/events`) and renders citations.
+9. `POST /workspaces/{id}/treatment-plans` runs the deterministic 12-step
+   orchestrator (`app/rag/treatment_plan.py`) over supplied verified guideline
+   items and the drug DB, verifies with `plan_verifier`, stores the draft in
+   `treatment_plans`, and audits `treatment_plan.created`. The plan is always
+   `draft_requires_review`.
+10. `POST /workspaces/{id}/drug-dose-rules/{ruleId}/review` performs the audited
+    `unreviewed → pharmacist_approved | rejected` transition (compare-and-set).
 
 ## Inference provider abstraction
 
@@ -72,8 +102,14 @@ services/inference (Colab or local GPU/CPU)
 
 `chunks_vector` is created from code with PyMongo `SearchIndexModel` and `create_search_index`, not `create_index`. The definition declares:
 
-- vector: `embedding`, 768 dimensions, cosine
+- vector: `embedding`, `EMBEDDING_DIM` dimensions (matches `EMBEDDING_PROFILE`: 768 for `pubmedbert_msmarco`, 1024 for `qwen3_embedding_0_6b`), cosine
 - filters: `workspaceId`, `documentId`, `indexStatus`, `guidelineStatus`, `society`, `year`
+
+The drug database has its own indexes created by `python -m app.bootstrap.drug_indexes`:
+`drug_sections_vector` (1024-d, filters `drugId`, `source`, `sectionLabel`, `population`)
+and `drug_sections_search` (BM25 over `text`, `canonicalName`, `conditionName`; filter
+fields `drugId`, `source`, `sectionLabel`, `population`, `evidenceClass`,
+`reviewStatus` mapped as `token` so `equals` filters work).
 
 Index creation is asynchronous. The bootstrap polls `list_search_indexes()` until `queryable`/`READY`. `AUTO_CREATE_VECTOR_INDEX` also makes the index job idempotently ensure it.
 
@@ -97,10 +133,19 @@ If the embedding model changes, create a new index with a new path/dimension, re
 | `runs` | Input hash, provider/model, config version, result, timings |
 | `jobs` | Durable job status/progress/error |
 | `workspace_settings` | Inference provider/model |
+| `conversations`, `messages`, `conversation_memory` | Assistant conversations, messages and pinned facts |
+| `proposals` | Reviewable corpus-change proposals |
+| `audit_events` | Append-only audit log (helper-only writes; retention-protected summaries) |
+| `treatment_plans` | Workspace-scoped deterministic plan drafts (`_id = planId`, always `draft_requires_review`) |
+
+Separate drug database `clinical_drugs` (never written by guideline flows):
+`drug_entities`, `drug_products`, `drug_monographs`, `drug_section_chunks`,
+`drug_dose_rules`, `drug_interactions`, `disease_plans`, `drug_calculators_meta`,
+`drug_ingest_manifest`.
 
 ## Safety and privacy
 
-- Verification is code-only and locked. Configuration cannot disable it.
+- Verification is code-only. `VERIFIER_ENABLED` (environment-only deployment switch, default true) can turn the deterministic verifier off for research runs; workspace/frontend settings cannot change verifier thresholds (`MIN_QUOTE_MATCH` floor `0.88` is enforced at startup).
 - Citation metadata comes from `chunks` metadata, not model output.
 - Draft guidelines are excluded by default.
 - Tenant filters are mandatory on every workspace query and vector search.

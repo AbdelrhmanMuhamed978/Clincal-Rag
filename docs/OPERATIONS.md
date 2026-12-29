@@ -23,6 +23,28 @@ After changing `.env`, recreate the API and worker:
 docker compose -f infra/docker-compose.yml up -d --force-recreate api worker
 ```
 
+Drug knowledge is a separate database (`clinical_drugs`) in the same MongoDB
+instance. Seed it once from the decrypted snapshots and build its indexes:
+
+```powershell
+cd services/api
+python ../../scripts/ingest_drug_dbs.py --i-confirm-local-license --index-embeddings
+python -m app.bootstrap.drug_indexes
+```
+
+`DRUG_KB_ENABLED=false` (default) keeps the drug plane off; `DRUG_RULE_REVIEW_REQUIRED=true`
+(default) keeps every dose rule reference-only until a pharmacist approves it via
+`POST /api/v1/workspaces/{id}/drug-dose-rules/{ruleId}/review` (UI: **Drugs** page).
+Treatment-plan drafts are created with `POST /api/v1/workspaces/{id}/treatment-plans`
+and are always `draft_requires_review`. `DRUG_KB_ALLOW_EXTERNAL_LLM=false` (default)
+prevents proprietary monograph/5MCC text from being sent to an external LLM.
+
+Research switches (environment only): `VERIFIER_ENABLED=false` skips the
+deterministic verifier (the run records this); `RERANKER_ENABLED=false` skips
+reranking and the retrieval gate reports `reranker_disabled_uncalibrated`
+instead of `pass`; `MCP_ENABLED` mounts `/mcp` (JWT via `MCP_ISSUER`/`MCP_AUDIENCE`;
+`MCP_ALLOW_UNAUTHENTICATED_LOCAL=false` default).
+
 Mongo and Redis keep named volumes. Do not run `down -v` unless you intend to
 delete the corpus.
 
@@ -35,6 +57,8 @@ delete the corpus.
 | Workspace data health | `GET /api/v1/workspaces/{id}/admin/data-health` |
 | Search index state | the `vectorIndex` / `textIndex` fields from data health |
 | Queue depth | the `redis.queueLength` field from data health |
+| MCP endpoint | `POST http://localhost:8000/mcp` (requires JWT unless local unauth explicitly enabled) |
+| Drug plane | `GET /api/v1/workspaces/{id}/drug-dose-rules` (counts by `status=unreviewed`) |
 
 `data-health` also returns document/chunk counts, index counts and the current
 `hybridSearch` flag. Use the UI's Data health card or curl with an access
@@ -158,17 +182,11 @@ levels are not offered, and a rejected level falls back to the closest
 supported level. Context usage, token counts and estimated cost are recorded
 per run/message.
 
-Speed profiles:
-
-- **Quick** — fewer planned queries, lower reasoning, deterministic answer
-  composition, same evidence depth and verifier.
-- **Moderate** — default: facet queries, reranking and the structured answer
-  composer.
-- **Thinker** — more queries/evidence, higher reasoning and a larger problem
-  budget.
-
-Workspace retrieval config is still a hard ceiling; speed mode can only reduce
-the work, not exceed the configured limits.
+Speed modes (Quick / Moderate / Thinker) were removed. A run always uses the
+published retrieval config and the selected reasoning effort; workspace
+retrieval config (`maxQueriesPerProblem`, `maxProblems`, `maxTotalQueries`,
+`topK`) remains the hard ceiling. With `RERANKER_ENABLED=false` the retrieval
+gate reports `reranker_disabled_uncalibrated` and never `pass`.
 
 ## Lab interpretation
 

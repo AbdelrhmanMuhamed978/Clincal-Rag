@@ -394,6 +394,53 @@ def _split_patient_blocks(text: str) -> list[str]:
     return [text]
 
 
+def _patient_populated(patient: Any) -> set[str]:
+    """Field names that actually carry a value in this patient snapshot."""
+    populated: set[str] = set()
+    labs = patient.labs.model_dump() if hasattr(patient.labs, "model_dump") else dict(patient.labs or {})
+    for key, value in labs.items():
+        if key == "other" and isinstance(value, dict):
+            for other_key, other_value in value.items():
+                if other_value is not None:
+                    populated.add(str(other_key))
+            continue
+        if value is not None:
+            populated.add(str(key))
+    vitals = (
+        patient.vitals.model_dump()
+        if hasattr(patient.vitals, "model_dump")
+        else dict(patient.vitals or {})
+    )
+    for key, value in vitals.items():
+        if value is not None:
+            populated.add(str(key))
+    if getattr(patient, "weightKg", None) is not None:
+        populated.add("weight_kg")
+    if getattr(patient, "pregnant", None) is not None:
+        populated.add("pregnancy")
+    if getattr(patient, "medications", None):
+        populated.add("active_medications")
+    return populated
+
+
+def reconcile_snapshot(snapshot: CaseSnapshot) -> CaseSnapshot:
+    """Clear stale 'missing X' / absence warnings when X is populated.
+
+    The LLM extraction can list a lab as missing while the same lab was merged
+    in from the deterministic pass (or vice versa). Reconciliation runs on the
+    final merged values only, so planning never sees a contradiction.
+    """
+    all_populated: set[str] = set()
+    for patient in snapshot.patients:
+        populated = _patient_populated(patient)
+        all_populated |= populated
+        patient.missing = F.reconcile_missing(patient.missing, populated)
+    if all_populated:
+        snapshot.missing = F.reconcile_missing(snapshot.missing, all_populated)
+        snapshot.warnings = F.reconcile_warnings(snapshot.warnings, all_populated)
+    return snapshot
+
+
 def deterministic_snapshot(text: str) -> CaseSnapshot:
     blocks = _split_patient_blocks(text)
     patients = []
@@ -406,12 +453,13 @@ def deterministic_snapshot(text: str) -> CaseSnapshot:
         warnings.append(
             "The case may describe more than one patient. Review the extracted snapshot before confirming."
         )
-    return CaseSnapshot(
+    snapshot = CaseSnapshot(
         patients=patients,
         summary="; ".join(_patient_line(patient) for patient in patients),
         warnings=warnings,
         source="deterministic",
     )
+    return reconcile_snapshot(snapshot)
 
 
 def _available_resources(text: str) -> list[str]:
@@ -620,9 +668,9 @@ async def extract_case_snapshot(text: str, backend: Any) -> CaseSnapshot:
             snapshot.warnings.append(
                 "The case appears to describe multiple patients, but only one snapshot was extracted. Review before confirming."
             )
-        return snapshot
+        return reconcile_snapshot(snapshot)
     except Exception as exc:
         fallback = deterministic_snapshot(text)
         fallback.warnings.append(f"Structured extraction failed; deterministic fallback used: {exc}")
         fallback.meta = {"error": str(exc), "raw_chars": len(raw)}
-        return fallback
+        return reconcile_snapshot(fallback)

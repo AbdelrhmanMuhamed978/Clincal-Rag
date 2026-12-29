@@ -27,8 +27,7 @@ def test_ellipsis_composite_quote_is_rejected_by_default():
     issues = pipeline.verify_item(COMPOSITE, SOURCES)
     assert any("ellipsis" in issue for issue in issues), issues
     checks = pipeline.verify_item_checks(COMPOSITE, SOURCES)
-    assert checks["quote"], checks
-    assert checks["support"] == []
+    assert any("ellipsis" in issue for issue in checks["quote"]), checks
 
 
 def test_ellipsis_composite_quote_is_never_repaired_into_silence():

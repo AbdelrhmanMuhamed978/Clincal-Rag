@@ -467,7 +467,14 @@ export function DocumentsPage() {
                               : ""}
                           </span>
                         )}
-                        <Badge tone="info">chunker: structure_v3</Badge>
+                        <Badge tone="info">
+                          chunker: {document.chunkerStrategy || "structure_v3"}
+                        </Badge>
+                        {document.pageByPage && (
+                          <Badge tone="info" title="Each chunk is cut page-by-page">
+                            page-by-page
+                          </Badge>
+                        )}
                         {document.planSource && (
                           <span title={document.planError || undefined}>
                             <Badge

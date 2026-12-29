@@ -20,6 +20,7 @@ from app.api.v1 import (
     models,
     rules,
     tests,
+    treatment_plans,
     workspaces,
 )
 
@@ -40,4 +41,5 @@ api_router.include_router(admin.router)
 api_router.include_router(models.router)
 api_router.include_router(guidelines.router)
 api_router.include_router(jobs.router)
+api_router.include_router(treatment_plans.router)
 api_router.include_router(dev_llm_inspector.router)

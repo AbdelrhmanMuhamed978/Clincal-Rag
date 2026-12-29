@@ -64,6 +64,11 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
 
 install_error_handlers(app)
 
+# Native FastAPI MCP server (stateless Streamable HTTP at /mcp, read-only tools).
+from app.mcp_tools import mount_mcp  # noqa: E402
+
+mcp = mount_mcp(app, settings)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.web_origin, "http://localhost:5173", "http://127.0.0.1:5173"],

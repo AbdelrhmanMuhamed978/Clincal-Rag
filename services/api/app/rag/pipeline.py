@@ -674,6 +674,9 @@ STOP = set("the and for with that this which should would could into over under 
 SOFT = re.compile(r"\b(suggest\w*|weak|conditional|consider\w*|may|could)\b|\b2[A-D]\b", re.I)
 STRONG = re.compile(r"\b(must|should|strongly|always|mandatory)\b", re.I)
 
+# P0-2: the old 0.50 bag-of-stems threshold accepted half-paraphrased claims.
+MIN_SUPPORT_RATIO = 0.75
+
 
 def support_ratio(rec, text):
     words = [w for w in re.findall(r"[a-z]{4,}", rec.lower()) if w not in STOP]
@@ -685,14 +688,316 @@ def support_ratio(rec, text):
 QUALIFIERS = ["severe", "moderate", "mild", "children", "pediatric", "paediatric", "neonat", "infant", "surgical", "postoperative",
               "pregnan", "cirrho", "dialysis", "cancer", "elderly", "older"]
 RESTRICTIVE = re.compile(r"\b(?:child(?:ren)?|pediatric|paediatric|neonat\w*|infant\w*)\b")
-NEG = re.compile(r"\b(no recommendation|not recommend\w*|recommend\w* against|suggest\w* against|against|should not|do not|not be used|not routinely|avoid\w*)\b")
+NEG = re.compile(
+    r"\b(no recommendation|not recommend\w*|recommend\w* against|suggest\w* against|against|"
+    r"should not|do not|not be used|not routinely|avoid\w*|contraindicat\w*|not indicated|"
+    r"no (?:clinical )?benefit|withhold\w*|no role|must not|never (?:use|give|administer)|"
+    r"should be avoided|not to be used)\b",
+    re.I,
+)
 COND_SRC = re.compile(r"\b(unless|except|only if|only when|provided that|in the absence of|contraindication)\b")
 COND_REC = re.compile(r"\b(unless|except|only|if|when|provided|absence|contraindication|without)\b")
+
+# --- P0-3: structured restriction atoms (population / setting / severity) ----
+_POPULATION_ATOMS = {
+    "adults": re.compile(r"\badults?\b", re.I),
+    "children": re.compile(r"\b(?:child(?:ren)?|pediatric|paediatric|paeds?)\b", re.I),
+    "neonates": re.compile(r"\b(?:neonat\w*|newborns?)\b", re.I),
+    "infants": re.compile(r"\binfants?\b", re.I),
+    "elderly": re.compile(r"\b(?:elderly|older\s+adults?|geriatric)\b", re.I),
+    "pregnancy": re.compile(r"\b(?:pregnan\w*|pregnancy|gestation\w*)\b", re.I),
+    "lactation": re.compile(r"\b(?:lactat\w*|breast[- ]?feeding|nursing\s+mother)\b", re.I),
+    "renal_impairment": re.compile(
+        r"\b(?:renal\s+(?:impairment|failure|insufficiency|dysfunction)|"
+        r"kidney\s+(?:disease|failure|impairment)|ckd|dialysis)\b",
+        re.I,
+    ),
+    "hepatic_impairment": re.compile(
+        r"\b(?:hepatic\s+impairment|liver\s+(?:disease|failure|cirrhosis)|cirrhosis)\b",
+        re.I,
+    ),
+}
+_SETTING_ATOMS = {
+    "icu": re.compile(r"\b(?:icu|intensive\s+care|critical\s+care)\b", re.I),
+    "hospitalized": re.compile(r"\b(?:hospitali[sz]ed|inpatient|inpatients)\b", re.I),
+    "outpatient": re.compile(r"\b(?:outpatient|ambulatory)\b", re.I),
+    "emergency_department": re.compile(r"\b(?:emergency\s+department|emergency\s+room)\b", re.I),
+    "operating_room": re.compile(r"\b(?:operating\s+room|intraoperative|perioperative)\b", re.I),
+}
+_SEVERITY_ATOMS = {
+    "severe": re.compile(r"\bsevere\b", re.I),
+    "moderate": re.compile(r"\bmoderate\b", re.I),
+    "mild": re.compile(r"\bmild\b", re.I),
+}
+_UNIVERSAL = re.compile(
+    r"\b(?:all\s+(?:patients|adults|children|people|individuals)|every\s+patient|"
+    r"any\s+patient|everyone|all\s+cases|all\s+comers)\b",
+    re.I,
+)
+
+# --- P0-3: condition categories that must survive into the recommendation ----
+_CONDITION_RULES = (
+    ("only ...", re.compile(r"\bonly\s+(?:if|when|after|for|in|with|to|under|while|once|during|at)\b", re.I), re.compile(r"\bonly\b", re.I)),
+    ("unless", re.compile(r"\bunless\b", re.I), re.compile(r"\bunless\b", re.I)),
+    ("except", re.compile(r"\bexcept\b", re.I), re.compile(r"\bexcept\b", re.I)),
+    ("provided that", re.compile(r"\bprovided\s+that\b", re.I), re.compile(r"\bprovided\b", re.I)),
+    ("in the absence of", re.compile(r"\bin\s+the\s+absence\s+of\b", re.I), re.compile(r"\babsence\b|\bwithout\b", re.I)),
+    ("contraindication", re.compile(r"\bcontraindicat\w*\b", re.I), re.compile(r"\bcontraindicat\w*\b", re.I)),
+    ("within", re.compile(r"\bwithin\b", re.I), re.compile(r"\bwithin\b|\bno\s+later\s+than\b|\bby\s+\d", re.I)),
+    ("despite", re.compile(r"\bdespite\b", re.I), re.compile(r"\bdespite\b", re.I)),
+    ("before", re.compile(r"\b(?:before|prior\s+to)\b", re.I), re.compile(r"\b(?:before|prior\s+to)\b", re.I)),
+    ("after", re.compile(r"\bafter\b", re.I), re.compile(r"\bafter\b|\bfollowing\b", re.I)),
+    ("if", re.compile(r"\bif\b", re.I), re.compile(r"\b(?:if|when)\b", re.I)),
+)
+
+# --- P0-2: route / frequency / duration / drug atoms -------------------------
+_ROUTE_GROUPS = {
+    "oral": re.compile(r"\b(?:oral(?:ly)?|p\.?o\.?|by mouth|per os)\b", re.I),
+    "intravenous": re.compile(r"\b(?:intravenous(?:ly)?|i\.?v\.?)\b", re.I),
+    "intramuscular": re.compile(r"\b(?:intramuscular(?:ly)?|i\.?m\.?)\b", re.I),
+    "subcutaneous": re.compile(r"\b(?:subcutaneous(?:ly)?|subcut(?:aneously)?|s\.?c\.?)\b", re.I),
+    "inhaled": re.compile(r"\b(?:inhaled|inhalation|nebulized)\b", re.I),
+    "topical": re.compile(r"\b(?:topical(?:ly)?|transdermal)\b", re.I),
+    "rectal": re.compile(r"\b(?:rectal(?:ly)?|p\.?r\.?)\b", re.I),
+    "ophthalmic": re.compile(r"\bophthalmic\b", re.I),
+}
+_FREQ_GROUPS = (
+    ("q24h", re.compile(r"\b(?:once\s+daily|once\s+a\s+day|once\s+per\s+day|daily|every\s+day|every\s+24\s*(?:hours?|hrs?|h)|q\.?24\s*h|q\.?d\.?)\b", re.I)),
+    ("q12h", re.compile(r"\b(?:twice\s+daily|twice\s+a\s+day|two\s+times\s+(?:daily|a\s+day|per\s+day)|every\s+12\s*(?:hours?|hrs?|h)|q\.?12\s*h|b\.?i\.?d\.?)\b", re.I)),
+    ("q8h", re.compile(r"\b(?:three\s+times\s+(?:daily|a\s+day|per\s+day)|every\s+8\s*(?:hours?|hrs?|h)|q\.?8\s*h|t\.?i\.?d\.?|tds)\b", re.I)),
+    ("q6h", re.compile(r"\b(?:four\s+times\s+(?:daily|a\s+day|per\s+day)|every\s+6\s*(?:hours?|hrs?|h)|q\.?6\s*h|q\.?i\.?d\.?|qid)\b", re.I)),
+    ("q4h", re.compile(r"\b(?:every\s+4\s*(?:hours?|hrs?|h)|q\.?4\s*h)\b", re.I)),
+    ("q48h", re.compile(r"\b(?:every\s+other\s+day|every\s+48\s*(?:hours?|hrs?|h)|q48\s*h)\b", re.I)),
+    ("weekly", re.compile(r"\b(?:once\s+weekly|weekly|every\s+week)\b", re.I)),
+)
+_EVERY_N = re.compile(r"\bevery\s+(\d+)(?:\s*(?:to|-)\s*(\d+))?\s*(hours?|hrs?|h|days?|d)\b", re.I)
+_DURATION_ATOM = re.compile(
+    r"(?:\bfor\s+(?:at\s+least\s+|at\s+most\s+|up\s+to\s+|a\s+total\s+of\s+|the\s+first\s+)?)?"
+    r"\b(\d+(?:\.\d+)?)\s*(?:(?:-|to)\s*(\d+(?:\.\d+)?)\s*)?(days?|weeks?|months?)\b"
+    r"|\bfor\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b",
+    re.I,
+)
+_DRUG_VOCAB_CACHE: dict[str, str] | None = None
+
+
+def _drug_vocab() -> dict[str, str]:
+    """name/brand -> canonical generic (static vocabulary; DB-free)."""
+    global _DRUG_VOCAB_CACHE
+    if _DRUG_VOCAB_CACHE is None:
+        from app.rag import drugs as drug_vocab
+
+        vocab: dict[str, str] = {}
+        for name in set(drug_vocab.DRUG_WORDS) | set(drug_vocab.STATIC_EXTRA_GENERICS):
+            vocab[name] = name
+        for brand, generic in drug_vocab.STATIC_BRANDS.items():
+            vocab.setdefault(brand, generic)
+        _DRUG_VOCAB_CACHE = vocab
+    return _DRUG_VOCAB_CACHE
+
+
+def _positive_match(pattern: re.Pattern[str], text: str) -> bool:
+    """True when ``pattern`` matches at least once without a negation prefix."""
+    for match in pattern.finditer(text or ""):
+        prefix = (text or "")[max(0, match.start() - 6):match.start()].lower()
+        if re.search(r"\b(?:non|not|no|without)[\s-]*$", prefix):
+            continue
+        return True
+    return False
+
+
+def _restriction_atoms(text: str) -> set[str]:
+    t = _strip_grade_certainty(_norm(text))
+    atoms: set[str] = set()
+    for name, pattern in _POPULATION_ATOMS.items():
+        if _positive_match(pattern, t):
+            atoms.add(f"pop:{name}")
+    for name, pattern in _SETTING_ATOMS.items():
+        if _positive_match(pattern, t):
+            atoms.add(f"set:{name}")
+    for name, pattern in _SEVERITY_ATOMS.items():
+        if _positive_match(pattern, t):
+            atoms.add(f"sev:{name}")
+    return atoms
+
+
+def _strip_frequencies(text: str) -> str:
+    t = text or ""
+    for _, pattern in _FREQ_GROUPS:
+        t = pattern.sub(" ", t)
+    return _EVERY_N.sub(" ", t)
+
+
+def _frequency_atoms(text: str) -> set[str]:
+    t = text or ""
+    found = {key for key, pattern in _FREQ_GROUPS if pattern.search(t)}
+    for match in _EVERY_N.finditer(t):
+        low, high, unit = match.group(1), match.group(2), match.group(3).lower()
+        low_hours = float(low) * (24.0 if unit.startswith("d") else 1.0)
+        if high:
+            high_hours = float(high) * (24.0 if unit.startswith("d") else 1.0)
+            found.add(f"q{low_hours:g}-{high_hours:g}h")
+        else:
+            found.add(f"q{low_hours:g}h")
+    return found
+
+
+def _duration_atoms(text: str) -> set[str]:
+    t = _strip_frequencies(text)
+    found: set[str] = set()
+    for match in _DURATION_ATOM.finditer(t):
+        if match.group(3):
+            low = float(match.group(1))
+            high = float(match.group(2)) if match.group(2) else None
+            unit = match.group(3).lower()
+            mult = 1.0 if unit.startswith("d") else 7.0 if unit.startswith("w") else 30.0
+            low_days = low * mult
+            high_days = high * mult if high is not None else None
+            found.add(f"{low_days:g}-{high_days:g}d" if high_days is not None else f"{low_days:g}d")
+        elif match.group(4):
+            found.add(f"{float(match.group(4)):g}h")
+    return found
+
+
+def _drug_atoms(text: str) -> set[str]:
+    vocab = _drug_vocab()
+    found: set[str] = set()
+    for token in re.findall(r"[a-z][a-z-]{2,}", text or ""):
+        generic = vocab.get(token) or vocab.get(token.replace("-", ""))
+        if generic:
+            found.add(generic)
+    return found
+
+
+def _route_atoms(text: str) -> set[str]:
+    t = _norm(text)
+    return {name for name, pattern in _ROUTE_GROUPS.items() if _positive_match(pattern, t)}
+
+
+def _strength_level(text: str) -> int | None:
+    # GRADE labels ("(conditional recommendation, low certainty evidence)")
+    # describe the source's own strength/certainty metadata, not the wording
+    # of the recommendation sentence; strip them before reading strength words.
+    cleaned = _GRADE_STRENGTH_LABEL.sub(" ", _strip_grade_certainty(text or ""))
+    levels = [level for level, pattern in _STRENGTH_SCALE if pattern.search(cleaned)]
+    return max(levels) if levels else None
+
+
+def _strength_metadata_level(value: str | None) -> int | None:
+    text = str(value or "")
+    if not text.strip():
+        return None
+    if _WEAK_META.search(text):
+        return 0
+    if _STRONG_META.search(text):
+        return 1
+    return None
+
+
+_STRENGTH_SCALE = (
+    (2, re.compile(r"\b(?:must|mandatory|always|required|have\s+to|has\s+to|strongly\s+recommend\w*)\b", re.I)),
+    (1, re.compile(r"\b(?:recommend\w*|should|indicated|advised|advise\w*)\b", re.I)),
+    (0, re.compile(r"\b(?:suggest\w*|consider\w*|may|could|might|optional|weak|conditional)\b|\b2[A-D]\b", re.I)),
+)
+_WEAK_META = re.compile(r"\b(?:weak|conditional|optional|2[B-D])\b", re.I)
+_STRONG_META = re.compile(r"\b(?:strong|1[AB]|2A)\b", re.I)
+# GRADE certainty-of-evidence phrases ("moderate certainty evidence",
+# "low-quality evidence") describe evidence quality, not recommendation
+# strength or clinical severity; they must not trigger strength/severity checks.
+_GRADE_CERTAINTY = re.compile(
+    r"\b(?:very\s+low|low|moderate|high)(?:[- ]quality)?\s+certainty(?:\s+of\s+evidence|\s+evidence)?\b"
+    r"|\b(?:very\s+low|low|moderate|high)[- ]quality(?:\s+of)?\s+evidence\b",
+    re.I,
+)
+
+
+def _strip_grade_certainty(text: str) -> str:
+    return _GRADE_CERTAINTY.sub(" ", text or "")
+
+
+_GRADE_STRENGTH_LABEL = re.compile(
+    r"\b(?:strong|conditional|weak)\s+recommendation\w*\b", re.I
+)
+
+
+def _norm_loose(s):
+    """Hyphen-insensitive normal form for PDF line-break hyphenation
+    ("vaso-\\npressors" / "first-\\nline" vs "vasopressors" / "first-line")."""
+    return re.sub(r"\s+", " ", _norm(s).replace("-", "")).strip()
+
+
+def _strength_issues(rec: str, quote: str, source_strength: str = "") -> list[str]:
+    """P0-6: strength must not be escalated above the source (ordered scale)."""
+    rec_level = _strength_level(rec)
+    quote_level = _strength_level(quote)
+    metadata_level = _strength_metadata_level(source_strength)
+    source_level = quote_level if quote_level is not None else metadata_level
+    # Weak/conditional source metadata caps the source level even when the
+    # quoted sentence uses a stronger word ("must" under a weak label). A
+    # recommendation that merely repeats a quoted "recommend"/"should" is not
+    # an escalation, so the cap only bites on obligations or added strength.
+    if metadata_level == 0 and (source_level is None or source_level > 0):
+        if (
+            quote_level is not None
+            and rec_level is not None
+            and rec_level <= quote_level
+            and rec_level < 2
+        ):
+            source_level = quote_level
+        else:
+            source_level = 0
+    rec_negated = bool(NEG.search(_norm(rec)))
+    quote_negated = bool(NEG.search(_norm(quote)))
+    if rec_negated and quote_negated:
+        # Both are negative recommendations: "not recommended" and "suggest
+        # against" are equivalent non-recommendations; only an obligation is flagged.
+        if rec_level == 2 and source_level != 2:
+            return ["wording is stronger than the source"]
+        return []
+    if rec_level is None:
+        return []
+    if source_level is None:
+        # No explicit strength in the source: an obligation ("must") is unsupported.
+        return ["wording is stronger than the source"] if rec_level >= 2 else []
+    if rec_level > source_level:
+        return ["wording is stronger than the source"]
+    return []
+
+
+def _atom_issues(rec: str, text: str, quote: str | None = None) -> list[str]:
+    """P0-2: per-atom checks (drug, route, frequency, duration, population)."""
+    r = _norm(rec)
+    src = _norm(text)
+    q = _norm(quote if quote is not None else text)
+    out: list[str] = []
+    rec_drugs, src_drugs = _drug_atoms(r), _drug_atoms(src)
+    for drug in sorted(rec_drugs - src_drugs):
+        out.append(f"drug “{drug}” is not in the cited source")
+    rec_routes, src_routes = _route_atoms(rec), _route_atoms(src)
+    for route in sorted(rec_routes - src_routes):
+        out.append(f"route “{route}” is not in the cited source")
+    rec_freq, src_freq = _frequency_atoms(r), _frequency_atoms(src)
+    for freq in sorted(rec_freq - src_freq):
+        out.append(f"frequency “{freq}” is not in the cited source")
+    rec_dur, src_dur, quote_dur = _duration_atoms(r), _duration_atoms(src), _duration_atoms(q)
+    for dur in sorted(rec_dur - src_dur):
+        out.append(f"duration “{dur}” is not in the cited source")
+    for dur in sorted(quote_dur - rec_dur):
+        out.append(f"drops the duration stated in the quote (“{dur}”)")
+    rec_atoms, src_atoms = _restriction_atoms(rec), _restriction_atoms(src)
+    for atom in sorted(rec_atoms - src_atoms):
+        kind, name = atom.split(":", 1)
+        label = {"pop": "population", "set": "care setting", "sev": "severity"}[kind]
+        out.append(f"{label} “{name.replace('_', ' ')}” is not in the cited source")
+    if _UNIVERSAL.search(r) and not _UNIVERSAL.search(src):
+        out.append("adds an unrestricted (“all patients”) claim not supported by the source")
+    return out
 
 
 def scope_issues(rec, quote):
     """The recommendation must not widen, narrow or flip what the quoted words say."""
-    r, q, out = _norm(rec), _norm(quote), []
+    r = _strip_grade_certainty(_norm(rec))
+    q = _strip_grade_certainty(_norm(quote))
+    out = []
     for w in QUALIFIERS:
         r_match = re.search(rf"\b{w}", r)
         q_match = re.search(rf"\b{w}", q)
@@ -704,7 +1009,20 @@ def scope_issues(rec, quote):
     if RESTRICTIVE.search(q) and not RESTRICTIVE.search(r):
         out.append("quote is limited to a pediatric population but the recommendation is not")
     if bool(NEG.search(q)) != bool(NEG.search(r)): out.append("negation or no-recommendation wording differs from the quote")
-    if COND_SRC.search(q) and not COND_REC.search(r): out.append("drops a condition stated in the quote (unless/except/only if)")
+    # P0-3: restrictions (population / setting / severity) stated in the quote
+    # must survive in the recommendation; an unrestricted claim must not be
+    # derived from a restricted quote.
+    q_atoms, r_atoms = _restriction_atoms(quote), _restriction_atoms(rec)
+    for atom in sorted(q_atoms - r_atoms):
+        kind, name = atom.split(":", 1)
+        label = {"pop": "population", "set": "care setting", "sev": "severity"}[kind]
+        out.append(f"drops a {label} restriction stated in the quote (“{name.replace('_', ' ')}”)")
+    if _UNIVERSAL.search(r) and not _UNIVERSAL.search(q) and q_atoms:
+        out.append("widens the quoted restricted population to an unrestricted (“all patients”) claim")
+    # P0-3: condition categories must be preserved (only if / only when / within / despite / ...)
+    for name, src_pat, rec_pat in _CONDITION_RULES:
+        if src_pat.search(q) and not rec_pat.search(r):
+            out.append(f"drops a condition stated in the quote ({name})")
     return out
 
 
@@ -758,15 +1076,27 @@ def verify_item_checks(
             "support": [],
             "strength": [],
             "scope": [],
+            "atoms": [],
         }
     text = _norm(src["text"])
     quote = item["quote"]
     has_ellipsis = bool(_ELLIPSIS.search(quote))
     frags = [f for f in _ELLIPSIS.split(quote) if _norm(f)]
+    loose_text = None
     quote_issues = []
-    if not frags or any(_norm(f) not in text for f in frags):
+    for frag in frags:
+        if _norm(frag) in text:
+            continue
+        # PDF line-break hyphenation tolerance ("vaso-\npressors" ↔ "vasopressors").
+        if loose_text is None:
+            loose_text = _norm_loose(src["text"])
+        if _norm_loose(frag) in loose_text:
+            continue
         quote_issues.append("quote not found in the cited source")
-    elif has_ellipsis:
+        break
+    if not frags:
+        quote_issues.append("quote not found in the cited source")
+    if not quote_issues and has_ellipsis:
         allowed = _allow_ellipsis_quotes() if allow_ellipsis is None else allow_ellipsis
         if not allowed:
             quote_issues.append(
@@ -778,18 +1108,18 @@ def verify_item_checks(
                 "contiguous quote from the source"
             )
     support_issues = []
-    if support_ratio(item["rec"], src["text"]) < 0.5:
+    if support_ratio(item["rec"], src["text"]) < MIN_SUPPORT_RATIO:
         support_issues.append("recommendation wording is not supported by the source text")
-    strength_issues = []
-    if STRONG.search(item["rec"]) and SOFT.search(src["strength"] + " " + item["quote"]):
-        strength_issues.append("wording is stronger than the source")
     return {
         "source": [],
         "quote": quote_issues,
         "numbers": U.number_issues(item["rec"], src["text"]),
         "support": support_issues,
-        "strength": strength_issues,
+        "strength": _strength_issues(
+            item["rec"], item["quote"], str(src.get("strength") or "")
+        ),
         "scope": scope_issues(item["rec"], item["quote"]),
+        "atoms": _atom_issues(item["rec"], src["text"], item["quote"]),
     }
 
 
@@ -857,6 +1187,7 @@ def _checked_entry(
             "support": [],
             "strength": [],
             "scope": [],
+            "atoms": [],
             "topic": [],
             "conditional": [],
             "condition": [],
@@ -894,7 +1225,7 @@ def _checked_entry(
     wording = recommendation if recommendation is not None else (
         item["quote"].strip() or item["rec"]
     )
-    entry: dict = {
+    entry = {
         "recommendation": wording,
         "quote": item["quote"],
         "checks": checks,
@@ -1603,10 +1934,25 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
     if gate_zones:
         if all(z == "hard_reject" for z in gate_zones):
             gate_zone = "hard_reject"
-        elif any(z in {"gray", "hard_reject"} for z in gate_zones) or len(set(gate_zones)) > 1:
+        elif any(z in {"gray", "hard_reject"} for z in gate_zones) or len(
+            {z for z in gate_zones if z not in {"pass", "uncalibrated"}}
+        ) > 1:
             gate_zone = "gray"
+        elif "uncalibrated" in gate_zones:
+            # Reranker disabled: RRF order only, never an aggregate "pass".
+            gate_zone = "uncalibrated"
         else:
             gate_zone = "pass"
+    gate_status = None
+    if gate_zone is not None:
+        if gate_zone == "hard_reject":
+            gate_status = "reject"
+        elif gate_zone == "uncalibrated":
+            gate_status = "reranker_disabled_uncalibrated"
+        elif not srcs:
+            gate_status = "insufficient_evidence"
+        else:
+            gate_status = gate_zone
     gate_scores = [
         info.get("score")
         for info in gate_infos
@@ -1638,6 +1984,7 @@ async def retrieve_problem(p, backend, max_chunks, min_score):
         "degraded": degraded_hits > 0,
         "rerankFailed": degraded_hits > 0,
         "gateZone": gate_zone,
+        "gateStatus": gate_status,
         "gate": gate_info,
         "caution": gate_zone == "gray",
         "lowConfidence": gate_zone == "gray",

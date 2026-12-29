@@ -243,6 +243,8 @@ class DocumentOut(APIModel):
     indexError: str | None = None
     indexErrorRetryable: bool = False
     activeChunkerVersion: str | None = None
+    chunkerStrategy: str | None = None
+    pageByPage: bool = False
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
 
@@ -524,11 +526,20 @@ class RetrievalEvalIn(APIModel):
 # ---------------------------------------------------------------------------
 # Analyze / runs / jobs
 # ---------------------------------------------------------------------------
+class SubQuery(APIModel):
+    """One editable sub-query with a route tag (guideline or drug plane)."""
+
+    query: str = Field(min_length=1, max_length=400)
+    route: str = Field(default="guideline_rag", max_length=40)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
 class ApprovedProblem(APIModel):
     """A problem + sub-queries validated/edited by the doctor before retrieval."""
 
     title: str = Field(min_length=1, max_length=200)
     queries: list[str] = Field(min_length=1, max_length=20)
+    subQueries: list[SubQuery] = Field(default_factory=list, max_length=40)
 
 
 class AnalyzeIn(APIModel):
@@ -631,3 +642,26 @@ class HealthOut(APIModel):
     mongo: bool
     redis: bool
     version: str
+
+
+# ---------------------------------------------------------------------------
+# Treatment plans / drug dose-rule review (Phase 3)
+# ---------------------------------------------------------------------------
+class TreatmentPlanProblemIn(APIModel):
+    """One problem for the deterministic plan builder."""
+
+    title: str = Field(min_length=1, max_length=200)
+    guidelineItems: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    candidateDrugs: list[Any] = Field(default_factory=list, max_length=50)
+
+
+class TreatmentPlanIn(APIModel):
+    caseText: str = Field(default="", max_length=20000)
+    facts: dict[str, Any] | None = None
+    problems: list[TreatmentPlanProblemIn] = Field(min_length=1, max_length=20)
+    maxCandidates: int | None = Field(default=None, ge=1, le=50)
+
+
+class DoseRuleReviewIn(APIModel):
+    decision: Literal["pharmacist_approved", "rejected"]
+    note: str | None = Field(default=None, max_length=1000)

@@ -13,7 +13,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import pymupdf
 
@@ -297,9 +297,9 @@ def _coerce_plan(
         detectHeadings=True,
         notes=str(data.get("notes") or "")[:300],
         gradeSystem=_clean_grade_system(data.get("gradeSystem")),
-        chunkerStrategy=method,
+        chunkerStrategy=cast(Any, method),
         targetTokens=CHUNK_TARGET_TOKENS,
-        embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
+        embeddingHeaderContent=cast(Any, EMBEDDING_HEADER_CONTENT),
         parentExpansion=PARENT_EXPANSION,
         pageByPage=bool(page_by_page) and method == "structure_v3",
     )
@@ -462,9 +462,9 @@ def _fallback_plan() -> ChunkingPlan:
         detectHeadings=True,
         notes="Deterministic fallback; structure_v3 defaults (no LLM profile).",
         gradeSystem="",
-        chunkerStrategy=CHUNKER_STRATEGY,
+        chunkerStrategy=cast(Any, CHUNKER_STRATEGY),
         targetTokens=CHUNK_TARGET_TOKENS,
-        embeddingHeaderContent=EMBEDDING_HEADER_CONTENT,
+        embeddingHeaderContent=cast(Any, EMBEDDING_HEADER_CONTENT),
         parentExpansion=PARENT_EXPANSION,
         pageByPage=False,
     )

@@ -118,6 +118,7 @@ async def ensure_regular_indexes(db) -> None:
     await db.workspace_settings.create_index("workspaceId", unique=True)
     await db.audit_events.create_index([("workspaceId", 1), ("createdAt", -1)])
     await db.audit_events.create_index([("workspaceId", 1), ("entityId", 1)])
+    await db.treatment_plans.create_index([("workspaceId", 1), ("createdAt", -1)])
     await db.conversations.create_index([("workspaceId", 1), ("userId", 1), ("updatedAt", -1)])
     await db.messages.create_index([("conversationId", 1), ("createdAt", 1)])
     await db.proposals.create_index([("workspaceId", 1), ("status", 1), ("createdAt", -1)])
@@ -203,8 +204,11 @@ def _vector_num_dimensions(idx: dict[str, Any]) -> int | None:
         return None
     for field in fields:
         if isinstance(field, dict) and field.get("type") == "vector":
+            value = field.get("numDimensions")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return int(value)
             try:
-                return int(field.get("numDimensions"))
+                return int(str(value))
             except (TypeError, ValueError):
                 return None
     return None
@@ -410,3 +414,175 @@ async def ensure_all_indexes(db) -> None:
     await ensure_regular_indexes(db)
     await ensure_vector_index(db)
     await ensure_text_index(db)
+
+
+# ---------------------------------------------------------------------------
+# Drug knowledge plane (separate database, default clinical_drugs).
+# These helpers NEVER run against clinical_rag collections.
+# ---------------------------------------------------------------------------
+
+DRUG_VECTOR_FILTER_PATHS: list[str] = [
+    "source",
+    "drugId",
+    "population",
+    "sectionLabel",
+    "evidenceClass",
+    "reviewStatus",
+]
+
+
+def _drug_vector_definition(settings) -> dict[str, Any]:
+    return {
+        "fields": [
+            {
+                "type": "vector",
+                "path": "embedding",
+                "numDimensions": settings.embedding_dim,
+                "similarity": "cosine",
+            },
+            *[
+                {"type": "filter", "path": path}
+                for path in DRUG_VECTOR_FILTER_PATHS
+            ],
+        ]
+    }
+
+
+DRUG_TEXT_FIELDS: dict[str, str] = {
+    "text": "string",
+    "canonicalName": "string",
+    "conditionName": "string",
+    # Filter fields are indexed as single tokens so exact filters match values
+    # that contain separators (e.g. drug ids like "drug:warfarin").
+    "drugId": "token",
+    "source": "token",
+    "sectionLabel": "token",
+    "population": "token",
+    "evidenceClass": "token",
+    "reviewStatus": "token",
+}
+
+
+async def ensure_drug_regular_indexes(db) -> None:
+    """Ordinary indexes inside the drug database only."""
+    await db.drug_entities.create_index("drugId", unique=True)
+    await db.drug_entities.create_index("normalizedName", unique=True)
+    await db.drug_entities.create_index("synonymsNormalized")
+    await db.drug_entities.create_index("identifiers.lexiDocumentId")
+    await db.drug_entities.create_index("identifiers.lexiGlobalId")
+    await db.drug_entities.create_index("identifiers.martId")
+    await db.drug_products.create_index("productId", unique=True)
+    await db.drug_products.create_index("canonicalDrugId")
+    await db.drug_monographs.create_index(
+        [("drugId", 1), ("source", 1), ("sourceDocId", 1)], unique=True
+    )
+    await db.drug_monographs.create_index("source")
+    await db.drug_section_chunks.create_index(
+        [("source", 1), ("drugId", 1), ("sectionLabel", 1)]
+    )
+    await db.drug_section_chunks.create_index(
+        [("sourceDocId", 1), ("sectionLabel", 1), ("chunkIndex", 1)]
+    )
+    await db.drug_dose_rules.create_index("ruleId", unique=True)
+    await db.drug_dose_rules.create_index([("drugId", 1), ("review.status", 1)])
+    await db.drug_interactions.create_index("interactionId", unique=True)
+    # Unordered pair lookup: both directions are indexed for symmetric queries.
+    await db.drug_interactions.create_index([("objectDrugId", 1), ("precipitantDrugId", 1)])
+    await db.drug_interactions.create_index([("precipitantDrugId", 1), ("objectDrugId", 1)])
+    await db.drug_interactions.create_index("pairKey")
+    await db.disease_plans.create_index("conditionId", unique=True)
+    await db.disease_plans.create_index("name")
+    await db.drug_calculators_meta.create_index("calculatorId", unique=True)
+
+
+def _text_field_types(idx: dict[str, Any]) -> dict[str, str]:
+    """Mapping types declared by an existing Atlas Search index ({} if unknown)."""
+    mappings = _index_definition(idx).get("mappings")
+    fields = mappings.get("fields") if isinstance(mappings, dict) else None
+    if not isinstance(fields, dict):
+        return {}
+    return {
+        str(name): str(spec.get("type") if isinstance(spec, dict) else "")
+        for name, spec in fields.items()
+    }
+
+
+async def _ensure_drug_search_index(
+    db,
+    *,
+    name: str,
+    index_type: str,
+    definition: dict[str, Any],
+    wait_seconds: int,
+) -> dict[str, Any]:
+    collection = db.drug_section_chunks
+    try:
+        existing = await _list_search_indexes(collection)
+    except Exception as exc:
+        log.warning("drug_search_index_list_retry", index=name, error=str(exc))
+        existing = []
+    for idx in existing:
+        if idx.get("name") == name:
+            if idx.get("queryable") or idx.get("status") == "READY":
+                return idx
+            return await _wait_until_queryable(collection, name, wait_seconds)
+    model = SearchIndexModel(name=name, type=index_type, definition=definition)
+    try:
+        await _create_search_index(collection, model)
+        log.info("drug_search_index_created", index=name)
+    except Exception as exc:
+        log.warning("drug_search_index_create_failed", index=name, error=str(exc))
+    return await _wait_until_queryable(collection, name, wait_seconds)
+
+
+async def ensure_drug_vector_index(db, *, wait_seconds: int | None = None) -> dict[str, Any]:
+    settings = get_settings()
+    wait = wait_seconds or settings.vector_index_wait_seconds
+    return await _ensure_drug_search_index(
+        db,
+        name=settings.drug_section_vector_index_name,
+        index_type="vectorSearch",
+        definition=_drug_vector_definition(settings),
+        wait_seconds=wait,
+    )
+
+
+async def ensure_drug_text_index(db, *, wait_seconds: int | None = None) -> dict[str, Any] | None:
+    settings = get_settings()
+    if not settings.hybrid_search_enabled:
+        return None
+    wait = wait_seconds or settings.vector_index_wait_seconds
+    definition = {
+        "mappings": {
+            "dynamic": False,
+            "fields": {name: {"type": kind} for name, kind in DRUG_TEXT_FIELDS.items()},
+        }
+    }
+    idx = await _ensure_drug_search_index(
+        db,
+        name=settings.drug_section_text_index_name,
+        index_type="search",
+        definition=definition,
+        wait_seconds=wait,
+    )
+    current = _text_field_types(idx) if isinstance(idx, dict) else {}
+    if current and any(
+        current.get(name) != kind for name, kind in DRUG_TEXT_FIELDS.items()
+    ):
+        try:
+            await _update_search_index(
+                db.drug_section_chunks, settings.drug_section_text_index_name, definition
+            )
+            log.info("drug_text_index_updated", index=settings.drug_section_text_index_name)
+            return await _wait_until_queryable(
+                db.drug_section_chunks, settings.drug_section_text_index_name, wait
+            )
+        except Exception as exc:
+            log.warning("drug_text_index_update_failed", error=str(exc))
+    return idx
+
+
+async def ensure_all_drug_indexes(db) -> None:
+    await ensure_drug_regular_indexes(db)
+    await ensure_drug_vector_index(db)
+    await ensure_drug_text_index(db)

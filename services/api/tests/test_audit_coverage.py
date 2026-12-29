@@ -42,6 +42,8 @@ AUDITED_MUTATIONS: dict[tuple[str, str], str] = {
     ("app/api/v1/analyze.py", "start_analysis"): "analyze.started",
     ("app/api/v1/analyze.py", "cancel_analysis"): "analyze.canceled",
     ("app/api/v1/jobs.py", "cancel_job"): "job.canceled",
+    ("app/api/v1/treatment_plans.py", "create_treatment_plan"): "treatment_plan.created",
+    ("app/api/v1/treatment_plans.py", "review_dose_rule"): "drug_dose_rule.reviewed",
     ("app/api/v1/assistant.py", "create_conversation"): "conversation.created",
     ("app/api/v1/assistant.py", "delete_conversation"): "conversation.deleted",
     (

@@ -10,7 +10,8 @@ from app.core.errors import NotFound
 from app.db.mongo import get_db
 from app.models.schemas import JobOut
 from app.repositories import runs as runs_repo
-from app.services import audit, jobs as jobs_service
+from app.services import audit
+from app.services import jobs as jobs_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/jobs", tags=["jobs"])
 

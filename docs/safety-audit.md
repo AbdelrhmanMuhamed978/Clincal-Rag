@@ -2,7 +2,7 @@
 
 - **Audit target:** commit `a89a94b` (`fix: restore green backend baseline and pre-existing test/type fixes`).
 - **Tree audited:** `9345b83` (Task 1, chunker running-header/footer guard, is the only commit on top of the target). Task 1 changes no verifier, quote-match, semantic-gate, PHI, retention, or retrieval-eligibility code.
-- **Date:** 2026-12-12 (status refreshed for Phase 1A on 2026-12-14).
+- **Date:** 2026-12-12 (status refreshed for Phase 1A on 2026-12-14 and Phase 2 on 2026-12-29).
 - **Mode:** read-only. No database, network, migration, or production data was touched. Every repro below uses synthetic strings and was run with the system Python 3.13 against `services/api` (`PYTHONPATH=services/api`).
 - **Scope:** the twelve safety invariants I1–I12, tenant-filter inventory, audit-coverage inventory, dead/duplicated code, unused settings, and weak tests.
 - **Out of scope:** runtime behaviour of the Colab inference server, Atlas index definitions in a live deployment, legal sufficiency of retention windows, and Phase 1 work.
@@ -49,11 +49,11 @@ in Phase 1A; reason recorded).
 | Finding | Status | Commit | Regression test | Notes |
 |---|---|---|---|---|
 | P0-1 ellipsis-composite quotes | **FIXED** | `aa2100f` | `test_quote_integrity.py` | Ellipsis quotes are rejected by default. With `ALLOW_ELLIPSIS_QUOTES=true`, an ellipsis quote is admitted only when the recommendation itself is a contiguous normalised source substring, so the audit composite repro still fails. |
-| P0-2 50% support and missing drug/route/frequency/duration/population atoms | **XFAIL-TRACKED** | `6245b96` | `test_verifier_ratchet.py` | Five strict xfails pin the route, drug, vasopressor, frequency and duration repros. The support threshold and atom logic were intentionally not changed in Phase 1A. |
-| P0-3 scope/negation/condition lexicon misses | **XFAIL-TRACKED** | `6245b96` | `test_verifier_ratchet.py` | Four strict xfails pin adult→all, ICU→hospitalized, used→contraindicated and `only when`→`when`. The lexicon is unchanged. |
+| P0-2 50% support and missing drug/route/frequency/duration/population atoms | **FIXED** | Phase 2 | `test_verifier_ratchet.py`, `test_verifier.py` | `MIN_SUPPORT_RATIO = 0.75` (was 0.50). New `atoms` check in `verify_item_checks` compares drug (`_drug_atoms`), route (`_route_atoms`), frequency (`_frequency_atoms`) and duration (`_duration_atoms`) atoms between recommendation, cited source and quote; a recommendation atom absent from the source, or a quote duration the recommendation drops, is rejected. Population/setting/severity/universal atoms are checked in `scope_issues`. The five P0-2 strict xfails were removed and pass. |
+| P0-3 scope/negation/condition lexicon misses | **FIXED** | Phase 2 | `test_verifier_ratchet.py`, `test_verifier.py` | Expanded `NEG` (`contraindicated`, `not indicated`, `withhold`, `never use/give`, `should be avoided`, `must not`, ...); structured atom sets `_POPULATION_ATOMS`, `_SETTING_ATOMS`, `_SEVERITY_ATOMS`, `_UNIVERSAL`; restriction atoms added by the recommendation or dropped from the quote are rejected; universal widening (`all patients` from a restricted quote) is rejected; `_CONDITION_RULES` covers `only ...`, `unless`, `except`, `provided that`, `in the absence of`, `within`, `despite`, `before`, `after`, `if`, and a quote condition may not be weakened or dropped. The four P0-3 strict xfails were removed and pass. |
 | P0-4 targeted induction/empiric fallback bypass | **FIXED** | `924dd04` | `test_fallback_verification.py` | Every targeted fallback candidate now goes through `_checked_entry`/`verify_item_checks`. Rejected candidates are recorded in `unverified`; a failed fallback leaves `status="unverified"` / `notCoveredReason="no_verified_quote"`, so the problem is reported as not covered. |
 | P0-5 composer prose is not entailment-checked | **FIXED** | `9144c84` | `test_composer_safety.py` | Composer sentences are atom-audited against their cited verified evidence. Any unsupported sentence is dropped and the whole LLM prose is replaced by a deterministic summary with `degraded=True` and a visible `degradedWarning`; `checks` is always a non-empty record. |
-| P0-6 strength escalation vocabulary | **XFAIL-TRACKED** | `6245b96` | `test_verifier_ratchet.py` | Three strict xfails pin `suggest`→`recommended` (empty and weak strength) and `should`→`must`. The strength vocabulary is unchanged. |
+| P0-6 strength escalation vocabulary | **FIXED** | Phase 2 | `test_verifier_ratchet.py`, `test_verifier.py` | Ordered `_STRENGTH_SCALE` (2 = `must`/`always`/`mandatory`/`strongly`; 1 = `recommended`/`is indicated`/`should`/`recommend`; 0 = `suggest`/`consider`/`may`/`could`/`weak`/`conditional`/2A-D) replaces the one-way `STRONG`/`SOFT` trigger. `_strength_issues` rejects any increase of recommendation level over quote or source metadata; weak source metadata (`_WEAK_META`) caps the source level at 0. Both-negated wording only flags the obligation change. The three P0-6 strict xfails were removed and pass. |
 | P1-1 assistant outbound PHI egress | **FIXED** | `c088cef` | `test_egress.py` | Every embedding, rerank, LLM and web-search payload passes one redaction wrapper. Assistant mode and its web tool are separate kill switches, both default false. The AST guard forbids direct inference HTTP calls outside the wrapper. |
 | P1-1 residual: raw storage and nested logs | **OPEN** | — | `test_egress.py` (documents the boundary) | Conversation titles/messages, memory facts, `runs.inputText`, proposal payloads and audit details remain unredacted in MongoDB by design; top-level log fields are scrubbed but nested lists/dicts are not traversed. This is now documented as an I10 residual, not silently claimed as scrubbed. Changing the stored representation is a larger data-model/privacy decision outside Phase 1A. |
 | P1-2 unscoped tenant queries | **FIXED** | `6370273` | `test_tenant_scoping.py` | Tenant repository methods take a required keyword-only `workspace_id`; every filter includes `workspaceId`; `jobs.enqueue` injects it; `_load_job` rejects a missing/mismatched payload workspace; an AST guard scans 13 tenant collections with a reasoned allowlist; cross-tenant route tests cover document, chunk, run, conversation and proposal. |
@@ -79,12 +79,37 @@ above; I7 `OPEN` (`ENFORCED, NOT TESTED` — query construction still lacks a
 direct test); I8 `PARTIAL` (composer prose and fallback fixed; medication
 metadata and empiric selection retain P2-5); I9 `OPEN` (P2-1).
 
+**Invariant status after Phase 2 (2026-12-29):** I4, I5 and I6 are now
+`FIXED` — the P0-2/P0-3/P0-6 strict xfails in `test_verifier_ratchet.py` were
+removed with no xfail markers remaining, and the new checks are pinned by
+`test_verifier.py` and the ratchet file. `MIN_QUOTE_MATCH` remains at the
+`0.88` floor (`MIN_QUOTE_MATCH_FLOOR`); the support ratio was raised to
+`0.75` (`MIN_SUPPORT_RATIO`), not lowered. The remaining open items are
+unchanged: I7 (no direct query-construction test), I8 (P2-5 empiric
+selection), I9 (P2-1 claim-level citations), I10 residual (raw PHI at rest),
+and the P1-3 database-role residual.
+
+**Phase 2 drug/plan atom verifier (new, `app/rag/plan_verifier.py`):** a
+separate deterministic verifier for drug/plan outputs, distinct from
+guideline `verify_item`. It enforces: canonical drug entity ID and
+display-name consistency; every drug row and claim is cited and checklist
+citations are never accepted in drug rows; dose numbers/units against the
+rule's `source.quote` via `units.number_issues`; route, frequency, duration
+and max-dose consistency with the cited rule; interactions must exist in
+`drug_interactions` or LXP cross-check records with matching severity and
+source; `5mcc`/checklist content is rejected in guideline fields
+(`CHECKLIST_SOURCES`); blocked safety gates may never be dropped or left
+without a reason; dose rules must be `pharmacist_approved` when review is
+required; plans must stay `draft_requires_review`. Covered by
+`tests/test_plan_verifier.py` (11 tests). This addresses the drug-plane
+portion of the task; it does not change `pipeline.verify_item`.
+
 **Why the remaining items are not `FIXED` in Phase 1A:**
 
-- P0-2, P0-3 and P0-6 require changing verifier accuracy logic (support
+- P0-2, P0-3 and P0-6 required changing verifier accuracy logic (support
   threshold, atom extraction, scope lexicon, strength scale). Phase 1A was
-  explicitly restricted from changing that logic, so they are pinned as strict
-  xfails for Phase 2.
+  explicitly restricted from changing that logic, so they were pinned as strict
+  xfails for Phase 2; Phase 2 closed them (see above).
 - P2-1, P2-2, P2-5, P2-6 and P2-7 are accuracy/defense-in-depth gaps rather
   than reachable structural bypasses; each needs verifier or selection work
   owned by Phase 2.
@@ -944,3 +969,14 @@ accuracy/selection residuals tracked as P2-1, P2-2, P2-5 and P2-7. The remaining
 privacy residuals are raw PHI at rest/nested logs (P1-1) and database-level
 audit immutability (P1-3); both are documented and neither is silently claimed
 as closed.
+
+**After Phase 2:** P0-2, P0-3 and P0-6 are fixed (support ratio 0.75,
+per-item drug/route/frequency/duration/population atoms, expanded
+negation/condition rules and ordered strength scale); the verifier ratchet
+has no remaining xfails. A separate drug/plan atom verifier
+(`plan_verifier.py`) now covers canonical entity IDs, dose numbers/units,
+interaction existence, 5MCC separation, blocked safety gates and dose-rule
+review state. The clinical residuals still open are P2-1 (claim-level
+citations), P2-2 (narrow non-blocking `_answer_checks`), P2-5 (empiric item
+selection) and P2-7 (assistant general fallback); the privacy residuals remain
+P1-1 raw PHI at rest/nested logs and P1-3 database-level audit immutability.

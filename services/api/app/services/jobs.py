@@ -13,7 +13,8 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.core.config import get_settings
 from app.core.errors import ServiceUnavailable
 from app.core.logging import get_logger
-from app.repositories import content, runs as runs_repo
+from app.repositories import content
+from app.repositories import runs as runs_repo
 
 log = get_logger(__name__)
 _pool: ArqRedis | None = None

@@ -105,6 +105,39 @@ class Settings(BaseSettings):
     vector_index_wait_seconds: int = 180
     hybrid_search_enabled: bool = True
 
+    # Drug knowledge plane. All drug/vendor content lives in a SEPARATE MongoDB
+    # database (default clinical_drugs); clinical_rag.chunks / chunks_vector /
+    # chunks_search are never touched by the drug ETL or drug retrieval.
+    drug_kb_enabled: bool = False
+    # Host-only ETL source directory (read-only SQLite snapshots). Not used by
+    # the running API containers.
+    drug_kb_path: str = r"D:\craftanything\genebrandex\decrypted"
+    drug_db_name: str = "clinical_drugs"
+    # Build/embed the dedicated drug_section_chunks indexes inside clinical_drugs
+    # using the same local inference server (qwen3_embedding_0_6b, 1024-d).
+    drug_index_embeddings: bool = True
+    # Unreviewed dose rules can never produce a calculated dose.
+    drug_rule_review_required: bool = True
+    drug_plan_max_candidates: int = 10
+    # License/PHI egress gate: when false (or INFERENCE_MODE=on_prem) proprietary
+    # monograph/5MCC text is never sent to an external LLM provider.
+    drug_kb_allow_external_llm: bool = False
+    drug_section_vector_index_name: str = "drug_sections_vector"
+    drug_section_text_index_name: str = "drug_sections_search"
+
+    # Native FastAPI MCP server (app.mcp) exposing read-only tools at /mcp.
+    mcp_enabled: bool = True
+    mcp_server_url: str = "http://127.0.0.1:8000/mcp"
+    # JWT verification for MCP clients. Empty issuer/audience means auth is not
+    # configured: the server then fails closed (no /mcp) unless the explicit
+    # non-production local override below is set.
+    mcp_issuer: str = ""
+    mcp_audience: str = ""
+    mcp_allow_unauthenticated_local: bool = False
+    # Public base URL used by the MCP host-header/transport configuration so
+    # Docker clients calling http://api:8000/mcp are not rejected.
+    fastapi_public_url: str = "http://127.0.0.1:8000"
+
     # RAG defaults (published config can override)
     # None means: resolve from the active reranker profile calibrated_min_score.
     # An explicit MIN_RERANK env value always overrides the profile.

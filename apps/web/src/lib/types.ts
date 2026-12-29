@@ -154,6 +154,8 @@ export interface DocumentItem {
   profileStale?: boolean;
   indexError?: string | null;
   indexErrorRetryable?: boolean;
+  chunkerStrategy?: string | null;
+  pageByPage?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

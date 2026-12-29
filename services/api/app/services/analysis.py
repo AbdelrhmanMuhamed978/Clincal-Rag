@@ -14,9 +14,9 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import sha256_hex
 from app.rag import case_snapshot as CS
+from app.rag import drug_plane, phi, pipeline, query_expansion
 from app.rag import facts as F
 from app.rag import model_registry as models
-from app.rag import phi, pipeline, query_expansion
 from app.rag.case_snapshot import CaseSnapshot
 from app.repositories import content
 from app.repositories import runs as runs_repo
@@ -35,6 +35,34 @@ Emit = Callable[[str], Awaitable[None]]
 RETRIEVABLE_UNIT_TYPES = frozenset({"rec", "child", "table", "merged"})
 
 NON_EVIDENCE_POLICIES = frozenset({"exclude", "index_but_filter", "include"})
+
+
+def honest_gate_status(
+    gate_zone: str | None,
+    *,
+    reranker_enabled: bool = True,
+    rerank_failed: bool = False,
+    chunk_count: int = 0,
+) -> str:
+    """Honest retrieval gate status.
+
+    RRF order without a reranker is NEVER reported as "pass": it is
+    ``reranker_disabled_uncalibrated``. Zero returned chunks are
+    ``insufficient_evidence`` rather than a calibrated pass.
+    """
+    if not reranker_enabled:
+        return "reranker_disabled_uncalibrated"
+    if rerank_failed:
+        return "rerank_failed_uncalibrated"
+    if gate_zone == "hard_reject":
+        return "reject"
+    if chunk_count == 0:
+        return "insufficient_evidence"
+    if gate_zone == "gray":
+        return "gray"
+    if gate_zone == "uncalibrated":
+        return "uncalibrated"
+    return "pass"
 
 
 def normalize_non_evidence_policy(value: Any) -> str:
@@ -717,6 +745,11 @@ class AtlasRetriever:
                 "chunks": [],
                 "degraded": False,
                 "rerankFailed": False,
+                "gateStatus": honest_gate_status(
+                    None,
+                    reranker_enabled=bool(getattr(settings, "reranker_enabled", True)),
+                    chunk_count=0,
+                ),
                 "trace": trace,
             }
         METRICS.retrieval_candidates.record(len(docs))
@@ -858,10 +891,12 @@ class AtlasRetriever:
                 }
             else:
                 # RERANKER_ENABLED=false: no rerank call and no rerank-score gate.
-                gate_zone = "pass"
+                # RRF order is uncalibrated: it must never be reported as "pass".
+                gate_zone = "uncalibrated"
                 gate_score = None
                 gate_info = {
                     "zone": gate_zone,
+                    "status": "reranker_disabled_uncalibrated",
                     "score": None,
                     "disabled": True,
                     "reason": "reranker_disabled",
@@ -895,6 +930,12 @@ class AtlasRetriever:
                     "gate": gate_info,
                     "gateZone": gate_zone,
                     "gateScore": gate_score,
+                    "gateStatus": honest_gate_status(
+                        gate_zone,
+                        reranker_enabled=rerank_enabled,
+                        rerank_failed=rerank_failed,
+                        chunk_count=0,
+                    ),
                     "caution": False,
                     "lowConfidence": False,
                     "trace": trace,
@@ -1084,6 +1125,12 @@ class AtlasRetriever:
                 "gate": gate_info,
                 "gateZone": gate_zone,
                 "gateScore": gate_score,
+                "gateStatus": honest_gate_status(
+                    gate_zone,
+                    reranker_enabled=rerank_enabled,
+                    rerank_failed=rerank_failed,
+                    chunk_count=len(results),
+                ),
                 "caution": gate_zone == "gray",
                 "lowConfidence": gate_zone == "gray",
             }
@@ -1388,6 +1435,28 @@ async def preview_plan(
         }
         for index, problem in enumerate(plan)
     ]
+    drug_kb = drug_plane.drug_kb_enabled()
+    if drug_kb:
+        drug_db = drug_plane.resolve_drug_db(db)
+        resolver = await drug_plane.drug_knowledge.resolver_for_db(drug_db)
+        facts_bundle = None
+        if case_mode:
+            facts_bundle = {
+                "values": fx["values"],
+                "derived": fx["derived"],
+                "active_medications": fx.get("active_medications") or [],
+                "allergies": fx.get("allergies"),
+                "pregnancy": fx.get("pregnancy"),
+                "hepatic": fx.get("hepatic"),
+            }
+        for problem in problems:
+            problem["subQueries"] = drug_plane.build_subqueries(
+                str(problem["title"] or ""),
+                [str(query) for query in (problem["queries"] or [])],
+                facts=facts_bundle,
+                resolver=resolver,
+                include_guideline=True,
+            )
     return {
         "problems": problems,
         "planSource": plan_source,
@@ -1397,6 +1466,7 @@ async def preview_plan(
         "provider": selected_provider,
         "model": selected_model,
         "limits": limits,
+        "drugKbEnabled": drug_kb,
     }
 
 
@@ -1445,13 +1515,29 @@ async def preview_retrieval(
         top_k=top_k,
     )
     out_problems: list[dict[str, Any]] = []
+    drug_kb = drug_plane.drug_kb_enabled()
+    inference = get_inference_service()
+    drug_db = drug_plane.resolve_drug_db(db) if drug_kb else None
+    resolver = await drug_plane.drug_knowledge.resolver_for_db(drug_db) if drug_kb else None
     for problem in problems:
         title = str(problem.get("title") or "Problem")[:200]
-        queries = [
-            str(query).strip()[:400]
-            for query in (problem.get("queries") or [])
-            if str(query).strip()
-        ][:20]
+        sub_queries = [
+            sq
+            for sq in (problem.get("subQueries") or [])
+            if isinstance(sq, dict) and str(sq.get("query") or "").strip()
+        ]
+        if sub_queries:
+            queries = [
+                str(sq.get("query")).strip()[:400]
+                for sq in sub_queries
+                if str(sq.get("route") or "guideline_rag") == "guideline_rag"
+            ][:20]
+        else:
+            queries = [
+                str(query).strip()[:400]
+                for query in (problem.get("queries") or [])
+                if str(query).strip()
+            ][:20]
         out_queries: list[dict[str, Any]] = []
         for query in queries:
             try:
@@ -1489,10 +1575,42 @@ async def preview_retrieval(
                     "chunks": chunks,
                     "count": len(chunks),
                     "gateZone": result.get("gateZone"),
+                    "gateStatus": result.get("gateStatus"),
                     "degraded": bool(result.get("degraded")),
                 }
             )
-        out_problems.append({"title": title, "queries": out_queries})
+        entry: dict[str, Any] = {"title": title, "queries": out_queries}
+        if drug_kb:
+            drug_subqueries = [
+                sq
+                for sq in sub_queries
+                if str(sq.get("route") or "") in drug_plane.DRUG_ROUTE_TAGS
+            ]
+            if not sub_queries:
+                # Legacy clients send only guideline queries: route the drug plane deterministically.
+                drug_subqueries = drug_plane.build_subqueries(
+                    title, queries, facts=None, resolver=resolver, include_guideline=False
+                )
+            drug_fields = (
+                await drug_plane.run_plan(
+                    drug_db,
+                    inference,
+                    [{"title": title, "queries": queries}],
+                    subqueries_by_problem=[drug_subqueries],
+                    top_k=6,
+                )
+                if drug_subqueries
+                else dict(drug_plane.EMPTY_FIELDS)
+            )
+            entry["drugPlane"] = {
+                "drugSectionEvidence": drug_fields.get("drugSectionEvidence") or [],
+                "drugSafetyChecks": drug_fields.get("drugSafetyChecks") or [],
+                "checklistItems": drug_fields.get("checklistItems") or [],
+                "calculatorResults": drug_fields.get("calculatorResults") or [],
+                "localProducts": drug_fields.get("localProducts") or [],
+                "errors": drug_fields.get("errors") or [],
+            }
+        out_problems.append(entry)
     return {
         "problems": out_problems,
         "retrieval": {
@@ -1501,6 +1619,7 @@ async def preview_retrieval(
             "includeDraft": include,
             "llmCalls": 0,
         },
+        "drugKbEnabled": drug_kb,
     }
 
 
@@ -1709,6 +1828,71 @@ async def run_analysis(
     if await canceled():
         log.info("analysis_canceled", run_id=run_id, stage="persist")
         return {}
+    if drug_plane.drug_kb_enabled():
+        # Deterministic drug plane (zero extra LLM calls). Typed fields are
+        # persisted alongside the guideline result; existing contracts stay intact.
+        try:
+            plan_problems = [
+                {
+                    "title": str(problem.get("title") or ""),
+                    "queries": [str(q) for q in problem.get("queries") or []],
+                }
+                for problem in (result.get("plan") or [])
+            ] or [
+                {"title": str(problem.get("title") or ""), "queries": []}
+                for problem in (result.get("problems") or [])
+            ]
+            facts_text = str(run.get("llmText") or run["inputText"])
+            fx = F.analyze_facts(facts_text, rules) if len(facts_text.split()) >= 25 else None
+            facts_bundle = None
+            if fx:
+                facts_bundle = {
+                    "values": fx["values"],
+                    "derived": fx["derived"],
+                    "active_medications": fx.get("active_medications") or [],
+                    "allergies": fx.get("allergies"),
+                    "pregnancy": fx.get("pregnancy"),
+                    "hepatic": fx.get("hepatic"),
+                }
+            drug_fields = await drug_plane.run_plan(
+                drug_plane.resolve_drug_db(db),
+                inference,
+                plan_problems,
+                facts=facts_bundle,
+                top_k=6,
+            )
+            for key in (
+                "guidelineEvidence",
+                "drugSectionEvidence",
+                "drugSafetyChecks",
+                "checklistItems",
+                "calculatorResults",
+                "localProducts",
+            ):
+                result[key] = drug_fields.get(key) or []
+            result["drugContext"] = drug_fields.get("drugContext")
+            result["drugKbEnabled"] = True
+            warnings = list(result.get("warnings") or [])
+            if (
+                drug_fields.get("drugSectionEvidence")
+                or drug_fields.get("drugSafetyChecks")
+                or drug_fields.get("checklistItems")
+                or drug_fields.get("calculatorResults")
+            ):
+                note = (
+                    "Drug knowledge plane included unreviewed reference material; it is not "
+                    "guideline evidence and does not replace clinician review."
+                )
+                if note not in warnings:
+                    warnings.append(note)
+            for screen in drug_fields.get("drugSafetyChecks") or []:
+                for warning in screen.get("warnings") or []:
+                    if warning not in warnings:
+                        warnings.append(warning)
+            result["warnings"] = warnings
+        except Exception as exc:  # noqa: BLE001 - drug plane must never fail a run
+            log.warning("drug_plane_failed", error=str(exc))
+            result["drugPlaneError"] = str(exc)
     answer = result.get("answer")
     if isinstance(answer, dict):
         answer_text = " ".join(

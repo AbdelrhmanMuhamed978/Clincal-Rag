@@ -635,8 +635,11 @@ def test_reranker_disabled_skips_rerank_and_gate(monkeypatch: Any) -> None:
     result = asyncio.run(retriever.retrieve("septic shock"))
     assert inference.pairs == [], "rerank must not be called when disabled"
     assert result["rerankFailed"] is False
-    assert result["gateZone"] == "pass"
+    # Honest gate: RRF order without a reranker is never reported as "pass".
+    assert result["gateZone"] == "uncalibrated"
+    assert result["gateStatus"] == "reranker_disabled_uncalibrated"
     assert result["gate"]["disabled"] is True
+    assert result["gate"]["status"] == "reranker_disabled_uncalibrated"
     assert result["gate"]["reason"] == "reranker_disabled"
     assert result["trace"]["stages"]["rerank"]["skipped"] is True
     assert result["trace"]["stages"]["gate"]["disabled"] is True

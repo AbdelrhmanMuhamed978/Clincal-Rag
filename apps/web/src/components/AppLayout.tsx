@@ -9,6 +9,7 @@ import {
   FlaskConical,
   LogOut,
   MessageSquare,
+  Pill,
   Settings,
   ShieldCheck,
   Workflow,
@@ -27,6 +28,7 @@ const NAV = [
   { to: "workflow", label: "Workflow", icon: Workflow },
   { to: "rules", label: "Rules", icon: ShieldCheck },
   { to: "tests", label: "Tests", icon: FlaskConical },
+  { to: "drugs", label: "Drugs", icon: Pill },
   { to: "settings", label: "Settings", icon: Settings },
 ];
 

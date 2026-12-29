@@ -1,9 +1,9 @@
 """Phase 2 ratchet for the verifier misses documented in the safety audit.
 
-Every test here asserts the *safe* behaviour and is marked ``xfail(strict=True)``:
-the verifier currently admits the audit's synthetic miss, so the test fails and
-is reported as xfail. When Phase 2 fixes the check, the test starts passing,
-strict xfail turns that into a suite failure, and the marker must be removed.
+Every test here asserts the *safe* behaviour. These cases were pinned as
+``xfail(strict=True)`` in Phase 1A; Phase 2 fixed the verifier (atom checks,
+scope/condition restrictions, ordered strength scale) so the markers were
+removed and the tests now guard the fixed behaviour.
 
 Findings:
 - P0-2: 50% support and missing drug/route/frequency/duration/population atoms.
@@ -41,7 +41,6 @@ def _verify(rec: str, quote: str, *, strength: str = "") -> list[str]:
     return pipeline.verify_item(item, _sources(quote, strength))
 
 
-@pytest.mark.xfail(strict=True, reason=P02)
 def test_route_flip_is_rejected():
     # Audit repro: intravenously -> orally passes with support 0.8.
     assert _verify(
@@ -50,7 +49,6 @@ def test_route_flip_is_rejected():
     )
 
 
-@pytest.mark.xfail(strict=True, reason=P02)
 def test_drug_swap_is_rejected():
     # Audit repro: vancomycin -> linezolid passes with support 0.8.
     assert _verify(
@@ -59,7 +57,6 @@ def test_drug_swap_is_rejected():
     )
 
 
-@pytest.mark.xfail(strict=True, reason=P02)
 def test_vasopressor_swap_is_rejected():
     # Audit repro: norepinephrine -> epinephrine passes with support 0.667.
     assert _verify(
@@ -68,7 +65,6 @@ def test_vasopressor_swap_is_rejected():
     )
 
 
-@pytest.mark.xfail(strict=True, reason=P02)
 def test_frequency_change_is_rejected():
     # Audit P0-2 table: frequency is passed through unchecked.
     assert _verify(
@@ -77,7 +73,6 @@ def test_frequency_change_is_rejected():
     )
 
 
-@pytest.mark.xfail(strict=True, reason=P02)
 def test_dropped_duration_is_rejected():
     # Audit P0-3 row "Continue aspirin for at least 6 weeks"; duration dropped.
     assert _verify(
@@ -86,7 +81,6 @@ def test_dropped_duration_is_rejected():
     )
 
 
-@pytest.mark.xfail(strict=True, reason=P03)
 @pytest.mark.parametrize(
     ("rec", "quote"),
     [
@@ -116,7 +110,6 @@ def test_scope_negation_and_condition_changes_are_rejected(rec: str, quote: str)
     assert _verify(rec, quote)
 
 
-@pytest.mark.xfail(strict=True, reason=P06)
 @pytest.mark.parametrize(
     ("rec", "quote", "strength"),
     [

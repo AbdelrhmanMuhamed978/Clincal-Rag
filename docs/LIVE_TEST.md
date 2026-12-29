@@ -7,14 +7,22 @@ register/login
   -> workspace
   -> PDF upload
   -> PyMuPDF parse
-  -> deterministic chunking
+  -> deterministic chunking (structure_v3, optional page-by-page)
   -> chunk acceptance
-  -> PubMedBERT embedding + Atlas Vector Search index
-  -> RAG planner/retrieval/rerank/draft
+  -> embedding + Atlas Vector Search index (profile-dependent dims)
+  -> RAG planner (editable route-tagged sub-queries)
+  -> retrieval/rerank/draft
   -> code verification + citation
   -> run persistence
   -> tenant isolation
 ```
+
+Optional drug plane (`DRUG_KB_ENABLED=true`): the same retrieval preview also
+returns typed drug evidence (`drugSectionEvidence`, `drugSafetyChecks`,
+`checklistItems`, `calculatorResults`, `localProducts`) from the separate
+`clinical_drugs` database, with `llmCalls: 0`; `/mcp` exposes 10 read-only
+tools. Treatment-plan drafts and dose-rule review are covered by the
+`treatment_plans` / `drug-dose-rules` endpoints (see `docs/OPERATIONS.md`).
 
 The script creates a synthetic two-page sepsis guideline, so it does not depend on an external corpus.
 

@@ -9,10 +9,12 @@ import pytest
 
 from app.api.v1 import jobs as jobs_api
 from app.core.errors import NotFound
-from app.repositories import content, runs as runs_repo
-from app.services import chunk_semantics, jobs as jobs_service
+from app.repositories import content
+from app.repositories import runs as runs_repo
+from app.services import chunk_semantics
+from app.services import jobs as jobs_service
 from app.workers import tasks
-from tests.test_tenant_scoping import _Cursor, _FakeCollection, _matches
+from tests.test_tenant_scoping import _Cursor, _FakeCollection
 
 
 class _MemCollection(_FakeCollection):
@@ -120,7 +122,7 @@ def _job(
         "type": job_type,
         "status": status,
         "progress": progress,
-        "message": f"Semantic enrichment 108/311" if job_type == "semantic" else "Running",
+        "message": "Semantic enrichment 108/311" if job_type == "semantic" else "Running",
         "error": None,
         "documentId": document_id,
         "payload": payload,
@@ -448,7 +450,8 @@ async def test_enrich_document_cancels_between_batches_without_failing_chunks(mo
     async def fake_generate(**kwargs):
         nonlocal canceled
         inference.calls += 1
-        import re, json
+        import json
+        import re
         ids = re.findall(r"^\[([^\]]+)\]", kwargs["prompt"], re.M)
         if inference.calls == 1:
             canceled = True

@@ -4,16 +4,17 @@
 
 A local-first, configurable clinical guideline assistant. The intended design is
 **code-verified citations**. Phase 1A closed the structural bypasses the Phase
-0.6 audit found, but verifier coverage is still incomplete (P0-2/P0-3/P0-6), so
-do not assume every displayed statement is clinically correct yet (see
-[Known gaps](#known-gaps)).
+0.6 audit found and Phase 2 closed the verifier accuracy gaps (P0-2 support/atom
+checks, P0-3 scope/negation/conditions, P0-6 strength scale), but clinical
+accuracy is still not validated, so do not assume every displayed statement is
+clinically correct yet (see [Known gaps](#known-gaps)).
 
 The LLM plans and drafts. Deterministic Python is the only admission path: it
 checks each recommendation against a verbatim quote from a retrieved source
 before it is shown. Fallback and composer text now go through the same checks;
 unsupported statements are rejected and problems with no verified answer are
-reported as **not covered**. The verifier's atom, scope and strength checks are
-still incomplete, so passing the gate is not proof of clinical correctness.
+reported as **not covered**. Passing the gate is still not proof of clinical
+correctness.
 
 > **Current running configuration (Dec 2026):**
 > - **Retrieval:** Finalist 2 — `qwen3_embedding_0_6b` (Qwen3-Embedding-0.6B, **1024-d**) +
@@ -41,6 +42,16 @@ still incomplete, so passing the gate is not proof of clinical correctness.
 > - **Safety note:** the live local `.env` currently runs with
 >   `VERIFIER_ENABLED=false` (research mode — deterministic quote verifier bypassed).
 >   Set `VERIFIER_ENABLED=true` for real clinical use; see [Safety model](#safety-model).
+> - **Drug knowledge (optional, separate DB):** `DRUG_KB_ENABLED=true` enables the
+>   drug plane over `clinical_drugs` (entities, monographs/sections, DDI table,
+>   5MCC checklists, calculators, local EG products, unreviewed seed dose rules).
+>   Dual-plane retrieval adds typed drug evidence with `llmCalls: 0`; drug
+>   evidence is always labelled as not guideline evidence. Deterministic
+>   treatment-plan drafts (`POST .../treatment-plans`, always
+>   `draft_requires_review`) and pharmacist dose-rule review (`.../drug-dose-rules`)
+>   are exposed in the UI **Drugs** page. `/mcp` exposes 10 read-only tools with
+>   JWT auth. `DRUG_KB_ALLOW_EXTERNAL_LLM=false` keeps proprietary text local.
+>   See [`docs/DRUG_DB_PHASE0_PHASE1_REPORT.md`](docs/DRUG_DB_PHASE0_PHASE1_REPORT.md).
 > - `.env.example` is kept in sync with the live configuration: every used variable
 >   has a plain-English comment with its current value and code fallback.
 
@@ -642,15 +653,55 @@ separately; Docker is required for those.
 | `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_OTLP_ENDPOINT` | `false`, `clinical-rag`, empty (needs the `otel` extra) |
 | `DEV_LLM_INSPECTOR_ENABLED` | Dev-only LLM prompt inspector page (dry-run previews, zero LLM calls): `false` in `.env.example`; honored only when `ENV` is non-production |
 | `INFERENCE_TOKEN`, `LOCAL_INFERENCE_TOKEN`, `COLAB_DOCKER_BASE_URL`, `HF_CACHE_DIR`, `USE_VLLM`, `MAX_LOADED_MODELS`, `GPU_MEMORY_UTILIZATION`, `MAX_MODEL_LEN` | Inference server / Compose wiring: token must match across API and server (`LOCAL_INFERENCE_TOKEN` is the shared one; the GPU overlay uses it for the container); `HF_CACHE_DIR` optionally bind-mounts an existing Hugging Face cache instead of the `model_cache` volume; server runs `USE_VLLM=false`, `MAX_LOADED_MODELS=2` |
+| `DRUG_KB_ENABLED`, `DRUG_DB_NAME`, `DRUG_KB_PATH`, `DRUG_INDEX_EMBEDDINGS`, `DRUG_RULE_REVIEW_REQUIRED`, `DRUG_PLAN_MAX_CANDIDATES`, `DRUG_KB_ALLOW_EXTERNAL_LLM` | Drug plane: `false` default (`true` in the test `.env`), `clinical_drugs`, snapshot folder, `true`, `true` (unreviewed rules reference-only), `10`, `false` (proprietary text never sent to an external LLM) |
+| `DRUG_SECTION_VECTOR_INDEX_NAME`, `DRUG_SECTION_TEXT_INDEX_NAME` | `drug_sections_vector`, `drug_sections_search` |
+| `MCP_ENABLED`, `MCP_SERVER_URL`, `MCP_ISSUER`, `MCP_AUDIENCE`, `MCP_ALLOW_UNAUTHENTICATED_LOCAL`, `FASTAPI_PUBLIC_URL` | Native `/mcp` server: `true`, `http://127.0.0.1:8000/mcp`, empty (required for JWT), empty, `false`, `http://127.0.0.1:8000` |
+
+---
+
+## Drug knowledge and treatment plans
+
+When `DRUG_KB_ENABLED=true`, the platform uses a **separate `clinical_drugs`
+database** (same MongoDB instance, never `clinical_rag.chunks`):
+
+- **Dual-plane retrieval:** `/analyze/plan` returns editable, route-tagged
+  `subQueries` (`guideline_rag`, `drug_section_rag`, `drug_dosing`, `ddi_check`,
+  `local_product`, `checklist`, `calculator`); `/analyze/retrieve` returns
+  guideline chunks plus typed drug evidence (`drugSectionEvidence`,
+  `drugSafetyChecks`, `checklistItems`, `calculatorResults`, `localProducts`)
+  with `llmCalls: 0`. Drug-label and 5MCC evidence is never merged into
+  guideline evidence.
+- **Deterministic dose rules:** `app/rag/dose_rules.py` selects only
+  `pharmacist_approved` rules (population, route, indication, renal band),
+  computes weight-based doses, checks max dose and numeric provenance; range
+  doses fail closed (`range_dose_requires_selection`).
+- **Treatment-plan drafts:** `POST /api/v1/workspaces/{id}/treatment-plans` runs
+  the 12-step orchestrator (`app/rag/treatment_plan.py`): patient facts →
+  verified guideline evidence (not-covered problems are never filled from drug
+  data) → 5MCC checklist-only → canonical candidates → approved dose rules →
+  safety gates (allergy/cross-reactivity, pregnancy/lactation, hepatic, renal,
+  weight, max dose, major/unknown interactions, missing medication list) →
+  deterministic dose → ranking → `plan_verifier` → deterministic text. Status is
+  always `draft_requires_review`.
+- **Review workflow:** `GET /api/v1/workspaces/{id}/drug-dose-rules` lists rules
+  with `verificationIssues`; `POST .../drug-dose-rules/{ruleId}/review`
+  transitions `unreviewed → pharmacist_approved | rejected` (compare-and-set,
+  reviewer/timestamp/note, audited `drug_dose_rule.reviewed`). Plan creation is
+  audited `treatment_plan.created`.
+- **MCP:** `/mcp` (native FastMCP, `MCP_ENABLED=true`) exposes 10 read-only
+  tools; JWT auth uses `MCP_ISSUER`/`MCP_AUDIENCE`; unauthenticated local access
+  is off by default.
+- **Known limits:** DDI snapshot is incomplete (unknown is never "safe"); drug
+  section embeddings cover a 12-drug subset; all seed dose rules start
+  `unreviewed` and the parser is conservative.
 
 ---
 
 ## Safety model
 
-This is the intended design. Status labels below reflect Phase 1A: the
-structural bypasses are fixed, while verifier-accuracy gaps remain pinned as
-strict xfails for Phase 2. See
-[`docs/safety-audit.md`](docs/safety-audit.md) (§1.1 is the post-Phase 1A
+This is the intended design. Status labels reflect Phase 1A plus the Phase 2
+verifier hardening and Phase 3 drug/plan work. See
+[`docs/safety-audit.md`](docs/safety-audit.md) (§1.1 is the finding-by-finding
 status) and [Known gaps](#known-gaps).
 
 > **Live research-mode note:** the local development `.env` currently sets
@@ -671,17 +722,21 @@ status) and [Known gaps](#known-gaps).
    (P0-1 fixed).
 3. Every number in the recommendation must appear in the source, or be an exact
    unit conversion of a source number (`2 g` ↔ `2000 mg`). Cross-dimension
-   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches. **PARTIAL —
-   XFAIL-TRACKED** — numbers are checked, but drug, route, frequency, duration
-   and population atoms are not checked per item, and support may be as low as
-   50% (P0-2).
+   changes (`500 mg` vs `500 mL`) are rejected as unit mismatches. **ENFORCED** —
+   support must reach `MIN_SUPPORT_RATIO=0.75`; drug, route, frequency, duration
+   and population atoms are checked per item against the cited source and quote
+   (`atoms` check); population/setting/severity/universal scope atoms are
+   checked in `scope_issues` (P0-2 fixed in Phase 2).
 4. Wording must not be stronger than the source (`suggest` cannot become
-   `must`). **XFAIL-TRACKED** — the vocabulary misses `suggest` → `recommended`
-   and `should` → `must` (P0-6).
+   `must`). **ENFORCED** — an ordered strength scale (`suggest/consider` <
+   `recommended/should` < `must/always`) rejects any increase over the quote or
+   the source metadata; weak source metadata caps the source level (P0-6 fixed).
 5. Negations, populations, qualifiers and conditions must not be dropped or
    flipped (including pediatric-only quotes reused for adults and vice versa).
-   **XFAIL-TRACKED** — only a fixed lexicon is checked; the audit records 15
-   synthetic misses (P0-3).
+   **ENFORCED** — expanded negation vocabulary, restriction-atom and
+   universal-widening checks, and condition rules (`only …`, `unless`, `except`,
+   `provided that`, `within`, `despite`, `before`, `after`, `if`) reject the
+   audit misses (P0-3 fixed).
 6. Citation label, section, page, strength and draft status come from source
    metadata, never from the LLM. **ENFORCED.**
 7. Rejected statements are shown separately; problems with no verified statement
@@ -694,9 +749,10 @@ status) and [Known gaps](#known-gaps).
 9. Superseded guideline versions are excluded from retrieval and cannot be
    indexed. **PARTIAL** — exclusion relies on `indexStatus`, not the document
    `superseded` flag alone (P2-6).
-10. The verifier is code-only and cannot be disabled by config. **ENFORCED** —
-    every answer path invokes it (P0-4 fixed); individual verifier checks are
-    still incomplete (see 3–5).
+10. The verifier is code-only and cannot be changed by workspace or request
+    config. **ENFORCED** — every answer path invokes it; `VERIFIER_ENABLED`
+    (environment only, default true) is a documented research switch; thresholds
+    are environment-only with the `0.88` quote-match floor enforced at startup.
 11. A semantic (NLI/LLM) second gate may reject items the code verifier accepted;
     it can never admit an item the code rejected. Both decisions are logged
     (`verifier_decisions`, `semantic_gate_decisions`). **ENFORCED for
@@ -710,6 +766,15 @@ status) and [Known gaps](#known-gaps).
 13. When two verified sources take opposite positions on the same drug, the
     answer lists the conflict explicitly instead of choosing one silently. **Not
     covered by the Phase 0.6 audit.**
+14. Drug-label and 5MCC content is never guideline evidence. **ENFORCED** —
+    dual-plane fields are typed and labelled; `plan_verifier` rejects 5MCC
+    checklist citations in guideline/drug fields; treatment plans keep
+    `planChecklist` labelled `source=5MCC, use=checklist-only`.
+15. Unreviewed dose rules never produce a calculated dose, and blocked safety
+    gates cannot be dropped. **ENFORCED** — the orchestrator selects only
+    `pharmacist_approved` rules, returns `dose: null` + reason otherwise,
+    `plan_verifier` rejects unapproved/mismatched rules and dropped blocked
+    gates, and every plan is `draft_requires_review`.
 
 ## Known gaps
 
@@ -717,15 +782,19 @@ Phase 1A closed the structural bypasses: fallback verification (P0-4), composer
 entailment/sanitization (P0-5), ellipsis stitching (P0-1), quote-match floors and
 environment-only verifier settings (P2-4), outbound PHI egress (P1-1), tenant
 scoping (P1-2), audit coverage and the retention purge summary (P1-3), and
-semantic-gate visibility (P2-3). Remaining open items:
+semantic-gate visibility (P2-3). Phase 2 closed verifier accuracy (P0-2 support
+and atoms, P0-3 scope/negation/conditions, P0-6 strength scale). Remaining open
+items:
 
-- **Verifier accuracy (Phase 2, strict xfail):** 50% support with missing
-  drug/route/frequency/duration/population checks (P0-2), narrow
-  scope/negation/condition lexicon (P0-3), strength escalation (P0-6).
 - **Accuracy/quality:** non-claim-level citation assignment (P2-1), narrow
   non-blocking answer-consistency checks (P2-2), unrelated empiric text
   selection (P2-5), supersession via `indexStatus` (P2-6), assistant general
   fallback advice (P2-7), manual chunk merge boilerplate (P2-8).
+- **Drug plane limits:** DDI snapshot is incomplete (1,729/3,153 item ids
+  unresolved; known gaps such as warfarin–amiodarone; `unknown_not_found` is
+  never "safe"); only 6,614/260,795 drug section chunks are embedded (12-drug
+  subset); all seed dose rules are `unreviewed` and range doses fail closed
+  until a pharmacist selects a single amount.
 - **Privacy residual:** outbound calls are redacted, but raw conversation
   titles/messages, memory facts, run `inputText`, proposal payloads and audit
   details remain in MongoDB, and nested log fields are not scrubbed (I10
@@ -738,7 +807,7 @@ semantic-gate visibility (P2-3). Remaining open items:
   remain weak (P3-4).
 
 See [`docs/safety-audit.md`](docs/safety-audit.md) for evidence, synthetic
-repros, query inventories, and the finding-by-finding status after Phase 1A.
+repros, query inventories, and the finding-by-finding status.
 
 ---
 

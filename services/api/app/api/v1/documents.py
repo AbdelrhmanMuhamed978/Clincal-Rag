@@ -85,6 +85,14 @@ async def _document_payloads(
         payload["profileStale"] = bool(profile.get("profileStale"))
         payload["indexError"] = document.get("indexError")
         payload["indexErrorRetryable"] = bool(document.get("indexErrorRetryable"))
+        chunking_plan = document.get("chunkingPlan") or {}
+        profile_plan = profile.get("plan") or {}
+        payload["chunkerStrategy"] = chunking_plan.get("chunkerStrategy") or profile_plan.get(
+            "chunkerStrategy"
+        )
+        payload["pageByPage"] = bool(
+            chunking_plan.get("pageByPage") or profile_plan.get("pageByPage")
+        )
         items.append(DocumentOut(**payload))
     return items
 

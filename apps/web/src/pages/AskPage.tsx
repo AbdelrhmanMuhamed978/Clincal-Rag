@@ -79,18 +79,45 @@ const LAB_FIELDS: Array<[string, string]> = [
   ["lactate", "Lactate (mmol/L)"],
 ];
 
+interface PlanSubQuery {
+  query: string;
+  route: string;
+  params?: Record<string, unknown>;
+}
+
 interface PlanProblem {
   title: string;
   queries: string[];
+  subQueries?: PlanSubQuery[];
+}
+
+const SUBQUERY_ROUTES: Array<{ value: string; label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" | "draft" }> = [
+  { value: "guideline_rag", label: "GUIDELINE", tone: "info" },
+  { value: "drug_section_rag", label: "DRUG SECTION", tone: "warning" },
+  { value: "drug_dosing", label: "DRUG LABEL", tone: "warning" },
+  { value: "ddi_check", label: "DDI CHECK", tone: "danger" },
+  { value: "local_product", label: "PRODUCT", tone: "neutral" },
+  { value: "checklist", label: "CHECKLIST", tone: "neutral" },
+  { value: "calculator", label: "CALCULATOR", tone: "success" },
+];
+
+function routeLabel(route: string): string {
+  return SUBQUERY_ROUTES.find((item) => item.value === route)?.label || route.toUpperCase();
 }
 
 interface PlanPreviewResponse {
-  problems: Array<{ title: string; queries: string[]; facets?: unknown[] }>;
+  problems: Array<{
+    title: string;
+    queries: string[];
+    facets?: unknown[];
+    subQueries?: PlanSubQuery[];
+  }>;
   planSource?: string;
   smalltalk?: boolean;
   caseMode?: boolean;
   provider?: string;
   model?: string | null;
+  drugKbEnabled?: boolean;
   limits?: {
     maxQueriesPerProblem?: number;
     maxProblems?: number;
@@ -121,14 +148,77 @@ interface RetrievedQuery {
   error?: string;
 }
 
+interface DrugSectionHit {
+  drugId?: string | null;
+  canonicalName?: string | null;
+  source?: string | null;
+  sourceDocId?: string | number | null;
+  sectionLabel?: string | null;
+  population?: string | null;
+  evidenceClass?: string | null;
+  reviewStatus?: string | null;
+  text?: string | null;
+  rrfScore?: number | null;
+  route?: string | null;
+}
+
+interface DdiPairPreview {
+  pairKey?: string;
+  candidateDrugId?: string;
+  activeDrugId?: string;
+  status?: string;
+  foundIn?: string[];
+  records?: Array<{
+    interactionId?: string;
+    severityLabel?: string;
+    summary?: string;
+    management?: string;
+  }>;
+  lxpEvidence?: Array<{ sectionLabel?: string; text?: string }>;
+}
+
+interface DdiScreenPreview {
+  problem?: string;
+  status?: string;
+  pairs?: DdiPairPreview[];
+  unknownPairs?: string[];
+  warnings?: string[];
+}
+
+interface DrugPlanePreview {
+  drugSectionEvidence?: DrugSectionHit[];
+  drugSafetyChecks?: DdiScreenPreview[];
+  checklistItems?: Array<{ conditionId?: string; name?: string; icd10?: string[]; use?: string }>;
+  calculatorResults?: Array<{
+    calculator?: string;
+    status?: string;
+    score?: number | null;
+    value?: number | null;
+    units?: string | null;
+    missing_fields?: string[];
+  }>;
+  localProducts?: Array<{
+    drugId?: string;
+    products?: Array<{
+      name?: string;
+      form?: string;
+      price?: number | null;
+      currency?: string;
+      snapshotDate?: string;
+    }>;
+  }>;
+  errors?: Array<{ route?: string; error?: string }>;
+}
+
 interface RetrievalPreviewResponse {
-  problems: Array<{ title: string; queries: RetrievedQuery[] }>;
+  problems: Array<{ title: string; queries: RetrievedQuery[]; drugPlane?: DrugPlanePreview }>;
   retrieval?: {
     topK?: number;
     minRerank?: number;
     includeDraft?: boolean;
     llmCalls?: number;
   };
+  drugKbEnabled?: boolean;
 }
 
 export function AskPage() {
@@ -311,6 +401,13 @@ export function AskPage() {
         data.problems.map((problem) => ({
           title: problem.title,
           queries: [...problem.queries],
+          subQueries: problem.subQueries
+            ? problem.subQueries.map((sq) => ({
+                query: sq.query,
+                route: sq.route || "guideline_rag",
+                params: { ...(sq.params || {}) },
+              }))
+            : undefined,
         })),
       );
       setPlanInfo({
@@ -366,11 +463,36 @@ export function AskPage() {
 
   const normalizedPlan = (): PlanProblem[] =>
     (planDraft || [])
-      .map((problem) => ({
-        title: problem.title.trim() || "Problem",
-        queries: problem.queries.map((query) => query.trim()).filter(Boolean),
-      }))
-      .filter((problem) => problem.queries.length > 0);
+      .map((problem) => {
+        const title = problem.title.trim() || "Problem";
+        if (problem.subQueries && problem.subQueries.length > 0) {
+          const subQueries = problem.subQueries
+            .map((sq) => ({
+              query: sq.query.trim(),
+              route: sq.route || "guideline_rag",
+              params: { ...(sq.params || {}) },
+            }))
+            .filter((sq) => sq.query.length > 0);
+          const guidelineQueries = subQueries
+            .filter((sq) => sq.route === "guideline_rag")
+            .map((sq) => sq.query);
+          return {
+            title,
+            queries: (guidelineQueries.length
+              ? guidelineQueries
+              : subQueries.slice(0, 1).map((sq) => sq.query)
+            ).slice(0, 20),
+            subQueries,
+          };
+        }
+        return {
+          title,
+          queries: problem.queries.map((query) => query.trim()).filter(Boolean),
+        };
+      })
+      .filter((problem) =>
+        problem.subQueries ? problem.subQueries.length > 0 : problem.queries.length > 0,
+      );
 
   const approvePlan = () => {
     const approved = normalizedPlan();
@@ -1814,6 +1936,212 @@ function PatientSummary({ patient }: { patient: PatientSnapshot }) {
   );
 }
 
+function DdiStatusBadge({ status }: { status?: string }) {
+  const tone =
+    status === "found_ddi_and_lxp" || status === "found_ddi"
+      ? "danger"
+      : status === "found_lxp_only"
+        ? "warning"
+        : "neutral";
+  return (
+    <Badge tone={tone}>
+      {status === "unknown_not_found"
+        ? "unknown — not found"
+        : (status || "unknown").replaceAll("_", " ")}
+    </Badge>
+  );
+}
+
+function DrugPlaneEvidenceCard({ plane }: { plane: DrugPlanePreview }) {
+  const sections = plane.drugSectionEvidence || [];
+  const screens = plane.drugSafetyChecks || [];
+  const checklists = plane.checklistItems || [];
+  const calculators = plane.calculatorResults || [];
+  const products = (plane.localProducts || []).flatMap((bundle) => bundle.products || []);
+  const errors = plane.errors || [];
+  if (
+    !sections.length &&
+    !screens.length &&
+    !checklists.length &&
+    !calculators.length &&
+    !products.length &&
+    !errors.length
+  ) {
+    return null;
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+        Drug plane evidence
+        <Badge tone="warning">not guideline evidence</Badge>
+      </div>
+      {sections.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[11px] font-semibold text-slate-600">
+            DRUG SECTION / DRUG LABEL ({sections.length})
+          </div>
+          <div className="space-y-1">
+            {sections.map((hit, index) => (
+              <details
+                key={index}
+                className="rounded border border-amber-200 bg-white px-2 py-1 text-xs"
+              >
+                <summary className="flex cursor-pointer flex-wrap items-center gap-1.5">
+                  <Badge tone="warning">
+                    {(hit.evidenceClass || "drug_section").toUpperCase()}
+                  </Badge>
+                  <span className="font-semibold text-slate-800">
+                    {hit.canonicalName || hit.drugId}
+                  </span>
+                  <span className="text-slate-500">{hit.sectionLabel}</span>
+                  {hit.source && (
+                    <span className="text-slate-400">
+                      {hit.source}:{hit.sourceDocId}
+                    </span>
+                  )}
+                  {hit.population && <span className="text-slate-400">{hit.population}</span>}
+                  <Badge
+                    tone={
+                      hit.reviewStatus === "pharmacist_approved" ? "success" : "neutral"
+                    }
+                  >
+                    {hit.reviewStatus || "unreviewed"}
+                  </Badge>
+                </summary>
+                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-700">
+                  {hit.text}
+                </pre>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
+      {screens.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[11px] font-semibold text-slate-600">
+            DDI CHECK (unknown ≠ safe)
+          </div>
+          {screens.map((screen, index) => (
+            <div
+              key={index}
+              className="space-y-1 rounded border border-amber-200 bg-white p-2 text-xs"
+            >
+              {screen.status === "blocked_missing_medications" && (
+                <Badge tone="danger">blocked: medication list missing</Badge>
+              )}
+              {(screen.pairs || []).map((pair) => (
+                <div key={pair.pairKey} className="rounded bg-slate-50 p-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono">{pair.pairKey}</span>
+                    <DdiStatusBadge status={pair.status} />
+                    {(pair.foundIn || []).map((source) => (
+                      <Badge key={source} tone="neutral">
+                        {source}
+                      </Badge>
+                    ))}
+                  </div>
+                  {(pair.records || []).map((record, rIndex) => (
+                    <div key={rIndex} className="mt-1 text-slate-600">
+                      <Badge tone={record.severityLabel === "Major" ? "danger" : "warning"}>
+                        {record.severityLabel}
+                      </Badge>{" "}
+                      {record.summary}
+                      {record.management ? ` Management: ${record.management}` : ""}
+                    </div>
+                  ))}
+                  {(pair.lxpEvidence || []).slice(0, 1).map((section, sIndex) => (
+                    <div key={sIndex} className="mt-1 text-slate-600">
+                      LXP {section.sectionLabel}: {(section.text || "").slice(0, 240)}
+                    </div>
+                  ))}
+                </div>
+              ))}
+              {(screen.unknownPairs || []).length > 0 && (
+                <div className="text-slate-500">
+                  Unknown pairs: {(screen.unknownPairs || []).join(", ")}
+                </div>
+              )}
+              {(screen.warnings || []).map((warning, wIndex) => (
+                <div key={wIndex} className="text-amber-700">
+                  {warning}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {checklists.length > 0 && (
+        <div className="text-xs">
+          <span className="text-[11px] font-semibold text-slate-600">
+            CHECKLIST (5MCC — plan structure only){" "}
+          </span>
+          {checklists.map((item, index) => (
+            <Badge key={index} tone="neutral" className="mr-1">
+              cco:{item.conditionId} {item.name}
+            </Badge>
+          ))}
+        </div>
+      )}
+      {calculators.length > 0 && (
+        <div className="space-y-1 text-xs">
+          <div className="text-[11px] font-semibold text-slate-600">
+            CALCULATOR (deterministic)
+          </div>
+          {calculators.map((calc, index) => (
+            <div key={index} className="rounded border border-emerald-200 bg-white px-2 py-1">
+              <span className="font-mono">{calc.calculator}</span>{" "}
+              <Badge
+                tone={
+                  calc.status === "ok"
+                    ? "success"
+                    : calc.status === "incomplete"
+                      ? "warning"
+                      : "danger"
+                }
+              >
+                {calc.status}
+              </Badge>{" "}
+              {calc.score != null && <span>score {calc.score}</span>}
+              {calc.value != null && (
+                <span>
+                  value {calc.value} {calc.units}
+                </span>
+              )}
+              {(calc.missing_fields || []).length > 0 && (
+                <span className="text-slate-500">
+                  {" "}
+                  missing: {(calc.missing_fields || []).join(", ")}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {products.length > 0 && (
+        <div className="text-xs">
+          <div className="text-[11px] font-semibold text-slate-600">
+            PRODUCT (Egypt catalog — availability only)
+          </div>
+          {products.slice(0, 8).map((product, index) => (
+            <div key={index} className="text-slate-600">
+              {product.name} · {product.form} · {product.price} {product.currency || "EGP"}
+            </div>
+          ))}
+        </div>
+      )}
+      {errors.length > 0 && (
+        <div className="text-xs text-rose-600">
+          {errors.map((error, index) => (
+            <div key={index}>
+              {error.route}: {error.error}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RetrievalPreviewCard({
   preview,
   onBack,
@@ -1833,6 +2161,7 @@ function RetrievalPreviewCard({
         </CardTitle>
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <Badge tone="success">LLM calls: 0</Badge>
+          {preview.drugKbEnabled && <Badge tone="warning">drug plane on</Badge>}
           {preview.retrieval?.topK != null && (
             <Badge tone="neutral">topK {preview.retrieval.topK}</Badge>
           )}
@@ -1903,6 +2232,7 @@ function RetrievalPreviewCard({
                 )}
               </div>
             ))}
+            {problem.drugPlane && <DrugPlaneEvidenceCard plane={problem.drugPlane} />}
           </div>
         ))}
         <div className="flex flex-wrap justify-end gap-2">
@@ -1945,14 +2275,28 @@ function PlanValidationCard({
     const next = problems.map((problem) => ({
       title: problem.title,
       queries: [...problem.queries],
+      subQueries: problem.subQueries
+        ? problem.subQueries.map((sq) => ({
+            query: sq.query,
+            route: sq.route,
+            params: { ...(sq.params || {}) },
+          }))
+        : undefined,
     }));
     updater(next[index]);
     onChange(next);
   };
-  const invalid = problems.some(
-    (problem) => problem.queries.map((query) => query.trim()).filter(Boolean).length === 0,
+  const invalid = problems.some((problem) =>
+    problem.subQueries
+      ? problem.subQueries.filter((sq) => sq.query.trim()).length === 0
+      : problem.queries.map((query) => query.trim()).filter(Boolean).length === 0,
   );
-  const overLimit = problems.some((problem) => problem.queries.length > maxQueries);
+  const overLimit = problems.some((problem) =>
+    problem.subQueries
+      ? problem.subQueries.filter((sq) => sq.route === "guideline_rag").length > maxQueries ||
+        problem.subQueries.length > 20
+      : problem.queries.length > maxQueries,
+  );
   return (
     <Card className="mb-6 border-sky-200">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
@@ -2017,54 +2361,139 @@ function PlanValidationCard({
               />
             </div>
             <div className="border-l-2 border-sky-100 pl-3">
-              <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Sub-queries for this problem
                 <Badge tone="neutral">
-                  {problem.queries.length}/{maxQueries}
+                  {(problem.subQueries ? problem.subQueries.length : problem.queries.length)}/
+                  {problem.subQueries ? 20 : maxQueries}
                 </Badge>
+                {problem.subQueries && (
+                  <span className="normal-case tracking-normal text-slate-400">
+                    route badges are editable
+                  </span>
+                )}
               </div>
-              <div className="space-y-2">
-                {problem.queries.map((query, qIndex) => (
-                  <div key={qIndex} className="flex items-center gap-2">
-                    <Input
-                      value={query}
-                      onChange={(event) =>
-                        update(pIndex, (item) => {
-                          item.queries[qIndex] = event.target.value;
-                        })
-                      }
-                      disabled={busy}
-                      placeholder="Search query…"
-                      aria-label={`Problem ${pIndex + 1} query ${qIndex + 1}`}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        update(pIndex, (item) => {
-                          item.queries.splice(qIndex, 1);
-                        })
-                      }
-                      disabled={busy || problem.queries.length <= 1}
-                      title="Remove query"
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    update(pIndex, (item) => {
-                      item.queries.push("");
-                    })
-                  }
-                  disabled={busy || problem.queries.length >= maxQueries}
-                >
-                  + Add query
-                </Button>
-              </div>
+              {problem.subQueries ? (
+                <div className="space-y-2">
+                  {problem.subQueries.map((sq, qIndex) => (
+                    <div key={qIndex} className="flex flex-wrap items-center gap-2">
+                      <Input
+                        value={sq.query}
+                        onChange={(event) =>
+                          update(pIndex, (item) => {
+                            if (item.subQueries) {
+                              item.subQueries[qIndex].query = event.target.value;
+                            }
+                          })
+                        }
+                        disabled={busy}
+                        placeholder="Search query…"
+                        className="min-w-[220px] flex-1"
+                        aria-label={`Problem ${pIndex + 1} sub-query ${qIndex + 1}`}
+                      />
+                      <select
+                        value={sq.route}
+                        onChange={(event) =>
+                          update(pIndex, (item) => {
+                            if (item.subQueries) {
+                              item.subQueries[qIndex].route = event.target.value;
+                            }
+                          })
+                        }
+                        disabled={busy}
+                        aria-label={`Problem ${pIndex + 1} sub-query ${qIndex + 1} route`}
+                        className="h-9 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
+                      >
+                        {SUBQUERY_ROUTES.map((route) => (
+                          <option key={route.value} value={route.value}>
+                            {route.label}
+                          </option>
+                        ))}
+                      </select>
+                      <Badge
+                        tone={
+                          SUBQUERY_ROUTES.find((route) => route.value === sq.route)?.tone ||
+                          "neutral"
+                        }
+                      >
+                        {routeLabel(sq.route)}
+                      </Badge>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          update(pIndex, (item) => {
+                            item.subQueries?.splice(qIndex, 1);
+                          })
+                        }
+                        disabled={busy || (problem.subQueries?.length || 0) <= 1}
+                        title="Remove sub-query"
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      update(pIndex, (item) => {
+                        item.subQueries?.push({
+                          query: "",
+                          route: "guideline_rag",
+                          params: {},
+                        });
+                      })
+                    }
+                    disabled={busy || (problem.subQueries?.length || 0) >= 20}
+                  >
+                    + Add sub-query
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {problem.queries.map((query, qIndex) => (
+                    <div key={qIndex} className="flex items-center gap-2">
+                      <Input
+                        value={query}
+                        onChange={(event) =>
+                          update(pIndex, (item) => {
+                            item.queries[qIndex] = event.target.value;
+                          })
+                        }
+                        disabled={busy}
+                        placeholder="Search query…"
+                        aria-label={`Problem ${pIndex + 1} query ${qIndex + 1}`}
+                      />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          update(pIndex, (item) => {
+                            item.queries.splice(qIndex, 1);
+                          })
+                        }
+                        disabled={busy || problem.queries.length <= 1}
+                        title="Remove query"
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      update(pIndex, (item) => {
+                        item.queries.push("");
+                      })
+                    }
+                    disabled={busy || problem.queries.length >= maxQueries}
+                  >
+                    + Add query
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ))}

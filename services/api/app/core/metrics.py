@@ -19,7 +19,9 @@ class _Noop:
 
 
 try:
-    from opentelemetry import metrics as _otel_metrics
+    import importlib
+
+    _otel_metrics: Any = importlib.import_module("opentelemetry.metrics")
 
     _meter = _otel_metrics.get_meter("clinical_rag")
     verifier_items = _meter.create_counter(

@@ -739,7 +739,7 @@ def _problem_from_question_mock(
     ]
     title = pipeline.short_title(text, 140)
     queries = pipeline._sanitize_queries(
-        [str(q) for q in queries_raw] + [str(q) for q in facet_queries],
+        [str(q) for q in (queries_raw or [])] + [str(q) for q in facet_queries],
         title,
         max_queries,
     )
@@ -1224,12 +1224,9 @@ async def consultant_dry_run(
             )
 
             # ---- 3. Post-draft prompts (deterministic stub or pasted mock) -
-            draft_source = "mock" if body.mockDraft and body.mockDraft.strip() else "stub"
-            draft_text = (
-                body.mockDraft.strip()
-                if draft_source == "mock"
-                else _build_stub_draft(sources)
-            )
+            mock_draft = (body.mockDraft or "").strip()
+            draft_source = "mock" if mock_draft else "stub"
+            draft_text = mock_draft if draft_source == "mock" else _build_stub_draft(sources)
             evaluated = _evaluate_draft(
                 draft_text=draft_text,
                 problem=problem,

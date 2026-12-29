@@ -92,3 +92,60 @@ def test_parse_items_handles_format():
     assert len(items) == 2
     assert items[0]["tag"] == "S1"
     assert items[1]["quote"] == "give crystalloid"
+
+
+def test_grade_certainty_metadata_is_not_strength_or_severity_escalation():
+    src = {
+        "S1": source(
+            "For adults with septic shock, we suggest 30 mL/kg IV crystalloid in the first 3 h "
+            "(conditional recommendation, low certainty evidence).",
+            strength="conditional recommendation, low certainty evidence",
+        )
+    }
+    item = {
+        "tag": "S1",
+        "rec": (
+            "For adults with septic shock, we “suggest” 30 mL/kg IV crystalloid in the "
+            "first 3 h (conditional recommendation, low certainty evidence)."
+        ),
+        "quote": "we suggest 30 mL/kg IV crystalloid in the first 3 h",
+    }
+    checks = pipeline.verify_item_checks(item, src)
+    assert checks["strength"] == [] and checks["scope"] == [] and checks["atoms"] == [], checks
+    assert pipeline.verify_item(item, src) == []
+
+    # A strong recommendation with moderate certainty is not "weak" either.
+    assert pipeline._strength_issues(
+        "We recommend antibiotics (strong recommendation, moderate certainty evidence).",
+        "we recommend antibiotics",
+        "strong recommendation, moderate certainty evidence",
+    ) == []
+    assert pipeline.scope_issues(
+        "We recommend antibiotics (strong recommendation, moderate certainty evidence).",
+        "we recommend antibiotics",
+    ) == []
+
+
+def test_grade_certainty_does_not_hide_real_escalation():
+    # "suggest" -> "recommended" with weak/conditional metadata is still rejected.
+    issues = pipeline._strength_issues(
+        "Aspirin is recommended in these patients.",
+        "We suggest using aspirin in these patients.",
+        "conditional recommendation, low certainty evidence",
+    )
+    assert issues == ["wording is stronger than the source"]
+
+
+def test_line_break_hyphenation_is_tolerated_in_quotes():
+    src = {
+        "S1": source(
+            "we suggest starting vaso-\npressors peripherally in adults with septic shock"
+        )
+    }
+    item = {
+        "tag": "S1",
+        "rec": "We suggest starting vasopressors peripherally in adults with septic shock.",
+        "quote": "we suggest starting vasopressors peripherally in adults with septic shock",
+    }
+    issues = pipeline.verify_item(item, src)
+    assert "quote not found in the cited source" not in issues, issues

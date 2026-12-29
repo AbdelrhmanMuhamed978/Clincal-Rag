@@ -50,6 +50,7 @@ async def list_models(
         else []
     )
     models = [colab, *external, *groq]
+    default_model: str | None
     if provider == "colab":
         default_model = COLAB_MODEL_ID
     else:
