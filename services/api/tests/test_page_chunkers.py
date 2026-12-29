@@ -248,6 +248,42 @@ def test_tokenizer_large_model_max_length_is_accepted(monkeypatch: pytest.Monkey
     assert source == "tokenizer.model_max_length"
 
 
+def test_page_text_with_table_in_middle_stays_verbatim() -> None:
+    # A detected table sits in the middle of the page text: the remaining page
+    # text is not a contiguous substring, but must still be accepted verbatim.
+    normal_top = "TABLE 1: Diagnosis of Community-acquired Pneumonia\nRow one\nRow two"
+    table2_rows = [["Major Criteria", "Septic shock"], ["Minor Criteria", "RR >= 30"]]
+    footnote = "Footnote line at the bottom."
+    page_text = (
+        normal_top
+        + "\nMajor Criteria | Septic shock\nMinor Criteria | RR >= 30\n"
+        + footnote
+    )
+    blocks = [
+        {"bbox": [72.0, 60.0, 540.0, 150.0], "text": normal_top},
+        {"bbox": [72.0, 200.0, 540.0, 320.0], "text": "Major Criteria | Septic shock\nMinor Criteria | RR >= 30"},
+        {"bbox": [72.0, 340.0, 540.0, 360.0], "text": footnote},
+    ]
+    table = {"bbox": [72.0, 200.0, 540.0, 320.0], "rows": table2_rows}
+    page = _page(3, page_text, tables=[table], blocks=blocks)
+    units = page_chunkers.build_units(
+        [page],
+        method="whole_page",
+        plan=_plan(chunkerStrategy="whole_page"),
+        count_tokens=_count,
+        embedder_limit=32768,
+    )
+    children = [u for u in units if u["unitType"] == "child"]
+    tables = [u for u in units if u["unitType"] == "table"]
+    assert len(children) == 1
+    assert len(tables) == 1
+    assert children[0]["verbatim"] is True
+    assert "TABLE 1" in children[0]["text"]
+    assert "Footnote line" in children[0]["text"]
+    assert "Major Criteria |" not in children[0]["text"]
+    assert tables[0]["verbatim"] is True
+
+
 def test_coerce_plan_accepts_manual_method_only() -> None:
     assert document_profile._fallback_plan().chunkerStrategy == "structure_v3"
     assert (

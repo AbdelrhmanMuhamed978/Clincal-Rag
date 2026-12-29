@@ -61,6 +61,28 @@ def _page_has_figure(page: dict[str, Any]) -> bool:
     return chunk_units._page_has_figure(page)
 
 
+def _is_verbatim_text(text: str, source: str) -> bool:
+    """True when the chunk text is copied from the source page text.
+
+    Page text with table regions removed is not a contiguous substring of the
+    raw page text (the table sits in the middle), so fall back to checking that
+    every non-empty line appears in the source in the same order.
+    """
+    if chunker.is_verbatim(text, source):
+        return True
+    haystack = chunker.normalize(source)
+    pos = 0
+    for raw in text.splitlines():
+        line = chunker.normalize(raw)
+        if not line:
+            continue
+        found = haystack.find(line, pos)
+        if found < 0:
+            return False
+        pos = found + len(line)
+    return True
+
+
 def _base_unit(
     *,
     method: str,
@@ -88,7 +110,7 @@ def _base_unit(
         "parentId": None,
         "parentKey": None,
         "verbatim": (
-            True if table else chunker.is_verbatim(unit_text, verbatim_source)
+            True if table else _is_verbatim_text(unit_text, verbatim_source)
         ),
         "textSource": "table_cells" if table else "page",
         "contentHash": chunker.content_hash(unit_text),
