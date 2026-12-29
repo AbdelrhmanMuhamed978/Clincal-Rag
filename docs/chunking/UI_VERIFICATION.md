@@ -302,3 +302,18 @@ Requested: (1) remove "Gender identity" from case analysis; (2) the doctor must 
    - Approved run with edited queries (`initial fluid resuscitation guidelines…`, `norepinephrine first-line vasopressor septic shock dose`): run done, `plan_source=doctor_approved`, `plan.queries` exactly the approved two queries, `plan_debug={approved: true, problems: 1, queries: 2}`, evidence covered 1/1, `llmCalls: 2` (no planning call).
    - `/analyze/extract` on a case mentioning "woman": patient keys have no `genderIdentity`, `sexAtBirth=female`.
    - Browser: sample case → **Review case** → snapshot editor has no "Gender identity"; **Confirm & generate plan** → **Validate search plan** card with plan source badge, per-problem query inputs, "+ Add query", Cancel / Regenerate plan / Approve & run analysis; no console errors.
+
+
+## Addendum 11 (2026-12-29): Retrieved chunks per query shown before the LLM answer
+
+Requested: after validating the problems/sub-queries, show the chunks retrieved for each query before the LLM drafting step.
+
+1. **Backend**
+   - New `POST /workspaces/{ws}/analyze/retrieve` (`AnalyzeRetrieveIn {problems: ApprovedProblem[], includeDraft?}`, `analysis_service.preview_retrieval`): builds `AtlasRetriever` with published retrieval config (topK, minRerank, includeDraft) and calls `retrieve(query)` per approved sub-query; no LLM calls and no run record. Returns `problems[{title, queries[{query, chunks[], count, gateZone, degraded, error?}]}]` where each chunk has `chunkId, documentId, label (society/year/status), section, page, strength, score, text, table, unitType, evidenceEligible`, plus `retrieval {topK, minRerank, includeDraft, llmCalls: 0}`.
+2. **Frontend (AskPage)**
+   - Plan card button is now **Approve & retrieve chunks** (calls `/analyze/retrieve`). Result renders a **Retrieved chunks per query** card: per problem → per sub-query header (query text, `N chunks`, gate badge, error if any) and expandable chunk rows (`#`, label, section, page, TABLE badge, score, full text). Footer: **Back to plan** and **Continue to LLM answer** (starts `/analyze` with the approved plan). Editing the plan/message/snapshot or regenerating clears the preview.
+3. **Tests**
+   - Added `test_preview_retrieval_returns_chunks_per_query` (`test_query_planning.py`): fake retriever returns chunks per query, asserts per-query queries/chunks/label/section/score and `llmCalls: 0`. Full backend suite: **583 passed, 12 xfailed, 1 failed** — only the pre-existing E5 dev-ratio invariant remains; `tsc --noEmit` clean; 11 Vitest pass.
+4. **Live verification**
+   - `POST /analyze/retrieve` with 2 queries: 200, `retrieval {topK: 12, minRerank: 0.3, includeDraft: false, llmCalls: 0}`, query 1 → 12 chunks, query 2 → 7 chunks with label `Surviving Sepsis Campaign 2026 (FINAL)`, sections, pages, RRF scores.
+   - Browser: question "Initial management of septic shock in adults" → **Generate plan** → **Validate search plan** → **Approve & retrieve chunks** → **Retrieved chunks per query** card (`LLM calls: 0`, 12/11/12 chunks per query, Back to plan / Continue to LLM answer) → **Continue to LLM answer** → run completes with **Clinical answer / BOTTOM LINE**; no page errors.

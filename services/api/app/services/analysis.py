@@ -1400,6 +1400,110 @@ async def preview_plan(
     }
 
 
+def _chunk_label(chunk: dict[str, Any]) -> str:
+    draft = str(chunk.get("status") or "").lower() == "draft"
+    document_type = chunk.get("document_type") or "guideline"
+    base = f"{chunk.get('society', '')} {chunk.get('year', '')}".strip()
+    if document_type == "local_policy":
+        return (base or "Local protocol") + " (LOCAL POLICY)"
+    return (base or "Guideline") + (" (DRAFT)" if draft else " (FINAL)")
+
+
+async def preview_retrieval(
+    db: AsyncDatabase,
+    *,
+    workspace_id: str,
+    problems: list[dict[str, Any]],
+    include_draft: bool | None = None,
+) -> dict[str, Any]:
+    """Run retrieval for each approved sub-query and return chunks per query.
+
+    Local embedding/search only: no LLM generation and no run record. The Ask
+    UI shows the retrieved chunks per query before the doctor continues to the
+    LLM drafting step.
+    """
+    settings = get_settings()
+    config_doc = await content.get_published_config(db, workspace_id)
+    config = (config_doc or {}).get("config") or default_config()
+    retrieval = config.get("retrieval") or {}
+    min_score = float(
+        retrieval.get(
+            "minRerank",
+            settings.min_rerank if settings.min_rerank is not None else 0.30,
+        )
+    )
+    top_k = max(1, min(int(retrieval.get("topK") or settings.top_k), 20))
+    include = bool(
+        settings.include_draft_default if include_draft is None else include_draft
+    ) or bool(retrieval.get("includeDraft", False))
+    retriever = AtlasRetriever(
+        db=db,
+        inference=get_inference_service(),
+        workspace_id=workspace_id,
+        include_draft=include,
+        min_score=min_score,
+        top_k=top_k,
+    )
+    out_problems: list[dict[str, Any]] = []
+    for problem in problems:
+        title = str(problem.get("title") or "Problem")[:200]
+        queries = [
+            str(query).strip()[:400]
+            for query in (problem.get("queries") or [])
+            if str(query).strip()
+        ][:20]
+        out_queries: list[dict[str, Any]] = []
+        for query in queries:
+            try:
+                result = await retriever.retrieve(query)
+            except Exception as exc:  # noqa: BLE001 - keep the preview usable
+                out_queries.append(
+                    {
+                        "query": query,
+                        "chunks": [],
+                        "count": 0,
+                        "error": str(exc),
+                    }
+                )
+                continue
+            chunks = []
+            for chunk in result.get("chunks") or []:
+                chunks.append(
+                    {
+                        "chunkId": chunk.get("chunk_id"),
+                        "documentId": chunk.get("document_id"),
+                        "label": _chunk_label(chunk),
+                        "section": chunk.get("section") or "General",
+                        "page": chunk.get("page"),
+                        "strength": chunk.get("strength") or "",
+                        "score": chunk.get("rerank_score"),
+                        "text": chunk.get("text") or "",
+                        "table": bool(chunk.get("table")),
+                        "unitType": chunk.get("unit_type") or "",
+                        "evidenceEligible": chunk.get("evidence_eligible") is not False,
+                    }
+                )
+            out_queries.append(
+                {
+                    "query": query,
+                    "chunks": chunks,
+                    "count": len(chunks),
+                    "gateZone": result.get("gateZone"),
+                    "degraded": bool(result.get("degraded")),
+                }
+            )
+        out_problems.append({"title": title, "queries": out_queries})
+    return {
+        "problems": out_problems,
+        "retrieval": {
+            "topK": top_k,
+            "minRerank": min_score,
+            "includeDraft": include,
+            "llmCalls": 0,
+        },
+    }
+
+
 async def prepare_run(
     db: AsyncDatabase,
     *,

@@ -98,6 +98,39 @@ interface PlanPreviewResponse {
   };
 }
 
+interface RetrievedChunk {
+  chunkId?: string | null;
+  documentId?: string | null;
+  label?: string;
+  section?: string;
+  page?: string | number | null;
+  strength?: string;
+  score?: number | null;
+  text?: string;
+  table?: boolean;
+  unitType?: string;
+  evidenceEligible?: boolean;
+}
+
+interface RetrievedQuery {
+  query: string;
+  chunks: RetrievedChunk[];
+  count: number;
+  gateZone?: string | null;
+  degraded?: boolean;
+  error?: string;
+}
+
+interface RetrievalPreviewResponse {
+  problems: Array<{ title: string; queries: RetrievedQuery[] }>;
+  retrieval?: {
+    topK?: number;
+    minRerank?: number;
+    includeDraft?: boolean;
+    llmCalls?: number;
+  };
+}
+
 export function AskPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
@@ -119,6 +152,7 @@ export function AskPage() {
     model?: string | null;
     maxQueries: number;
   } | null>(null);
+  const [retrievalPreview, setRetrievalPreview] = useState<RetrievalPreviewResponse | null>(null);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
   const [highlightedCitation, setHighlightedCitation] = useState<string | null>(null);
 
@@ -247,6 +281,7 @@ export function AskPage() {
       setSnapshot(null);
       setPlanDraft(null);
       setPlanInfo(null);
+      setRetrievalPreview(null);
       queryClient.invalidateQueries({ queryKey: ["runs", workspaceId] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Analysis failed to start"),
@@ -263,6 +298,7 @@ export function AskPage() {
       }),
     onSuccess: (data, variables) => {
       setError("");
+      setRetrievalPreview(null);
       if (data.smalltalk || !data.problems || data.problems.length === 0) {
         // Smalltalk has no search plan; let the pipeline return its fixed reply.
         start.mutate({
@@ -290,6 +326,20 @@ export function AskPage() {
       setError(err instanceof Error ? err.message : "Could not generate the search plan"),
   });
 
+  const retrieve = useMutation({
+    mutationFn: (payload: { problems: PlanProblem[] }) =>
+      post<RetrievalPreviewResponse>(`/workspaces/${workspaceId}/analyze/retrieve`, {
+        problems: payload.problems,
+        includeDraft,
+      }),
+    onSuccess: (data) => {
+      setRetrievalPreview(data);
+      setError("");
+    },
+    onError: (err) =>
+      setError(err instanceof Error ? err.message : "Retrieval preview failed"),
+  });
+
   const cancelRun = useMutation({
     mutationFn: () => {
       if (!runId) throw new Error("No analysis run to cancel");
@@ -314,14 +364,25 @@ export function AskPage() {
     plan.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot });
   };
 
-  const approvePlan = () => {
-    if (!planDraft) return;
-    const approved = planDraft
+  const normalizedPlan = (): PlanProblem[] =>
+    (planDraft || [])
       .map((problem) => ({
         title: problem.title.trim() || "Problem",
         queries: problem.queries.map((query) => query.trim()).filter(Boolean),
       }))
       .filter((problem) => problem.queries.length > 0);
+
+  const approvePlan = () => {
+    const approved = normalizedPlan();
+    if (approved.length === 0) {
+      setError("Add at least one query before retrieving chunks.");
+      return;
+    }
+    retrieve.mutate({ problems: approved });
+  };
+
+  const continueToLlm = () => {
+    const approved = normalizedPlan();
     if (approved.length === 0) {
       setError("Add at least one query before running the analysis.");
       return;
@@ -337,6 +398,7 @@ export function AskPage() {
     setMessage(value);
     setPlanDraft(null);
     setPlanInfo(null);
+    setRetrievalPreview(null);
     if (snapshot && value !== snapshotMessage) {
       setSnapshot(null);
     }
@@ -577,30 +639,45 @@ export function AskPage() {
             setSnapshot(next);
             setPlanDraft(null);
             setPlanInfo(null);
+            setRetrievalPreview(null);
           }}
           onConfirm={confirmSnapshot}
           onReextract={() => extract.mutate()}
-          busy={extract.isPending || start.isPending || plan.isPending}
+          busy={extract.isPending || start.isPending || plan.isPending || retrieve.isPending}
         />
       )}
 
       {planDraft && planInfo && (
         <PlanValidationCard
           problems={planDraft}
-          onChange={setPlanDraft}
+          onChange={(next) => {
+            setPlanDraft(next);
+            setRetrievalPreview(null);
+          }}
           onApprove={approvePlan}
-          onRegenerate={() =>
-            plan.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot })
-          }
+          onRegenerate={() => {
+            setRetrievalPreview(null);
+            plan.mutate({ message: snapshotMessage || message, caseSnapshot: snapshot });
+          }}
           onCancel={() => {
             setPlanDraft(null);
             setPlanInfo(null);
+            setRetrievalPreview(null);
           }}
-          busy={plan.isPending || start.isPending}
+          busy={plan.isPending || start.isPending || retrieve.isPending}
           maxQueries={planInfo.maxQueries}
           planSource={planInfo.planSource}
           provider={planInfo.provider}
           model={planInfo.model}
+        />
+      )}
+
+      {planDraft && retrievalPreview && (
+        <RetrievalPreviewCard
+          preview={retrievalPreview}
+          onBack={() => setRetrievalPreview(null)}
+          onContinue={continueToLlm}
+          busy={start.isPending}
         />
       )}
 
@@ -1737,6 +1814,107 @@ function PatientSummary({ patient }: { patient: PatientSnapshot }) {
   );
 }
 
+function RetrievalPreviewCard({
+  preview,
+  onBack,
+  onContinue,
+  busy,
+}: {
+  preview: RetrievalPreviewResponse;
+  onBack: () => void;
+  onContinue: () => void;
+  busy: boolean;
+}) {
+  return (
+    <Card className="mb-6 border-indigo-200">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <FileText className="h-4 w-4 text-indigo-600" /> Retrieved chunks per query
+        </CardTitle>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <Badge tone="success">LLM calls: 0</Badge>
+          {preview.retrieval?.topK != null && (
+            <Badge tone="neutral">topK {preview.retrieval.topK}</Badge>
+          )}
+          <Badge tone="neutral">local embeddings only</Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-xs text-slate-500">
+          These are the chunks retrieved for each approved sub-query (no LLM has been called yet).
+          Review them, go back to edit queries, or continue to the LLM drafting step.
+        </p>
+        {preview.problems.map((problem, pIndex) => (
+          <div key={pIndex} className="space-y-2">
+            <div className="text-sm font-semibold text-slate-800">{problem.title}</div>
+            {problem.queries.map((item, qIndex) => (
+              <div
+                key={qIndex}
+                className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+              >
+                <div className="flex flex-wrap items-center gap-2 bg-slate-50 px-3 py-2 text-xs">
+                  <span className="font-mono text-slate-800">{item.query}</span>
+                  <Badge tone="neutral">{item.count} chunks</Badge>
+                  {item.gateZone && (
+                    <Badge
+                      tone={
+                        item.gateZone === "pass"
+                          ? "success"
+                          : item.gateZone === "gray"
+                            ? "warning"
+                            : "danger"
+                      }
+                    >
+                      gate: {item.gateZone}
+                    </Badge>
+                  )}
+                  {item.error && <Badge tone="danger">{item.error}</Badge>}
+                </div>
+                {item.chunks.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-slate-500">
+                    No chunks retrieved for this query.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {item.chunks.map((chunk, cIndex) => (
+                      <details key={cIndex} className="px-3 py-2 text-xs">
+                        <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-slate-500">
+                            #{cIndex + 1}
+                          </span>
+                          <span className="font-medium text-slate-800">{chunk.label}</span>
+                          <span className="text-slate-500">
+                            {chunk.section} · p.{chunk.page}
+                          </span>
+                          {chunk.table && <Badge tone="info">TABLE</Badge>}
+                          {typeof chunk.score === "number" && (
+                            <Badge tone="neutral">score {chunk.score.toFixed(3)}</Badge>
+                          )}
+                        </summary>
+                        <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-700">
+                          {chunk.text}
+                        </pre>
+                      </details>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" onClick={onBack} disabled={busy}>
+            Back to plan
+          </Button>
+          <Button onClick={onContinue} disabled={busy}>
+            {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Continue to LLM answer
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function PlanValidationCard({
   problems,
   onChange,
@@ -1881,7 +2059,7 @@ function PlanValidationCard({
             {busy ? <Spinner /> : <RefreshCw className="h-4 w-4" />} Regenerate plan
           </Button>
           <Button onClick={onApprove} disabled={busy || invalid || overLimit}>
-            {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Approve &amp; run analysis
+            {busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />} Approve &amp; retrieve chunks
           </Button>
         </div>
       </CardContent>

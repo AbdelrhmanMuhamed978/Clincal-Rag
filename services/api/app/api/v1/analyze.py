@@ -18,6 +18,7 @@ from app.db.mongo import get_db
 from app.models.schemas import (
     AnalyzeIn,
     AnalyzePlanIn,
+    AnalyzeRetrieveIn,
     AnalyzeStartOut,
     CaseExtractIn,
     Page,
@@ -225,6 +226,28 @@ async def analyze_plan_preview(
         case_snapshot=body.caseSnapshot,
         max_queries=body.maxQueries,
         max_problems=body.maxProblems,
+    )
+
+
+@router.post("/analyze/retrieve")
+@limiter.limit("30/minute")
+async def analyze_retrieve_preview(
+    request: Request,
+    workspace_id: str,
+    body: AnalyzeRetrieveIn,
+    user: dict = Depends(get_current_user),
+    db: AsyncDatabase = Depends(get_db),
+) -> dict:
+    """Retrieve chunks for each approved sub-query before the LLM step (no LLM)."""
+    ensure_verified(user)
+    await require_workspace_access(
+        db, workspace_id, user, roles={"owner", "editor"}
+    )
+    return await analysis_service.preview_retrieval(
+        db,
+        workspace_id=workspace_id,
+        problems=[problem.model_dump() for problem in body.problems],
+        include_draft=body.includeDraft,
     )
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -129,3 +130,53 @@ def test_approved_plan_schema_and_gender_identity_removed() -> None:
     patient = PatientSnapshot.model_validate({"label": "P", "genderIdentity": "woman"})
     assert "genderIdentity" not in patient.model_dump()
 
+
+def test_preview_retrieval_returns_chunks_per_query(monkeypatch) -> None:
+    from app.services import analysis as analysis_service
+    from tests.test_dev_llm_inspector import _db
+
+    class _FakeRetriever:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+        async def retrieve(self, query: str) -> dict[str, Any]:
+            return {
+                "chunks": [
+                    {
+                        "chunk_id": "c1",
+                        "document_id": "d1",
+                        "society": "SSC",
+                        "year": "2026",
+                        "status": "final",
+                        "section": "Shock",
+                        "page": "3",
+                        "strength": "strong",
+                        "text": f"{query} answer",
+                        "rerank_score": 0.04,
+                        "table": False,
+                        "unit_type": "rec",
+                        "evidence_eligible": True,
+                    }
+                ],
+                "gateZone": "pass",
+            }
+
+    monkeypatch.setattr(analysis_service, "AtlasRetriever", _FakeRetriever)
+    monkeypatch.setattr(analysis_service, "get_inference_service", lambda: None)
+    result = asyncio.run(
+        analysis_service.preview_retrieval(
+            _db(),
+            workspace_id="ws-1",
+            problems=[{"title": "Septic shock", "queries": ["q1", "q2"]}],
+        )
+    )
+    assert result["retrieval"]["llmCalls"] == 0
+    assert len(result["problems"]) == 1
+    queries = result["problems"][0]["queries"]
+    assert [item["query"] for item in queries] == ["q1", "q2"]
+    assert all(item["count"] == 1 for item in queries)
+    chunk = queries[0]["chunks"][0]
+    assert chunk["label"] == "SSC 2026 (FINAL)"
+    assert chunk["section"] == "Shock"
+    assert chunk["text"] == "q1 answer"
+    assert chunk["score"] == 0.04

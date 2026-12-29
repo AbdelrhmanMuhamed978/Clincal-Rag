@@ -552,6 +552,13 @@ class AnalyzePlanIn(APIModel):
     maxProblems: int | None = Field(default=None, ge=1, le=20)
 
 
+class AnalyzeRetrieveIn(APIModel):
+    """Retrieval-only preview for an approved plan (no LLM calls)."""
+
+    problems: list[ApprovedProblem] = Field(min_length=1, max_length=20)
+    includeDraft: bool | None = None
+
+
 class CaseExtractIn(APIModel):
     message: str = Field(min_length=1)
     provider: ProviderName | None = None
